@@ -175,7 +175,14 @@ export class TabManager {
           const bounds = this.mainWindow.getContentBounds();
           this.uiView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
           
+          this.mainWindow.setIgnoreMouseEvents(false);
           this.uiView.webContents.focus();
+      } else {
+          if (this.tabs.size === 0) {
+              this.mainWindow.setIgnoreMouseEvents(true, { forward: true });
+          } else {
+              this.mainWindow.setIgnoreMouseEvents(false);
+          }
       }
   }
 
