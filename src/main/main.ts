@@ -16,7 +16,6 @@ interface SessionData {
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
 const windowManagers = new Map<number, TabManager>();
-const uiWebContentsIds = new Set<number>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
 
@@ -336,14 +335,12 @@ function createWindow(initialState?: WindowState) {
       transparent: true,
       preload: path.join(__dirname, '../preload/preload-ui.js'),
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      partition: 'persist:ui'
     }
   });
 
   mainWindow.contentView.addChildView(uiView);
-
-  // Track UI webContents ID for scoped CSP
-  uiWebContentsIds.add(uiView.webContents.id);
   
   registerContextMenu(uiView.webContents);
   
@@ -370,7 +367,6 @@ function createWindow(initialState?: WindowState) {
   }
 
   mainWindow.on('close', () => {
-    uiWebContentsIds.delete(uiView.webContents.id);
     windowManagers.delete(mainWindow.id);
     debouncedSaveSession();
   });
@@ -480,23 +476,21 @@ function loadSession() {
 app.whenReady().then(async () => {
   setupMenu();
 
-  // Set Content-Security-Policy headers only for the UI renderer.
-  // Production: strict policy (no eval). Dev: permissive for Vite HMR.
-  // Tab webContents (browsed websites) are left untouched.
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    if (details.webContentsId != null && uiWebContentsIds.has(details.webContentsId)) {
-      return callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          'Content-Security-Policy': [
-            isDev
-              ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
-              : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
-          ]
-        }
-      });
-    }
-    callback({ responseHeaders: details.responseHeaders });
+  // Set Content-Security-Policy headers for the UI renderer only.
+  // The UI uses a dedicated 'persist:ui' session partition so this
+  // does not affect websites loaded in tab webContents.
+  const uiSession = session.fromPartition('persist:ui');
+  uiSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [
+          isDev
+            ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
+            : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+        ]
+      }
+    });
   });
 
   // Restore session cookies saved from the previous run
