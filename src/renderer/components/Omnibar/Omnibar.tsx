@@ -7,12 +7,20 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   let inputRef: HTMLInputElement | undefined;
 
   onMount(() => {
-    // Focus the input when the component mounts (which means main process showed it)
-    if (inputRef) {
+  onMount(() => {
+    createEffect(() => {
+      const url = props.initialUrl || '';
+      setInputUrl(url);
+      
+      // Every time the prop changes (e.g. user presses Cmd+L again)
+      // we should re-focus and re-select the text.
+      if (inputRef) {
         inputRef.focus();
-        // Auto-select the text so it can be easily overwritten
-        inputRef.select();
-    }
+        if (url) {
+          inputRef.select();
+        }
+      }
+    });
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter') {

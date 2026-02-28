@@ -193,7 +193,7 @@ export class TabManager {
       let payload: any = undefined;
       if (mode === 'omnibar') {
           payload = { intent };
-          if (this.activeTabId) {
+          if (intent === 'current-tab' && this.activeTabId) {
               const activeTab = this.tabs.get(this.activeTabId);
               if (activeTab) {
                   payload.url = activeTab.url;
