@@ -495,6 +495,21 @@ function loadSession() {
 app.whenReady().then(async () => {
   setupMenu();
 
+  // Set Content-Security-Policy headers for the UI renderer.
+  // Production: strict policy (no eval). Dev: permissive for Vite HMR.
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [
+          isDev
+            ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
+            : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+        ]
+      }
+    });
+  });
+
   // Restore session cookies saved from the previous run
   await restoreSessionCookies();
 
