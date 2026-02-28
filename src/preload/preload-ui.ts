@@ -14,8 +14,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.on('tab-switcher-action', (_event, action) => callback(action));
   },
 
-  // Sends actions to Main
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
+  navigateActiveTab: (url: string) => ipcRenderer.send('navigate-active-tab', url),
   switchTab: (tabId: string) => ipcRenderer.send('switch-tab', tabId),
   closeCurrentTab: () => ipcRenderer.send('close-current-tab'),
   hideUi: () => ipcRenderer.send('hide-ui')
@@ -29,6 +29,7 @@ declare global {
       onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => void;
       onTabSwitcherAction?: (callback: (action: 'next' | 'prev' | 'select') => void) => void;
       openUrl: (url: string) => void;
+      navigateActiveTab: (url: string) => void;
       switchTab: (tabId: string) => void;
       closeCurrentTab: () => void;
       hideUi: () => void;

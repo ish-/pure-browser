@@ -14,12 +14,12 @@ function registerShortcuts(manager: TabManager) {
   globalShortcut.unregisterAll(); // Clear any existing
   globalShortcut.register('CommandOrControl+T', () => {
     console.log('[GlobalShortcut] Cmd+T pressed');
-    manager.showOmnibar();
+    manager.showOmnibar('new-tab');
   });
   
   globalShortcut.register('CommandOrControl+L', () => {
     console.log('[GlobalShortcut] Cmd+L pressed');
-    manager.showOmnibar();
+    manager.showOmnibar('current-tab');
   });
   
   globalShortcut.register('CommandOrControl+P', () => {

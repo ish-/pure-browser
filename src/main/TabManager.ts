@@ -24,6 +24,7 @@ export class TabManager {
     ipcMain.on('switch-tab', (_, tabId) => this.switchToTab(tabId));
     ipcMain.on('close-current-tab', () => this.closeCurrentTab());
     ipcMain.on('hide-ui', () => this.hideUi());
+    ipcMain.on('navigate-active-tab', (_, url) => this.navigateActiveTab(url));
     
     // Centralize resize logic here
     this.mainWindow.on('resize', () => {
@@ -84,6 +85,22 @@ export class TabManager {
     this.broadcastTabsUpdate();
   }
 
+  public navigateActiveTab(url: string) {
+    if (!this.activeTabId) {
+        // If no active tab exists, just open a new one
+        this.openTab(url);
+        return;
+    }
+    
+    const activeTab = this.tabs.get(this.activeTabId);
+    if (activeTab) {
+        const finalUrl = url.includes('://') ? url : `https://${url}`;
+        activeTab.view.webContents.loadURL(finalUrl);
+        // Hide UI immediately
+        this.hideUi();
+    }
+  }
+
   public switchToTab(id: string) {
     if (!this.tabs.has(id)) return;
     
@@ -135,9 +152,9 @@ export class TabManager {
 
   // --- UI Control Helpers ---
 
-  public showOmnibar() {
-      console.log('[TabManager] showOmnibar invoked');
-      this.setUiMode('omnibar');
+  public showOmnibar(intent: 'new-tab' | 'current-tab' = 'new-tab') {
+      console.log(`[TabManager] showOmnibar invoked with intent: ${intent}`);
+      this.setUiMode('omnibar', intent);
   }
 
   public showTabSwitcher() {
@@ -167,17 +184,20 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher') {
+  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher', intent?: string) {
       console.log(`[TabManager] setUiMode: ${mode}`);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
       
       let payload: any = undefined;
-      if (mode === 'omnibar' && this.activeTabId) {
-          const activeTab = this.tabs.get(this.activeTabId);
-          if (activeTab) {
-              payload = activeTab.url;
+      if (mode === 'omnibar') {
+          payload = { intent };
+          if (this.activeTabId) {
+              const activeTab = this.tabs.get(this.activeTabId);
+              if (activeTab) {
+                  payload.url = activeTab.url;
+              }
           }
       }
       
