@@ -3,14 +3,17 @@ import { Search, Globe, File } from 'lucide-solid';
 import Fuse from 'fuse.js';
 import './TabSwitcher.css';
 
-interface Tab {
+export interface Tab {
   id: string;
   title: string;
   url: string;
 }
 
-export function TabSwitcher() {
-  const [tabs, setTabs] = createSignal<Tab[]>([]);
+export interface TabSwitcherProps {
+  tabs: Tab[];
+}
+
+export function TabSwitcher(props: TabSwitcherProps) {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   let inputRef: HTMLInputElement | undefined;
@@ -18,13 +21,6 @@ export function TabSwitcher() {
 
   onMount(() => {
     inputRef?.focus();
-
-    if (window.browserAPI) {
-      window.browserAPI.onTabsUpdated((newTabs) => {
-        setTabs(newTabs);
-        setSelectedIndex(0);
-      });
-    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
@@ -42,6 +38,37 @@ export function TabSwitcher() {
       }
     };
 
+    const handleTabSwitchNext = () => {
+      setSelectedIndex((prev) => {
+        const next = Math.min(prev + 1, filteredTabs().length - 1);
+        if (prev === filteredTabs().length - 1) return 0; // Wrap around
+        return next;
+      });
+    };
+
+    const handleTabSwitchPrev = () => {
+      setSelectedIndex((prev) => {
+        const next = Math.max(prev - 1, 0);
+        if (prev === 0) return filteredTabs().length - 1; // Wrap around
+        return next;
+      });
+    };
+
+    const handleTabSwitchSelect = () => {
+      const selectedTab = filteredTabs()[selectedIndex()];
+      if (selectedTab && window.browserAPI) {
+        window.browserAPI.switchTab(selectedTab.id);
+      }
+    };
+
+    if (window.browserAPI && window.browserAPI.onTabSwitcherAction) {
+      window.browserAPI.onTabSwitcherAction((action) => {
+        if (action === 'next') handleTabSwitchNext();
+        else if (action === 'prev') handleTabSwitchPrev();
+        else if (action === 'select') handleTabSwitchSelect();
+      });
+    }
+
     window.addEventListener('keydown', handleKeyDown);
     onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
   });
@@ -53,8 +80,8 @@ export function TabSwitcher() {
 
   const filteredTabs = () => {
     const q = searchQuery().trim();
-    if (!q) return tabs();
-    const fuse = new Fuse(tabs(), fuseOptions);
+    if (!q) return props.tabs;
+    const fuse = new Fuse(props.tabs, fuseOptions);
     return fuse.search(q).map(result => result.item);
   };
 

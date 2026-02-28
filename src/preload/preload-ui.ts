@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => {
     ipcRenderer.on('update-tabs', (_event, tabs) => callback(tabs));
   },
+  onTabSwitcherAction: (callback: (action: 'next' | 'prev' | 'select') => void) => {
+    ipcRenderer.on('tab-switcher-action', (_event, action) => callback(action));
+  },
 
   // Sends actions to Main
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
@@ -24,6 +27,7 @@ declare global {
     browserAPI: {
       onModeChanged: (callback: (mode: UiMode) => void) => void;
       onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => void;
+      onTabSwitcherAction?: (callback: (action: 'next' | 'prev' | 'select') => void) => void;
       openUrl: (url: string) => void;
       switchTab: (tabId: string) => void;
       closeCurrentTab: () => void;

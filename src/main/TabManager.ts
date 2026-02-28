@@ -13,6 +13,7 @@ export class TabManager {
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
   private tabCounter = 0;
+  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' = 'hidden';
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView) {
     this.mainWindow = mainWindow;
@@ -145,6 +146,16 @@ export class TabManager {
       this.broadcastTabsUpdate();
       this.setUiMode('tab-switcher');
   }
+
+  public handleTabNavigate(direction: 'next' | 'prev') {
+      if (this.currentMode === 'tab-switcher') {
+          this.uiView.webContents.send('tab-switcher-action', direction);
+      } else {
+          this.showTabSwitcher();
+          // Send 'next' immediately so first cmd+tab selects the second item (previous tab)
+          // Actually, since selectedIndex defaults to 0, let's just let it be 0.
+      }
+  }
   
   public hideUi() {
       console.log('[TabManager] hideUi invoked');
@@ -159,6 +170,8 @@ export class TabManager {
   private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher') {
       console.log(`[TabManager] setUiMode: ${mode}`);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+      
+      this.currentMode = mode;
       
       // Send IPC to SolidJS to show the correct component
       this.uiView.webContents.send('update-ui-mode', mode);

@@ -24,7 +24,22 @@ function registerShortcuts(manager: TabManager) {
   
   globalShortcut.register('Control+Tab', () => {
     console.log('[GlobalShortcut] Ctrl+Tab pressed');
-    manager.showTabSwitcher();
+    manager.handleTabNavigate('next');
+  });
+
+  globalShortcut.register('Control+Shift+Tab', () => {
+    console.log('[GlobalShortcut] Ctrl+Shift+Tab pressed');
+    manager.handleTabNavigate('prev');
+  });
+
+  globalShortcut.register('CommandOrControl+Tab', () => {
+    console.log('[GlobalShortcut] Cmd+Tab pressed');
+    manager.handleTabNavigate('next');
+  });
+
+  globalShortcut.register('CommandOrControl+Shift+Tab', () => {
+    console.log('[GlobalShortcut] Cmd+Shift+Tab pressed');
+    manager.handleTabNavigate('prev');
   });
   
   globalShortcut.register('CommandOrControl+W', () => {

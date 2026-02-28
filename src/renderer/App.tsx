@@ -1,17 +1,21 @@
 import { createSignal, onMount, onCleanup, Match, Switch } from 'solid-js';
 import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
-import { TabSwitcher } from './components/TabSwitcher/TabSwitcher';
+import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import './App.css';
 
 export function App() {
   const [mode, setMode] = createSignal<UiMode>('hidden');
+  const [tabs, setTabs] = createSignal<Tab[]>([]);
 
   onMount(() => {
     // Listen for mode changes from Main Process
     if (window.browserAPI) {
       window.browserAPI.onModeChanged((newMode: UiMode) => {
         setMode(newMode);
+      });
+      window.browserAPI.onTabsUpdated((newTabs: Tab[]) => {
+        setTabs(newTabs);
       });
     }
 
@@ -30,14 +34,24 @@ export function App() {
     onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
   });
 
+  const handleBackdropClick = (e: MouseEvent) => {
+    if (e.target === e.currentTarget && mode() !== 'hidden') {
+      if (window.browserAPI) {
+        window.browserAPI.hideUi();
+      } else {
+        setMode('hidden');
+      }
+    }
+  };
+
   return (
-    <div class="App">
+    <div class="App" onClick={handleBackdropClick}>
       <Switch>
         <Match when={mode() === 'omnibar'}>
           <Omnibar />
         </Match>
         <Match when={mode() === 'tab-switcher'}>
-          <TabSwitcher />
+          <TabSwitcher tabs={tabs()} />
         </Match>
         <Match when={mode() === 'hidden'}>
            {/* Render nothing, pure transparent window */}
