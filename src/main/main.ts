@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session } from 'electron';
+import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
@@ -15,9 +15,122 @@ interface SessionData {
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
+const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 const windowManagers = new Map<number, TabManager>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
+
+/* ────── Settings persistence ────── */
+const DEFAULT_SETTINGS: Record<string, any> = {
+  searchEngine: 'google',
+  customSearchUrl: '',
+  startupBehavior: 'restore',
+  theme: 'system',
+  pageZoom: 100,
+  doNotTrack: false,
+  blockThirdPartyCookies: false,
+  clearDataOnExit: false,
+  downloadPath: '',
+  askBeforeDownload: true,
+  switchToNewTab: true,
+  closeWindowWithLastTab: false,
+  enableJavascript: true,
+  enableImages: true,
+  enableWebGL: true,
+};
+
+function loadSettings(): Record<string, any> {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch (err) {
+    console.error('[Main] Failed to load settings:', err);
+  }
+  return { ...DEFAULT_SETTINGS };
+}
+
+function saveSettings(settings: Record<string, any>) {
+  try {
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+    console.log('[Main] Settings saved.');
+  } catch (err) {
+    console.error('[Main] Failed to save settings:', err);
+  }
+}
+
+let browserSettings = loadSettings();
+
+/* ────── Search engine URL map ────── */
+const SEARCH_ENGINE_URLS: Record<string, string> = {
+  google: 'https://www.google.com/search?q=%s',
+  duckduckgo: 'https://duckduckgo.com/?q=%s',
+  bing: 'https://www.bing.com/search?q=%s',
+  brave: 'https://search.brave.com/search?q=%s',
+  ecosia: 'https://www.ecosia.org/search?q=%s',
+  startpage: 'https://www.startpage.com/do/dsearch?query=%s',
+};
+
+function getSearchUrlTemplate(): string {
+  if (browserSettings.searchEngine === 'custom' && browserSettings.customSearchUrl) {
+    return browserSettings.customSearchUrl;
+  }
+  return SEARCH_ENGINE_URLS[browserSettings.searchEngine] || SEARCH_ENGINE_URLS.google;
+}
+
+/* ────── Web-request handlers (DNT, third-party cookie blocking, image blocking) ────── */
+function setupWebRequestHandlers() {
+  const ses = session.defaultSession;
+
+  // Single onBeforeSendHeaders handler – reads live settings
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    if (browserSettings.doNotTrack) {
+      headers['DNT'] = '1';
+      headers['Sec-GPC'] = '1';
+    }
+    callback({ requestHeaders: headers });
+  });
+
+  // Single onHeadersReceived handler – block third-party cookies
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const responseHeaders = { ...details.responseHeaders };
+    if (browserSettings.blockThirdPartyCookies && details.referrer) {
+      try {
+        const reqHost = new URL(details.url).hostname;
+        const refHost = new URL(details.referrer).hostname;
+        // Consider same root domain as first-party
+        if (reqHost !== refHost && !reqHost.endsWith(`.${refHost}`) && !refHost.endsWith(`.${reqHost}`)) {
+          delete responseHeaders['set-cookie'];
+          delete responseHeaders['Set-Cookie'];
+        }
+      } catch { /* ignore malformed URLs */ }
+    }
+    callback({ responseHeaders });
+  });
+
+  // Image blocking
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    if (browserSettings.enableImages === false && details.resourceType === 'image') {
+      callback({ cancel: true });
+      return;
+    }
+    callback({});
+  });
+}
+
+/* ────── Download handler ────── */
+function setupDownloadHandler() {
+  session.defaultSession.on('will-download', (_event, item, _webContents) => {
+    if (!browserSettings.askBeforeDownload) {
+      const downloadDir = browserSettings.downloadPath || app.getPath('downloads');
+      const filePath = path.join(downloadDir, item.getFilename());
+      item.setSavePath(filePath);
+    }
+    // When askBeforeDownload is true, Electron shows the default save dialog
+  });
+}
 
 function saveSession() {
   if (isQuitting) return;
@@ -220,6 +333,14 @@ function setupMenu() {
                 if (win) windowManagers.get(win.id)?.showHistory();
             }
           },
+          {
+            label: 'Settings',
+            accelerator: 'CmdOrCtrl+,',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showSettings();
+            }
+          },
           { type: 'separator' },
           {
             label: 'Reload',
@@ -352,7 +473,7 @@ function createWindow(initialState?: WindowState) {
     console.log(`[UI Renderer] ${message} (line ${line})`);
   });
 
-  const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, initialState);
+  const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, () => browserSettings, initialState);
   windowManagers.set(mainWindow.id, manager);
 
   uiView.webContents.on('did-finish-load', () => {
@@ -434,6 +555,68 @@ ipcMain.on('show-history', (event) => {
   if (win) windowManagers.get(win.id)?.showHistory();
 });
 
+ipcMain.on('show-settings', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.showSettings();
+});
+
+// Settings IPC Handlers
+ipcMain.handle('settings:get', () => {
+  return {
+    ...browserSettings,
+    searchUrlTemplate: getSearchUrlTemplate(),
+  };
+});
+
+ipcMain.on('settings:set', (_event, key: string, value: any) => {
+  browserSettings[key] = value;
+  saveSettings(browserSettings);
+  // Zoom is the only setting that needs immediate application to existing tabs
+  if (key === 'pageZoom') {
+    for (const manager of windowManagers.values()) {
+      manager.setAllTabsZoom(value / 100);
+    }
+  }
+  // Other settings (DNT, cookies, images) are read live by webRequest handlers
+});
+
+ipcMain.on('settings:reset', () => {
+  browserSettings = { ...DEFAULT_SETTINGS };
+  saveSettings(browserSettings);
+});
+
+ipcMain.on('settings:clear-browsing-data', async () => {
+  try {
+    await session.defaultSession.clearStorageData();
+    await session.defaultSession.clearCache();
+    await session.defaultSession.clearAuthCache();
+    historyManager.clearAll();
+    console.log('[Main] Browsing data cleared.');
+  } catch (err) {
+    console.error('[Main] Failed to clear browsing data:', err);
+  }
+});
+
+ipcMain.on('settings:choose-download-path', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return;
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openDirectory', 'createDirectory'],
+    title: 'Choose download folder',
+  });
+  if (!result.canceled && result.filePaths.length > 0) {
+    const chosen = result.filePaths[0];
+    browserSettings.downloadPath = chosen;
+    saveSettings(browserSettings);
+    // Notify the sender (Settings tab) of the new path
+    event.sender.send('settings:download-path-chosen', chosen);
+  }
+});
+
+ipcMain.handle('settings:search-url-template', () => {
+  return getSearchUrlTemplate();
+});
+
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
 // Uses managed per-tab navigation history so back/forward survives session restore.
 ipcMain.on('nav-gesture-back', (event) => {
@@ -490,12 +673,23 @@ function loadSession() {
 
 app.whenReady().then(async () => {
   setupMenu();
+  setupWebRequestHandlers();
+  setupDownloadHandler();
 
   // Restore session cookies saved from the previous run
   await restoreSessionCookies();
 
-  if (!loadSession()) {
+  const startupBehavior = browserSettings.startupBehavior || 'restore';
+
+  if (startupBehavior === 'restore') {
+    if (!loadSession()) {
+      createWindow(); // Falls back to fresh window → browser://home
+    }
+  } else {
+    // 'home' or 'blank' → skip session restore, open fresh window
     createWindow();
+    // For 'blank', showHome() still opens browser://home which is our new-tab page.
+    // This matches the expected behavior of a clean start page.
   }
 
   app.on('activate', () => {
@@ -521,6 +715,18 @@ app.on('before-quit', async () => {
 
   // Persist session cookies so users stay logged in
   await saveSessionCookies();
+
+  // If user elected to clear data on exit, do it now
+  if (browserSettings.clearDataOnExit) {
+    try {
+      await session.defaultSession.clearStorageData();
+      await session.defaultSession.clearCache();
+      historyManager.clearAll();
+      console.log('[Main] Cleared browsing data on exit per settings.');
+    } catch (err) {
+      console.error('[Main] Failed to clear browsing data on exit:', err);
+    }
+  }
 
   // Flush all browsing data to disk
   try {

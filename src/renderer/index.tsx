@@ -10,4 +10,25 @@ if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
   );
 }
 
-render(() => <App />, root!);
+const hash = window.location.hash;
+
+if (hash.startsWith('#/home') || hash.startsWith('#/settings')) {
+  // Internal browser:// page – render standalone (not as overlay)
+  // Override the transparent/pointer-events-none styles on #root
+  root!.style.pointerEvents = 'auto';
+  root!.style.justifyContent = 'stretch';
+  root!.style.alignItems = 'stretch';
+
+  if (hash.startsWith('#/home')) {
+    import('./components/Home/Home').then(({ Home }) => {
+      render(() => <Home />, root!);
+    });
+  } else {
+    import('./components/Settings/Settings').then(({ Settings }) => {
+      render(() => <Settings />, root!);
+    });
+  }
+} else {
+  // Overlay UI (omnibar, tab-switcher, history)
+  render(() => <App />, root!);
+}

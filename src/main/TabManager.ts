@@ -3,6 +3,9 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 
+/** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
+export const BROWSER_SCHEME = 'browser';
+
 export interface TabData {
   id: string;
   url: string;
@@ -18,6 +21,8 @@ export interface TabManagerState {
   activeTabId: string | null;
 }
 
+const isDev = process.env.NODE_ENV !== 'production';
+
 export class TabManager {
   private tabs: Map<string, TabData> = new Map();
   private openOrder: string[] = [];       // Visual/creation order
@@ -26,17 +31,19 @@ export class TabManager {
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
   private tabCounter = 0;
-  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history' = 'hidden';
+  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'history' = 'hidden';
   private onStateChange: () => void;
   private historyManager: HistoryManager;
+  private getSettings: () => Record<string, any>;
   /** Tracks tab IDs currently doing a managed back/forward navigation. */
   private managedNavTabs: Set<string> = new Set();
 
-  constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, initialState?: TabManagerState) {
+  constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
     this.uiView = uiView;
     this.onStateChange = onStateChange;
     this.historyManager = historyManager;
+    this.getSettings = getSettings;
 
     if (initialState && initialState.tabs.length > 0) {
       initialState.tabs.forEach(tab => {
@@ -92,117 +99,127 @@ export class TabManager {
       }
   }
 
+  /** Check if a URL is an internal browser:// page */
+  private isInternalUrl(url: string): boolean {
+    return url.startsWith(`${BROWSER_SCHEME}://`);
+  }
+
+  /** Load the renderer HTML for an internal page */
+  private loadInternalPage(view: WebContentsView, url: string) {
+    const page = url.replace(`${BROWSER_SCHEME}://`, '');
+    if (isDev) {
+      view.webContents.loadURL(`http://localhost:5173/#/${page}`);
+    } else {
+      view.webContents.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: `/${page}` });
+    }
+  }
+
   private initTabView(id: string) {
     const tab = this.tabs.get(id);
     if (!tab || tab.view) return;
 
-    console.log(`[TabManager] Initializing view for tab: ${id} (${tab.url})`);
+    const isInternal = this.isInternalUrl(tab.url);
+    const settings = this.getSettings();
+
+    console.log(`[TabManager] Initializing view for tab: ${id} (${tab.url})${isInternal ? ' [internal]' : ''}`);
 
     const view = new WebContentsView({
       webPreferences: {
-        preload: path.join(__dirname, '../preload/preload-tab.js'),
+        preload: path.join(__dirname, isInternal ? '../preload/preload-ui.js' : '../preload/preload-tab.js'),
         nodeIntegration: false,
         contextIsolation: true,
+        javascript: isInternal ? true : settings.enableJavascript !== false,
       }
     });
 
-    registerContextMenu(view.webContents, {
-      openInNewTab: (url) => this.openTabInBackground(url),
-      openInNewTabAndSwitch: (url) => this.openTab(url, true),
-    });
+    if (!isInternal) {
+      // ── Regular web-tab event handlers ──
+      registerContextMenu(view.webContents, {
+        openInNewTab: (url) => this.openTabInBackground(url),
+        openInNewTabAndSwitch: (url) => this.openTab(url, true),
+      });
 
-    view.webContents.setWindowOpenHandler(({ url, disposition }) => {
-      if (disposition === 'foreground-tab') {
-        this.openTab(url, true);  // Insert after current in open order
-      } else {
-        this.openTabInBackground(url);
-      }
-      return { action: 'deny' };
-    });
+      view.webContents.setWindowOpenHandler(({ url, disposition }) => {
+        if (disposition === 'foreground-tab') {
+          this.openTab(url, true);
+        } else {
+          this.openTabInBackground(url);
+        }
+        return { action: 'deny' };
+      });
 
-    // Flag to identify the first did-navigate (from loadURL) vs subsequent user navigations
-    let isInitialLoad = true;
+      let isInitialLoad = true;
 
-    view.webContents.on('page-title-updated', (_e, title) => {
-      const t = this.tabs.get(id);
-      if (t) {
-        t.title = title;
-        this.broadcastTabsUpdate();
-        this.onStateChange();
-        // Update history with improved title
-        this.historyManager.addVisit(t.url, title);
-      }
-    });
+      view.webContents.on('page-title-updated', (_e, title) => {
+        const t = this.tabs.get(id);
+        if (t) {
+          t.title = title;
+          this.broadcastTabsUpdate();
+          this.onStateChange();
+          this.historyManager.addVisit(t.url, title);
+        }
+      });
 
-    view.webContents.on('did-navigate', (_e, url) => {
+      view.webContents.on('did-navigate', (_e, url) => {
         const t = this.tabs.get(id);
         if (t) {
           t.url = url;
-
-          // ── Update managed per-tab navigation history ──
           if (isInitialLoad) {
             isInitialLoad = false;
-            // Initial loadURL: update current entry in-place if redirected
             if (t.navHistory.entries[t.navHistory.currentIndex] !== url) {
               t.navHistory.entries[t.navHistory.currentIndex] = url;
-              console.log(`[TabManager] did-navigate (initial, redirect) ${id}: ${url}`);
-            } else {
-              console.log(`[TabManager] did-navigate (initial) ${id}: ${url}`);
             }
           } else if (this.managedNavTabs.has(id)) {
             this.managedNavTabs.delete(id);
-            // Managed back/forward: update entry in-place if redirected
             if (t.navHistory.entries[t.navHistory.currentIndex] !== url) {
               t.navHistory.entries[t.navHistory.currentIndex] = url;
-              console.log(`[TabManager] did-navigate (managed, redirect) ${id}: ${url}`);
-            } else {
-              console.log(`[TabManager] did-navigate (managed) ${id}: ${url} – index=${t.navHistory.currentIndex}`);
             }
           } else {
-            // User-initiated navigation: truncate forward entries, push new URL
             const nh = t.navHistory;
             if (nh.entries[nh.currentIndex] !== url) {
               nh.entries.splice(nh.currentIndex + 1);
               nh.entries.push(url);
               nh.currentIndex = nh.entries.length - 1;
-              console.log(`[TabManager] did-navigate (push) ${id}: ${url} – index=${nh.currentIndex}, total=${nh.entries.length}`);
-            } else {
-              console.log(`[TabManager] did-navigate (dedup) ${id}: ${url}`);
             }
           }
-
           this.broadcastTabsUpdate();
           this.onStateChange();
-          // Record navigation in history
           this.historyManager.addVisit(url, t.title);
         }
-    });
+      });
 
-    view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
         const t = this.tabs.get(id);
         if (t) {
           t.url = url;
-
-          // Track in-page navigations (pushState, hash changes) in main frame only
           if (isMainFrame && !this.managedNavTabs.has(id)) {
             const nh = t.navHistory;
             if (nh.entries[nh.currentIndex] !== url) {
               nh.entries.splice(nh.currentIndex + 1);
               nh.entries.push(url);
               nh.currentIndex = nh.entries.length - 1;
-              console.log(`[TabManager] did-navigate-in-page (push) ${id}: ${url} – index=${nh.currentIndex}`);
             }
           }
-
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(url, t.title);
         }
-    });
-    
-    view.webContents.loadURL(tab.url);
-    tab.view = view;
+      });
 
+      // Apply page zoom setting to new tab
+      if (settings.pageZoom && settings.pageZoom !== 100) {
+        view.webContents.setZoomFactor(settings.pageZoom / 100);
+      }
+
+      view.webContents.loadURL(tab.url);
+    } else {
+      // ── Internal browser:// page ──
+      const page = tab.url.replace(`${BROWSER_SCHEME}://`, '');
+      tab.title = page.charAt(0).toUpperCase() + page.slice(1); // "Settings", "Home"
+      this.loadInternalPage(view, tab.url);
+    }
+
+    tab.view = view;
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
   }
@@ -213,6 +230,12 @@ export class TabManager {
    *                     If false, append to end (for Cmd+T / omnibar new-tab).
    */
   public openTab(url: string, afterCurrent: boolean = false) {
+    // Intercept internal browser:// URLs
+    if (this.isInternalUrl(url)) {
+      this.openInternalPage(url);
+      return;
+    }
+
     const finalUrl = url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
@@ -231,7 +254,23 @@ export class TabManager {
     }
     
     // switchToTab handles adding to switchHistory
-    this.switchToTab(id);
+    const settings = this.getSettings();
+    if (settings.switchToNewTab === false && this.activeTabId && !afterCurrent) {
+      // Open in background when setting is off and it's a user-initiated new tab
+      this.switchHistory.splice(1, 0, id);
+      this.initTabView(id);
+      // Keep current tab on top
+      if (this.activeTabId) {
+        const activeTab = this.tabs.get(this.activeTabId);
+        if (activeTab?.view) {
+          try { this.mainWindow.contentView.removeChildView(activeTab.view); } catch(e) {}
+          this.mainWindow.contentView.addChildView(activeTab.view);
+          activeTab.view.webContents.focus();
+        }
+      }
+    } else {
+      this.switchToTab(id);
+    }
     this.broadcastTabsUpdate();
     this.onStateChange();
   }
@@ -286,12 +325,24 @@ export class TabManager {
   }
 
   public navigateActiveTab(url: string) {
+    // Intercept internal browser:// URLs
+    if (this.isInternalUrl(url)) {
+      this.openInternalPage(url);
+      return;
+    }
+
     if (!this.activeTabId) {
         this.openTab(url);
         return;
     }
-    
+
+    // If the active tab is an internal page, open in a new tab instead of replacing
     const activeTab = this.tabs.get(this.activeTabId);
+    if (activeTab && this.isInternalUrl(activeTab.url)) {
+      this.openTab(url);
+      return;
+    }
+    
     if (activeTab) {
         const finalUrl = url.includes('://') ? url : `https://${url}`;
         if (!activeTab.view) {
@@ -412,8 +463,14 @@ export class TabManager {
      if (this.switchHistory.length > 0) {
          this.switchToTab(this.switchHistory[0]);
      } else {
-         this.broadcastTabsUpdate();
-         this.setUiMode('home');
+         // No tabs left
+         const settings = this.getSettings();
+         if (settings.closeWindowWithLastTab) {
+           this.mainWindow.close();
+         } else {
+           this.broadcastTabsUpdate();
+           this.showHome();
+         }
      }
      this.onStateChange();
   }
@@ -441,9 +498,37 @@ export class TabManager {
       this.setUiMode('history');
   }
 
+  /** Open an internal browser:// page as a tab (reuse existing if found) */
+  private openInternalPage(url: string) {
+    // Find existing tab with this URL
+    for (const [id, tab] of this.tabs.entries()) {
+      if (tab.url === url) {
+        this.switchToTab(id);
+        return;
+      }
+    }
+    // Create new tab
+    const id = `tab-${this.tabCounter++}`;
+    const page = url.replace(`${BROWSER_SCHEME}://`, '');
+    const title = page.charAt(0).toUpperCase() + page.slice(1);
+    this.tabs.set(id, { id, url, title, navHistory: { entries: [url], currentIndex: 0 } });
+    this.openOrder.push(id);
+    this.switchToTab(id);
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  public showHome() {
+      this.openInternalPage(`${BROWSER_SCHEME}://home`);
+  }
+
+  public showSettings() {
+      this.openInternalPage(`${BROWSER_SCHEME}://settings`);
+  }
+
   public hideUi() {
       if (this.tabs.size === 0) {
-          this.setUiMode('home');
+          this.showHome();
           return;
       }
       this.setUiMode('hidden');
@@ -454,7 +539,7 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history', intent?: string) {
+  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'history', intent?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
@@ -485,11 +570,7 @@ export class TabManager {
           this.mainWindow.setIgnoreMouseEvents(false);
           this.uiView.webContents.focus();
       } else {
-          if (this.tabs.size === 0) {
-              this.mainWindow.setIgnoreMouseEvents(true, { forward: true });
-          } else {
-              this.mainWindow.setIgnoreMouseEvents(false);
-          }
+          this.mainWindow.setIgnoreMouseEvents(false);
       }
   }
 
@@ -572,10 +653,6 @@ export class TabManager {
     }
   }
 
-  public showHome() {
-    this.setUiMode('home');
-  }
-
   public getState(): TabManagerState {
     return {
       tabs: Array.from(this.tabs.values()).map(t => ({
@@ -588,5 +665,14 @@ export class TabManager {
       switchHistory: [...this.switchHistory],
       activeTabId: this.activeTabId
     };
+  }
+
+  /** Apply zoom factor to all existing tab views */
+  public setAllTabsZoom(zoomFactor: number) {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && !tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.setZoomFactor(zoomFactor);
+      }
+    }
   }
 }

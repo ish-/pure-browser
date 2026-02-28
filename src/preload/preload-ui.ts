@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history';
 
 export interface HistoryEntry {
   id: string;
@@ -36,6 +36,18 @@ contextBridge.exposeInMainWorld('browserAPI', {
   historyDelete: (ids: string[]) => ipcRenderer.send('history:delete', ids),
   historyClear: () => ipcRenderer.send('history:clear'),
   showHistory: () => ipcRenderer.send('show-history'),
+
+  // Settings APIs
+  showSettings: () => ipcRenderer.send('show-settings'),
+  settingsGet: (): Promise<Record<string, any>> => ipcRenderer.invoke('settings:get'),
+  settingsSet: (key: string, value: any) => ipcRenderer.send('settings:set', key, value),
+  settingsReset: () => ipcRenderer.send('settings:reset'),
+  settingsClearBrowsingData: () => ipcRenderer.send('settings:clear-browsing-data'),
+  settingsChooseDownloadPath: () => ipcRenderer.send('settings:choose-download-path'),
+  onDownloadPathChosen: (callback: (path: string) => void) => {
+    ipcRenderer.on('settings:download-path-chosen', (_event, p) => callback(p));
+  },
+  getSearchUrlTemplate: (): Promise<string> => ipcRenderer.invoke('settings:search-url-template'),
 });
 
 // Add TypeScript definition for window
@@ -56,6 +68,15 @@ declare global {
       historyDelete: (ids: string[]) => void;
       historyClear: () => void;
       showHistory: () => void;
+      // Settings
+      showSettings: () => void;
+      settingsGet: () => Promise<Record<string, any>>;
+      settingsSet: (key: string, value: any) => void;
+      settingsReset: () => void;
+      settingsClearBrowsingData: () => void;
+      settingsChooseDownloadPath: () => void;
+      onDownloadPathChosen: (callback: (path: string) => void) => void;
+      getSearchUrlTemplate: () => Promise<string>;
     };
   }
 }

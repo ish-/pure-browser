@@ -1,0 +1,465 @@
+import { createSignal, onMount, For, Show, type Component } from 'solid-js';
+import { Dynamic } from 'solid-js/web';
+import {
+  Settings as SettingsIcon,
+  Search,
+  Shield,
+  Download,
+  Keyboard,
+  Info,
+  X,
+  Palette,
+  RotateCcw,
+} from 'lucide-solid';
+import './Settings.css';
+
+/* ────────────────────────────────────────────────────── */
+/*  Types                                                 */
+/* ────────────────────────────────────────────────────── */
+
+export interface BrowserSettings {
+  // Search
+  searchEngine: string;
+  customSearchUrl: string;
+
+  // Startup
+  startupBehavior: 'restore' | 'home' | 'blank';
+
+  // Appearance
+  theme: 'system' | 'light' | 'dark';
+  pageZoom: number; // 50 – 200, percentage
+
+  // Privacy
+  doNotTrack: boolean;
+  blockThirdPartyCookies: boolean;
+  clearDataOnExit: boolean;
+
+  // Downloads
+  downloadPath: string;
+  askBeforeDownload: boolean;
+
+  // Tabs
+  switchToNewTab: boolean;
+  closeWindowWithLastTab: boolean;
+
+  // Content
+  enableJavascript: boolean;
+  enableImages: boolean;
+  enableWebGL: boolean;
+}
+
+export const DEFAULT_SETTINGS: BrowserSettings = {
+  searchEngine: 'google',
+  customSearchUrl: '',
+  startupBehavior: 'restore',
+  theme: 'system',
+  pageZoom: 100,
+  doNotTrack: false,
+  blockThirdPartyCookies: false,
+  clearDataOnExit: false,
+  downloadPath: '',
+  askBeforeDownload: true,
+  switchToNewTab: true,
+  closeWindowWithLastTab: false,
+  enableJavascript: true,
+  enableImages: true,
+  enableWebGL: true,
+};
+
+/* ────────────────────────────────────────────────────── */
+/*  Helpers                                               */
+/* ────────────────────────────────────────────────────── */
+
+type Section = 'general' | 'appearance' | 'privacy' | 'search' | 'downloads' | 'shortcuts' | 'about';
+
+const NAV_ITEMS: { id: Section; label: string; icon: typeof SettingsIcon }[] = [
+  { id: 'general', label: 'General', icon: SettingsIcon },
+  { id: 'search', label: 'Search Engine', icon: Search },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'privacy', label: 'Privacy & Security', icon: Shield },
+  { id: 'downloads', label: 'Downloads', icon: Download },
+  { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+const SEARCH_ENGINES: { value: string; label: string; url: string }[] = [
+  { value: 'google', label: 'Google', url: 'https://www.google.com/search?q=%s' },
+  { value: 'duckduckgo', label: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+  { value: 'bing', label: 'Bing', url: 'https://www.bing.com/search?q=%s' },
+  { value: 'brave', label: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
+  { value: 'ecosia', label: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
+  { value: 'startpage', label: 'Startpage', url: 'https://www.startpage.com/do/dsearch?query=%s' },
+  { value: 'custom', label: 'Custom', url: '' },
+];
+
+const isMac = navigator.platform.toLowerCase().includes('mac');
+const mod = isMac ? '⌘' : 'Ctrl';
+
+const SHORTCUTS: { action: string; keys: string }[] = [
+  { action: 'New tab', keys: `${mod} T` },
+  { action: 'Close tab', keys: `${mod} W` },
+  { action: 'Reopen closed tab', keys: `${mod} ⇧ T` },
+  { action: 'Address bar / Search', keys: `${mod} L` },
+  { action: 'Switch tab', keys: `${mod} P` },
+  { action: 'Search tabs', keys: `${mod} E` },
+  { action: 'Next tab', keys: 'Ctrl Tab' },
+  { action: 'Previous tab', keys: 'Ctrl ⇧ Tab' },
+  { action: 'Back', keys: `${mod} [` },
+  { action: 'Forward', keys: `${mod} ]` },
+  { action: 'Reload', keys: `${mod} R` },
+  { action: 'Force reload', keys: `${mod} ⇧ R` },
+  { action: 'History', keys: `${mod} Y` },
+  { action: 'Settings', keys: `${mod} ,` },
+  { action: 'Zoom in', keys: `${mod} +` },
+  { action: 'Zoom out', keys: `${mod} −` },
+  { action: 'Reset zoom', keys: `${mod} 0` },
+  { action: 'Toggle full screen', keys: isMac ? 'Ctrl ⌘ F' : 'F11' },
+  { action: 'New window', keys: `${mod} N` },
+  { action: 'Developer tools', keys: `${mod} ⌥ I` },
+];
+
+/* ────────────────────────────────────────────────────── */
+/*  Component                                             */
+/* ────────────────────────────────────────────────────── */
+
+export function Settings() {
+  const [section, setSection] = createSignal<Section>('general');
+  const [settings, setSettings] = createSignal<BrowserSettings>({ ...DEFAULT_SETTINGS });
+
+  // Load persisted settings on mount
+  onMount(async () => {
+    if (window.browserAPI?.settingsGet) {
+      try {
+        const saved = await window.browserAPI.settingsGet();
+        if (saved && typeof saved === 'object') {
+          setSettings({ ...DEFAULT_SETTINGS, ...saved });
+        }
+      } catch (e) {
+        console.warn('[Settings] Failed to load settings', e);
+      }
+    }
+
+    // Listen for download path changes from the main process dialog
+    if (window.browserAPI?.onDownloadPathChosen) {
+      window.browserAPI.onDownloadPathChosen((newPath) => {
+        setSettings(prev => ({ ...prev, downloadPath: newPath }));
+      });
+    }
+  });
+
+  /* Persist a key immediately */
+  function update<K extends keyof BrowserSettings>(key: K, value: BrowserSettings[K]) {
+    setSettings(prev => ({ ...prev, [key]: value }));
+    window.browserAPI?.settingsSet?.(key, value);
+  }
+
+  function handleClose() {
+    window.browserAPI?.closeCurrentTab();
+  }
+
+  function handleClearData() {
+    if (confirm('Clear all browsing data? This includes history, cookies, cache and local storage.')) {
+      window.browserAPI?.settingsClearBrowsingData?.();
+    }
+  }
+
+  function handleResetSettings() {
+    if (confirm('Reset all settings to their defaults?')) {
+      const fresh = { ...DEFAULT_SETTINGS };
+      setSettings(fresh);
+      window.browserAPI?.settingsReset?.();
+    }
+  }
+
+  function handleChooseDownloadPath() {
+    window.browserAPI?.settingsChooseDownloadPath?.();
+  }
+
+  /* ── Render helpers ── */
+
+  const Toggle: Component<{ value: boolean; onChange: (v: boolean) => void }> = (props) => (
+    <div
+      class={`Settings__toggle${props.value ? ' --on' : ''}`}
+      onClick={() => props.onChange(!props.value)}
+    />
+  );
+
+  const Row: Component<{
+    label: string;
+    desc?: string;
+    children?: any;
+  }> = (props) => (
+    <div class="Settings__row">
+      <div class="Settings__row-info">
+        <span class="Settings__row-label">{props.label}</span>
+        <Show when={props.desc}>
+          <span class="Settings__row-desc">{props.desc}</span>
+        </Show>
+      </div>
+      {props.children}
+    </div>
+  );
+
+  /* ────────── Sections ────────── */
+
+  const GeneralSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">General</h3>
+
+      <Row label="On startup" desc="What to show when the browser opens">
+        <select
+          class="Settings__select"
+          value={settings().startupBehavior}
+          onChange={e => update('startupBehavior', e.currentTarget.value as BrowserSettings['startupBehavior'])}
+        >
+          <option value="restore">Continue where you left off</option>
+          <option value="home">Open home page</option>
+          <option value="blank">Open a blank page</option>
+        </select>
+      </Row>
+
+      <Row label="Switch to new tabs immediately" desc="Focus new tabs when they are opened">
+        <Toggle value={settings().switchToNewTab} onChange={v => update('switchToNewTab', v)} />
+      </Row>
+
+      <Row label="Close window with last tab" desc="Quit when the last tab is closed">
+        <Toggle
+          value={settings().closeWindowWithLastTab}
+          onChange={v => update('closeWindowWithLastTab', v)}
+        />
+      </Row>
+
+      <div class="mt-6">
+        <button class="Settings__btn Settings__btn--ghost" onClick={handleResetSettings}>
+          <span class="inline-flex items-center gap-1.5">
+            <RotateCcw size={14} />
+            Reset all settings
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const SearchSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Search Engine</h3>
+
+      <Row label="Default search engine" desc="Used when typing in the address bar">
+        <select
+          class="Settings__select"
+          value={settings().searchEngine}
+          onChange={e => update('searchEngine', e.currentTarget.value)}
+        >
+          <For each={SEARCH_ENGINES}>
+            {engine => <option value={engine.value}>{engine.label}</option>}
+          </For>
+        </select>
+      </Row>
+
+      <Show when={settings().searchEngine === 'custom'}>
+        <Row label="Custom search URL" desc="Use %s for the query placeholder">
+          <input
+            class="Settings__input"
+            type="text"
+            placeholder="https://example.com/search?q=%s"
+            value={settings().customSearchUrl}
+            onInput={e => update('customSearchUrl', e.currentTarget.value)}
+          />
+        </Row>
+      </Show>
+
+      <div class="mt-4 px-1">
+        <p class="text-xs text-gray-400">
+          Searches are sent to the selected engine when you type a query in the address bar.
+        </p>
+      </div>
+    </div>
+  );
+
+  const AppearanceSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Appearance</h3>
+
+      <Row label="Theme" desc="Control color scheme of the browser UI">
+        <select
+          class="Settings__select"
+          value={settings().theme}
+          onChange={e => update('theme', e.currentTarget.value as BrowserSettings['theme'])}
+        >
+          <option value="system">System default</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </Row>
+
+      <Row label="Page zoom" desc="Default zoom level for web pages">
+        <div class="flex items-center">
+          <input
+            class="Settings__range"
+            type="range"
+            min="50"
+            max="200"
+            step="10"
+            value={settings().pageZoom}
+            onInput={e => update('pageZoom', parseInt(e.currentTarget.value))}
+          />
+          <span class="Settings__range-value">{settings().pageZoom}%</span>
+        </div>
+      </Row>
+    </div>
+  );
+
+  const PrivacySection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Privacy & Security</h3>
+
+      <Row label="Send &quot;Do Not Track&quot; request" desc="Ask websites not to track you">
+        <Toggle value={settings().doNotTrack} onChange={v => update('doNotTrack', v)} />
+      </Row>
+
+      <Row label="Block third-party cookies" desc="Prevent cross-site tracking cookies">
+        <Toggle
+          value={settings().blockThirdPartyCookies}
+          onChange={v => update('blockThirdPartyCookies', v)}
+        />
+      </Row>
+
+      <Row label="Clear data on exit" desc="Automatically clear history, cookies and cache when quitting">
+        <Toggle value={settings().clearDataOnExit} onChange={v => update('clearDataOnExit', v)} />
+      </Row>
+
+      <div class="Settings__section mt-6">
+        <h3 class="Settings__section-title">Content</h3>
+
+        <Row label="Enable JavaScript" desc="Allow websites to run JavaScript">
+          <Toggle value={settings().enableJavascript} onChange={v => update('enableJavascript', v)} />
+        </Row>
+
+        <Row label="Load images" desc="Display images on web pages">
+          <Toggle value={settings().enableImages} onChange={v => update('enableImages', v)} />
+        </Row>
+
+        <Row label="Hardware acceleration (WebGL)" desc="Use GPU for rendering when available">
+          <Toggle value={settings().enableWebGL} onChange={v => update('enableWebGL', v)} />
+        </Row>
+      </div>
+
+      <div class="mt-4">
+        <button class="Settings__btn Settings__btn--danger" onClick={handleClearData}>
+          Clear browsing data…
+        </button>
+      </div>
+    </div>
+  );
+
+  const DownloadsSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Downloads</h3>
+
+      <Row label="Download location" desc={settings().downloadPath || 'Default system downloads folder'}>
+        <button class="Settings__btn Settings__btn--primary" onClick={handleChooseDownloadPath}>
+          Choose…
+        </button>
+      </Row>
+
+      <Row label="Ask where to save each file" desc="Show a file picker before every download">
+        <Toggle value={settings().askBeforeDownload} onChange={v => update('askBeforeDownload', v)} />
+      </Row>
+    </div>
+  );
+
+  const ShortcutsSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Keyboard Shortcuts</h3>
+
+      <div class="Settings__shortcut-grid mt-2">
+        <For each={SHORTCUTS}>
+          {s => (
+            <>
+              <span class="Settings__shortcut-action">{s.action}</span>
+              <span class="Settings__shortcut-keys">{s.keys}</span>
+            </>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+
+  const AboutSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">About Pure Browser</h3>
+
+      <div class="Settings__about mt-2">
+        <div class="Settings__about-row">
+          <span class="Settings__about-label">Version</span>
+          <span>1.0.0</span>
+        </div>
+        <div class="Settings__about-row">
+          <span class="Settings__about-label">Engine</span>
+          <span>Chromium (Electron)</span>
+        </div>
+        <div class="Settings__about-row">
+          <span class="Settings__about-label">UI</span>
+          <span>SolidJS + Tailwind CSS</span>
+        </div>
+        <div class="Settings__about-row mt-3">
+          <a
+            class="Settings__about-link"
+            onClick={() => window.browserAPI?.openUrl('https://github.com/vlavad/pure-browser')}
+          >
+            View source on GitHub ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="mt-6 text-xs text-gray-400">
+        <p>A minimal, keyboard-driven browser crafted for focus.</p>
+        <p class="mt-1">Inspired by Arc and Chromium — distilled to the essentials.</p>
+      </div>
+    </div>
+  );
+
+  /* ────────── Main render ────────── */
+
+  return (
+    <div class="Settings">
+      {/* ── Header ── */}
+      <div class="Settings__header">
+        <SettingsIcon size={18} class="text-gray-500" />
+        <span class="Settings__title">Settings</span>
+        <div class="Settings__close" onClick={handleClose}>
+          <X size={18} />
+        </div>
+      </div>
+
+      {/* ── Body ── */}
+      <div class="Settings__body">
+        {/* Sidebar */}
+        <nav class="Settings__nav">
+          <For each={NAV_ITEMS}>
+            {item => (
+              <div
+                class={`Settings__nav-item${section() === item.id ? ' --active' : ''}`}
+                onClick={() => setSection(item.id)}
+              >
+                <Dynamic component={item.icon} size={16} class="Settings__nav-icon" />
+                {item.label}
+              </div>
+            )}
+          </For>
+        </nav>
+
+        {/* Content */}
+        <div class="Settings__content">
+          <Show when={section() === 'general'}><GeneralSection /></Show>
+          <Show when={section() === 'search'}><SearchSection /></Show>
+          <Show when={section() === 'appearance'}><AppearanceSection /></Show>
+          <Show when={section() === 'privacy'}><PrivacySection /></Show>
+          <Show when={section() === 'downloads'}><DownloadsSection /></Show>
+          <Show when={section() === 'shortcuts'}><ShortcutsSection /></Show>
+          <Show when={section() === 'about'}><AboutSection /></Show>
+        </div>
+      </div>
+    </div>
+  );
+}

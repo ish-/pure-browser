@@ -2,7 +2,6 @@ import { createSignal, onMount, onCleanup, Show } from 'solid-js';
 import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
-import { Home } from './components/Home/Home';
 import { History } from './components/History/History';
 import './App.css';
 
@@ -70,10 +69,6 @@ export function App() {
 
   return (
     <div class="App" onClick={handleBackdropClick}>
-      <Show when={mode() === 'home' || tabs().length === 0}>
-        <Home />
-      </Show>
-      
       <Show when={mode() === 'omnibar'}>
         <div class="fixed inset-0 pointer-events-none">
           <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />

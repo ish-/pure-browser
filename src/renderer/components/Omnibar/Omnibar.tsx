@@ -23,6 +23,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]);
   const [selectedIndex, setSelectedIndex] = createSignal(-1);
   const [historyEntries, setHistoryEntries] = createSignal<HistoryEntry[]>([]);
+  const [searchUrlTemplate, setSearchUrlTemplate] = createSignal('https://www.google.com/search?q=%s');
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -46,6 +47,13 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     if (window.browserAPI?.historyGetAll) {
       window.browserAPI.historyGetAll().then((entries) => {
         setHistoryEntries(entries);
+      });
+    }
+
+    // Fetch configured search engine URL template
+    if (window.browserAPI?.getSearchUrlTemplate) {
+      window.browserAPI.getSearchUrlTemplate().then((url) => {
+        if (url) setSearchUrlTemplate(url);
       });
     }
   });
@@ -113,10 +121,11 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
 
   const resolveUrl = (val: string): string => {
     if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) return val;
-    if (val.includes(' ')) return `https://www.google.com/search?q=${encodeURIComponent(val)}`;
+    if (val.startsWith('browser://')) return val;
+    if (val.includes(' ')) return searchUrlTemplate().replace('%s', encodeURIComponent(val));
     if (val.startsWith('localhost') || /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(val)) return `http://${val}`;
     if (val.includes('.')) return `https://${val}`;
-    return `https://www.google.com/search?q=${encodeURIComponent(val)}`;
+    return searchUrlTemplate().replace('%s', encodeURIComponent(val));
   };
 
   const submit = (url: string, isHistoryUrl: boolean = false) => {
