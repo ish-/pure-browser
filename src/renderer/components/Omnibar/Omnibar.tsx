@@ -7,7 +7,6 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   let inputRef: HTMLInputElement | undefined;
 
   onMount(() => {
-  onMount(() => {
     createEffect(() => {
       const url = props.initialUrl || '';
       setInputUrl(url);
