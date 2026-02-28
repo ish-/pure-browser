@@ -42,7 +42,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: Math.floor(width * 0.8),
     height: Math.floor(height * 0.8),
-    titleBarStyle: 'hidden',
+    frame: false,
     transparent: true,
     webPreferences: {
       nodeIntegration: false,
@@ -77,6 +77,13 @@ function createWindow() {
   } else {
     uiView.webContents.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    uiView = null;
+    tabManager = null;
+    globalShortcut.unregisterAll();
+  });
 }
 
 app.whenReady().then(() => {

@@ -22,6 +22,7 @@ export class TabManager {
     ipcMain.on('open-url', (_, url) => this.openTab(url));
     ipcMain.on('switch-tab', (_, tabId) => this.switchToTab(tabId));
     ipcMain.on('close-current-tab', () => this.closeCurrentTab());
+    ipcMain.on('hide-ui', () => this.hideUi());
     
     // Centralize resize logic here
     this.mainWindow.on('resize', () => {
@@ -127,6 +128,7 @@ export class TabManager {
          this.switchToTab(firstAvailable);
      } else {
          this.broadcastTabsUpdate();
+         this.hideUi();
      }
   }
 
@@ -140,6 +142,7 @@ export class TabManager {
   public showTabSwitcher() {
       console.log(`[TabManager] showTabSwitcher invoked, tabs count: ${this.tabs.size}`);
       if (this.tabs.size === 0) return; // Don't show if empty
+      this.broadcastTabsUpdate();
       this.setUiMode('tab-switcher');
   }
   
@@ -155,6 +158,8 @@ export class TabManager {
 
   private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher') {
       console.log(`[TabManager] setUiMode: ${mode}`);
+      if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+      
       // Send IPC to SolidJS to show the correct component
       this.uiView.webContents.send('update-ui-mode', mode);
       
