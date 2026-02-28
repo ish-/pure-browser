@@ -83,9 +83,15 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
     if (window.browserAPI && window.browserAPI.onTabSwitcherAction) {
       window.browserAPI.onTabSwitcherAction((action) => {
-        if (action === 'next') handleTabSwitchNext();
-        else if (action === 'prev') handleTabSwitchPrev();
-        else if (action === 'select') handleTabSwitchSelect();
+        if (action === 'next') {
+          setCurrentIntent('navigate');
+          handleTabSwitchNext();
+        } else if (action === 'prev') {
+          setCurrentIntent('navigate');
+          handleTabSwitchPrev();
+        } else if (action === 'select') {
+          handleTabSwitchSelect();
+        }
       });
     }
 
