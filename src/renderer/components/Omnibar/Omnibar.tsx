@@ -1,0 +1,44 @@
+import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
+import { Search } from 'lucide-solid';
+import './Omnibar.css';
+
+export function Omnibar() {
+  const [inputUrl, setInputUrl] = createSignal('');
+  let inputRef: HTMLInputElement | undefined;
+
+  onMount(() => {
+    // Focus the input when the component mounts (which means main process showed it)
+    inputRef?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        const val = inputUrl().trim();
+        if (val && window.browserAPI) {
+          // Send to main process
+          window.browserAPI.openUrl(val);
+          // UI will be hidden by Main process, but clear input anyway
+          setInputUrl('');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
+  });
+
+  return (
+    <div class="Omnibar">
+      <div class="Omnibar__container">
+        <Search class="Omnibar__icon" size={20} />
+        <input
+          ref={inputRef}
+          type="text"
+          class="Omnibar__input"
+          placeholder="Search or type a URL..."
+          value={inputUrl()}
+          onInput={(e) => setInputUrl(e.currentTarget.value)}
+        />
+      </div>
+    </div>
+  );
+}

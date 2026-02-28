@@ -1,0 +1,5 @@
+/* @/src/renderer/App.css */
+.App {
+  /* Catch pointer events only on the actual UI elements */
+  @apply pointer-events-auto;
+}

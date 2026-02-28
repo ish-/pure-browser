@@ -1,0 +1,113 @@
+import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
+import { Search, Globe, File } from 'lucide-solid';
+import Fuse from 'fuse.js';
+import './TabSwitcher.css';
+
+interface Tab {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export function TabSwitcher() {
+  const [tabs, setTabs] = createSignal<Tab[]>([]);
+  const [searchQuery, setSearchQuery] = createSignal('');
+  const [selectedIndex, setSelectedIndex] = createSignal(0);
+  let inputRef: HTMLInputElement | undefined;
+  let listRef: HTMLUListElement | undefined;
+
+  onMount(() => {
+    inputRef?.focus();
+
+    if (window.browserAPI) {
+      window.browserAPI.onTabsUpdated((newTabs) => {
+        setTabs(newTabs);
+        setSelectedIndex(0);
+      });
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((prev) => Math.min(prev + 1, filteredTabs().length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((prev) => Math.max(prev - 1, 0));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const selectedTab = filteredTabs()[selectedIndex()];
+        if (selectedTab && window.browserAPI) {
+          window.browserAPI.switchTab(selectedTab.id);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
+  });
+
+  const fuseOptions = {
+    keys: ['title', 'url'],
+    threshold: 0.3, // Fuzzy match
+  };
+
+  const filteredTabs = () => {
+    const q = searchQuery().trim();
+    if (!q) return tabs();
+    const fuse = new Fuse(tabs(), fuseOptions);
+    return fuse.search(q).map(result => result.item);
+  };
+
+  // Scroll active item into view
+  createEffect(() => {
+    const sIndex = selectedIndex();
+    if (listRef && listRef.children[sIndex]) {
+      (listRef.children[sIndex] as HTMLElement).scrollIntoView({
+        block: 'nearest',
+      });
+    }
+  });
+
+
+  return (
+    <div class="TabSwitcher">
+      <div class="TabSwitcher__header">
+        <Search class="TabSwitcher__icon" size={20} />
+        <input
+          ref={inputRef}
+          type="text"
+          class="TabSwitcher__input"
+          placeholder="Search open tabs..."
+          value={searchQuery()}
+          onInput={(e) => {
+             setSearchQuery(e.currentTarget.value);
+             setSelectedIndex(0); // Reset selection on search change
+          }}
+        />
+      </div>
+      
+      <ul class="TabSwitcher__list" ref={listRef}>
+        {filteredTabs().map((tab, index) => (
+          <li
+            class={`TabSwitcher__item ${index === selectedIndex() ? '--selected' : ''}`}
+            onClick={() => {
+              if (window.browserAPI) window.browserAPI.switchTab(tab.id);
+            }}
+          >
+            <div class="TabSwitcher__item-icon">
+                {/* Fallback to Globe if we don't extract favicons yet */}
+                <Globe size={16} />
+            </div>
+            <div class="TabSwitcher__item-content">
+              <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
+              <span class="TabSwitcher__item-url">{tab.url}</span>
+            </div>
+          </li>
+        ))}
+        {filteredTabs().length === 0 && (
+          <div class="TabSwitcher__empty">No tabs found</div>
+        )}
+      </ul>
+    </div>
+  );
+}

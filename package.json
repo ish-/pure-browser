@@ -1,0 +1,35 @@
+{
+  "name": "pure-browser",
+  "version": "1.0.0",
+  "description": "",
+  "main": "dist/main/pure-browser.js",
+  "scripts": {
+    "dev:renderer": "vite -c vite.renderer.config.ts",
+    "dev:main": "vite build -c vite.main.config.ts --watch",
+    "dev:preload": "vite build -c vite.preload.config.ts --watch",
+    "start": "electron .",
+    "dev": "npm run build:main && npm run build:preload && npm run dev:renderer & sleep 2 && npm run start",
+    "build:main": "vite build -c vite.main.config.ts",
+    "build:preload": "vite build -c vite.preload.config.ts",
+    "build:renderer": "vite build -c vite.renderer.config.ts",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "autoprefixer": "^10.4.20",
+    "electron": "^34.2.0",
+    "fuse.js": "^7.1.0",
+    "lucide-solid": "^0.475.0",
+    "postcss": "^8.5.3",
+    "solid-js": "^1.9.5",
+    "tailwindcss": "^3.4.17",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vite-plugin-solid": "^2.11.1"
+  }
+}
