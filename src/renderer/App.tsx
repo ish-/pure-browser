@@ -62,24 +62,21 @@ export function App() {
 
   return (
     <div class="App" onClick={handleBackdropClick}>
-      <Switch>
-        <Match when={mode() === 'omnibar'}>
-          <div class="fixed inset-0 pointer-events-none">
-            <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />
-          </div>
-        </Match>
-        <Match when={mode() === 'tab-switcher'}>
-          <div class="fixed inset-0 pointer-events-none">
-            <TabSwitcher tabs={tabs()} />
-          </div>
-        </Match>
-        <Match when={mode() === 'home'}>
-           <Home />
-        </Match>
-        <Match when={mode() === 'hidden'}>
-           <></>
-        </Match>
-      </Switch>
+      <Show when={mode() === 'home' || tabs().length === 0}>
+        <Home />
+      </Show>
+      
+      <Show when={mode() === 'omnibar'}>
+        <div class="fixed inset-0 pointer-events-none">
+          <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />
+        </div>
+      </Show>
+      
+      <Show when={mode() === 'tab-switcher'}>
+        <div class="fixed inset-0 pointer-events-none">
+          <TabSwitcher tabs={tabs()} />
+        </div>
+      </Show>
     </div>
   );
 }
