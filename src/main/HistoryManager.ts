@@ -1,156 +1,177 @@
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import Database from 'better-sqlite3';
 
 export interface HistoryEntry {
   id: string;
   url: string;
   title: string;
-  visitTime: number; // Unix timestamp in ms
+  visitTime: number; // Unix ms
   visitCount: number;
 }
 
-interface HistoryData {
-  entries: HistoryEntry[];
-}
-
-const HISTORY_FILE = path.join(app.getPath('userData'), 'history.json');
-const MAX_HISTORY_ENTRIES = 10000;
+const DB_PATH = path.join(app.getPath('userData'), 'history.db');
+const LEGACY_JSON_PATH = path.join(app.getPath('userData'), 'history.json');
+const MAX_HISTORY_ENTRIES = 50_000;
 
 export class HistoryManager {
-  private entries: HistoryEntry[] = [];
-  private saveTimeout: NodeJS.Timeout | null = null;
+  private db: Database.Database;
+
+  // Prepared statements cached once at init
+  private stmtUpsert!: Database.Statement;
+  private stmtGetAll!: Database.Statement;
+  private stmtGetRange!: Database.Statement;
+  private stmtSearch!: Database.Statement;
+  private stmtDeleteIds!: Database.Statement; // used dynamically
+  private stmtClear!: Database.Statement;
+  private stmtTrim!: Database.Statement;
 
   constructor() {
-    this.load();
+    this.db = new Database(DB_PATH);
+    this.init();
+    this.migrateFromJson();
   }
 
-  private load() {
+  private init() {
+    // Enable WAL mode for better concurrent read performance and crash safety
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = NORMAL');
+    this.db.pragma('foreign_keys = ON');
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS visits (
+        id         TEXT PRIMARY KEY,
+        url        TEXT NOT NULL,
+        title      TEXT NOT NULL DEFAULT '',
+        visit_time INTEGER NOT NULL,
+        visit_count INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_visits_time ON visits(visit_time DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_url ON visits(url);
+    `);
+
+    // Cache prepared statements
+    this.stmtUpsert = this.db.prepare(`
+      INSERT INTO visits (id, url, title, visit_time, visit_count)
+      VALUES (@id, @url, @title, @visitTime, 1)
+      ON CONFLICT(url) DO UPDATE SET
+        title      = CASE WHEN excluded.title != '' THEN excluded.title ELSE title END,
+        visit_time = excluded.visit_time,
+        visit_count = visit_count + 1
+    `);
+
+    this.stmtGetAll = this.db.prepare(`
+      SELECT id, url, title, visit_time AS visitTime, visit_count AS visitCount
+      FROM visits
+      ORDER BY visit_time DESC
+      LIMIT 5000
+    `);
+
+    this.stmtGetRange = this.db.prepare(`
+      SELECT id, url, title, visit_time AS visitTime, visit_count AS visitCount
+      FROM visits
+      WHERE visit_time >= @startTime AND visit_time <= @endTime
+      ORDER BY visit_time DESC
+      LIMIT 5000
+    `);
+
+    this.stmtSearch = this.db.prepare(`
+      SELECT id, url, title, visit_time AS visitTime, visit_count AS visitCount
+      FROM visits
+      WHERE title LIKE @q OR url LIKE @q
+      ORDER BY visit_time DESC
+      LIMIT @limit
+    `);
+
+    this.stmtClear = this.db.prepare(`DELETE FROM visits`);
+
+    this.stmtTrim = this.db.prepare(`
+      DELETE FROM visits WHERE id IN (
+        SELECT id FROM visits ORDER BY visit_time ASC LIMIT MAX(0, (SELECT COUNT(*) FROM visits) - @max)
+      )
+    `);
+
+    console.log('[HistoryManager] SQLite database initialized at:', DB_PATH);
+  }
+
+  /** One-time migration: import legacy history.json and delete it. */
+  private migrateFromJson() {
+    if (!fs.existsSync(LEGACY_JSON_PATH)) return;
     try {
-      if (fs.existsSync(HISTORY_FILE)) {
-        const raw = fs.readFileSync(HISTORY_FILE, 'utf-8');
-        const data: HistoryData = JSON.parse(raw);
-        this.entries = data.entries || [];
-        console.log(`[HistoryManager] Loaded ${this.entries.length} history entries.`);
+      const raw = fs.readFileSync(LEGACY_JSON_PATH, 'utf-8');
+      const data = JSON.parse(raw) as { entries?: HistoryEntry[] };
+      const entries = data.entries ?? [];
+      if (entries.length > 0) {
+        const insert = this.db.transaction((rows: HistoryEntry[]) => {
+          for (const e of rows) {
+            this.db.prepare(`
+              INSERT OR IGNORE INTO visits (id, url, title, visit_time, visit_count)
+              VALUES (?, ?, ?, ?, ?)
+            `).run(e.id, e.url, e.title || e.url, e.visitTime, e.visitCount ?? 1);
+          }
+        });
+        insert(entries);
+        console.log(`[HistoryManager] Migrated ${entries.length} entries from history.json`);
       }
+      fs.unlinkSync(LEGACY_JSON_PATH);
     } catch (err) {
-      console.error('[HistoryManager] Failed to load history:', err);
-      this.entries = [];
-    }
-  }
-
-  private scheduleSave() {
-    if (this.saveTimeout) clearTimeout(this.saveTimeout);
-    this.saveTimeout = setTimeout(() => this.save(), 2000);
-  }
-
-  private save() {
-    try {
-      const data: HistoryData = { entries: this.entries };
-      fs.writeFileSync(HISTORY_FILE, JSON.stringify(data), 'utf-8');
-    } catch (err) {
-      console.error('[HistoryManager] Failed to save history:', err);
+      console.error('[HistoryManager] Migration from JSON failed:', err);
     }
   }
 
   /**
-   * Add or update a history entry. If an entry with the same URL
-   * already has a visit within the last 30 seconds, update it in-place.
-   * Otherwise create a new entry.
+   * Add or update a visit. The UNIQUE index on `url` + ON CONFLICT handles dedup automatically.
    */
   public addVisit(url: string, title: string) {
-    // Skip internal/blank pages
-    if (!url || url === 'about:blank' || url.startsWith('chrome://') || url.startsWith('devtools://')) {
-      return;
-    }
+    if (!url || url === 'about:blank' || url.startsWith('chrome://') || url.startsWith('devtools://')) return;
 
-    const now = Date.now();
+    const id = `h-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this.stmtUpsert.run({ id, url, title: title || url, visitTime: Date.now() });
 
-    // Check if we recently visited the same URL (within 30s) — update title instead of duplicating
-    const recentIdx = this.entries.findIndex(
-      (e) => e.url === url && now - e.visitTime < 30_000
-    );
-
-    if (recentIdx !== -1) {
-      this.entries[recentIdx].title = title || this.entries[recentIdx].title;
-      this.entries[recentIdx].visitTime = now;
-      this.entries[recentIdx].visitCount += 1;
-    } else {
-      const entry: HistoryEntry = {
-        id: `h-${now}-${Math.random().toString(36).slice(2, 8)}`,
-        url,
-        title: title || url,
-        visitTime: now,
-        visitCount: 1,
-      };
-      // Prepend (newest first)
-      this.entries.unshift(entry);
-    }
-
-    // Trim to max size
-    if (this.entries.length > MAX_HISTORY_ENTRIES) {
-      this.entries = this.entries.slice(0, MAX_HISTORY_ENTRIES);
-    }
-
-    this.scheduleSave();
+    // Keep DB size bounded
+    this.stmtTrim.run({ max: MAX_HISTORY_ENTRIES });
   }
 
   /**
-   * Get all history entries, optionally filtered by a date range.
+   * Get recent entries (up to 5000) for renderer-side Fuse.js search.
+   * Optionally filtered by date range.
    */
   public getAll(startTime?: number, endTime?: number): HistoryEntry[] {
-    let result = this.entries;
+    if (startTime !== undefined && endTime !== undefined) {
+      return this.stmtGetRange.all({ startTime, endTime }) as HistoryEntry[];
+    }
     if (startTime !== undefined) {
-      result = result.filter((e) => e.visitTime >= startTime);
+      return this.stmtGetRange.all({ startTime, endTime: Date.now() + 86400000 }) as HistoryEntry[];
     }
-    if (endTime !== undefined) {
-      result = result.filter((e) => e.visitTime <= endTime);
-    }
-    return result;
+    return this.stmtGetAll.all() as HistoryEntry[];
   }
 
   /**
-   * Search entries with simple substring match (fuzzy is done on renderer side with Fuse.js).
-   * Returns up to `limit` entries.
+   * Server-side substring search (LIKE). Used for quick IPC lookups.
+   * The renderer additionally runs Fuse.js for fuzzy matching.
    */
-  public search(query: string, limit: number = 50): HistoryEntry[] {
-    if (!query) return this.entries.slice(0, limit);
-    const q = query.toLowerCase();
-    const results: HistoryEntry[] = [];
-    for (const e of this.entries) {
-      if (results.length >= limit) break;
-      if (e.title.toLowerCase().includes(q) || e.url.toLowerCase().includes(q)) {
-        results.push(e);
-      }
-    }
-    return results;
+  public search(query: string, limit: number = 100): HistoryEntry[] {
+    if (!query) return this.stmtGetAll.all() as HistoryEntry[];
+    return this.stmtSearch.all({ q: `%${query}%`, limit }) as HistoryEntry[];
   }
 
-  /**
-   * Delete specific entries by their IDs.
-   */
+  /** Delete specific entries by ID. */
   public deleteByIds(ids: string[]) {
-    const idSet = new Set(ids);
-    this.entries = this.entries.filter((e) => !idSet.has(e.id));
-    this.scheduleSave();
+    if (ids.length === 0) return;
+    // SQLite has no array binding — build a parameterized IN clause dynamically
+    const placeholders = ids.map(() => '?').join(',');
+    this.db.prepare(`DELETE FROM visits WHERE id IN (${placeholders})`).run(...ids);
   }
 
-  /**
-   * Clear all history.
-   */
+  /** Clear all history. */
   public clearAll() {
-    this.entries = [];
-    this.scheduleSave();
+    this.stmtClear.run();
   }
 
-  /**
-   * Force save (call on quit).
-   */
+  /** Close the database cleanly (call on quit). */
   public flush() {
-    if (this.saveTimeout) {
-      clearTimeout(this.saveTimeout);
-      this.saveTimeout = null;
-    }
-    this.save();
+    this.db.close();
   }
 }
