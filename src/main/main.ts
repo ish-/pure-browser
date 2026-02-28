@@ -51,6 +51,11 @@ function debouncedSaveSession() {
 
 const isDev = process.env.NODE_ENV !== 'production';
 
+// Suppress Electron's security warnings. They are designed for apps that load
+// a single known page, not for a web browser that intentionally loads arbitrary
+// websites in tab webContents. The UI renderer has a proper CSP via <meta> tag.
+process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true';
+
 /**
  * Save session cookies (cookies without an expiration date) to disk.
  * These would otherwise be lost between app restarts.
