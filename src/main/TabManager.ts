@@ -4,7 +4,12 @@ export interface TabData {
   id: string;
   url: string;
   title: string;
-  view: WebContentsView;
+  view?: WebContentsView;
+}
+
+export interface TabManagerState {
+  tabs: Array<{ id: string; url: string; title: string }>;
+  activeTabId: string | null;
 }
 
 export class TabManager {
@@ -14,18 +19,24 @@ export class TabManager {
   private uiView: WebContentsView;
   private tabCounter = 0;
   public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' = 'hidden';
+  private onStateChange: () => void;
 
-  constructor(mainWindow: BrowserWindow, uiView: WebContentsView) {
+  constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
     this.uiView = uiView;
+    this.onStateChange = onStateChange;
 
-    // Listen for tab events from UI
-    ipcMain.on('open-url', (_, url) => this.openTab(url));
-    ipcMain.on('switch-tab', (_, tabId) => this.switchToTab(tabId));
-    ipcMain.on('close-current-tab', () => this.closeCurrentTab());
-    ipcMain.on('hide-ui', () => this.hideUi());
-    ipcMain.on('navigate-active-tab', (_, url) => this.navigateActiveTab(url));
-    
+    if (initialState) {
+      initialState.tabs.forEach(tab => {
+        this.tabs.set(tab.id, { ...tab });
+        const numericId = parseInt(tab.id.replace('tab-', ''));
+        if (!isNaN(numericId) && numericId >= this.tabCounter) {
+          this.tabCounter = numericId + 1;
+        }
+      });
+      this.activeTabId = initialState.activeTabId;
+    }
+
     // Centralize resize logic here
     this.mainWindow.on('resize', () => {
       this.updateBounds();
@@ -34,60 +45,68 @@ export class TabManager {
 
   private updateBounds() {
       const bounds = this.mainWindow.getContentBounds();
-      // bounds: x and y in getContentBounds are screen coordinates, but setBounds uses coordinates relative to the view's container.
       const localBounds = { x: 0, y: 0, width: bounds.width, height: bounds.height };
       
       this.uiView.setBounds(localBounds);
       
       for (const tab of this.tabs.values()) {
-          tab.view.setBounds(localBounds);
+          if (tab.view) {
+            tab.view.setBounds(localBounds);
+          }
       }
   }
 
-  public openTab(url: string) {
-    // Basic fix for missing protocol
-    const finalUrl = url.includes('://') ? url : `https://${url}`;
-    
-    const id = `tab-${this.tabCounter++}`;
-    
+  private initTabView(id: string) {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.view) return;
+
+    console.log(`[TabManager] Initializing view for tab: ${id} (${tab.url})`);
+
     const view = new WebContentsView({
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
-        // sandbox: true // Enable for production
       }
     });
 
     view.webContents.on('page-title-updated', (e, title) => {
-      const tab = this.tabs.get(id);
-      if (tab) {
-        tab.title = title;
+      const t = this.tabs.get(id);
+      if (t) {
+        t.title = title;
         this.broadcastTabsUpdate();
+        this.onStateChange();
       }
     });
 
     view.webContents.on('did-navigate', (e, url) => {
-        const tab = this.tabs.get(id);
-        if (tab) {
-          tab.url = url;
+        const t = this.tabs.get(id);
+        if (t) {
+          t.url = url;
           this.broadcastTabsUpdate();
+          this.onStateChange();
         }
     });
     
-    view.webContents.loadURL(finalUrl);
+    view.webContents.loadURL(tab.url);
+    tab.view = view;
 
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', view });
-    
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
+  }
 
+  public openTab(url: string) {
+    const finalUrl = url.includes('://') ? url : `https://${url}`;
+    const id = `tab-${this.tabCounter++}`;
+    
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...' });
+    
     this.switchToTab(id);
     this.broadcastTabsUpdate();
+    this.onStateChange();
   }
 
   public navigateActiveTab(url: string) {
     if (!this.activeTabId) {
-        // If no active tab exists, just open a new one
         this.openTab(url);
         return;
     }
@@ -95,34 +114,44 @@ export class TabManager {
     const activeTab = this.tabs.get(this.activeTabId);
     if (activeTab) {
         const finalUrl = url.includes('://') ? url : `https://${url}`;
-        activeTab.view.webContents.loadURL(finalUrl);
-        // Hide UI immediately
+        if (!activeTab.view) {
+          activeTab.url = finalUrl;
+          this.initTabView(this.activeTabId);
+        } else {
+          activeTab.view.webContents.loadURL(finalUrl);
+        }
         this.hideUi();
+        this.onStateChange();
     }
   }
 
   public switchToTab(id: string) {
     if (!this.tabs.has(id)) return;
     
-    this.activeTabId = id;
-
     const targetTab = this.tabs.get(id)!;
     
+    if (!targetTab.view) {
+      this.initTabView(id);
+    }
+
+    this.activeTabId = id;
+
     // Push Target Tab to top of stack
     try {
-        this.mainWindow.contentView.removeChildView(targetTab.view);
+        this.mainWindow.contentView.removeChildView(targetTab.view!);
     } catch(e) {}
-    this.mainWindow.contentView.addChildView(targetTab.view);
+    this.mainWindow.contentView.addChildView(targetTab.view!);
     
     // Ensure bounds are correct after re-adding
     const bounds = this.mainWindow.getContentBounds();
-    targetTab.view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+    targetTab.view!.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
     
     // Focus it
-    targetTab.view.webContents.focus();
+    targetTab.view!.webContents.focus();
     
     // Hide UI now that we switched
     this.hideUi();
+    this.onStateChange();
   }
 
   public closeCurrentTab() {
@@ -130,17 +159,18 @@ export class TabManager {
      
      const currentTab = this.tabs.get(this.activeTabId);
      if (currentTab) {
-         try {
-             this.mainWindow.contentView.removeChildView(currentTab.view);
-         } catch(e) {}
-         /* @ts-ignore - explicitly destroy webcontents to free memory */
-         currentTab.view.webContents.destroy?.(); 
+         if (currentTab.view) {
+             try {
+                 this.mainWindow.contentView.removeChildView(currentTab.view);
+             } catch(e) {}
+             /* @ts-ignore */
+             currentTab.view.webContents.destroy?.(); 
+         }
          this.tabs.delete(this.activeTabId);
      }
 
      this.activeTabId = null;
      
-     // Fallback to another tab if available
      if (this.tabs.size > 0) {
          const firstAvailable = Array.from(this.tabs.keys())[0];
          this.switchToTab(firstAvailable);
@@ -148,18 +178,15 @@ export class TabManager {
          this.broadcastTabsUpdate();
          this.hideUi();
      }
+     this.onStateChange();
   }
 
-  // --- UI Control Helpers ---
-
   public showOmnibar(intent: 'new-tab' | 'current-tab' = 'new-tab') {
-      console.log(`[TabManager] showOmnibar invoked with intent: ${intent}`);
       this.setUiMode('omnibar', intent);
   }
 
   public showTabSwitcher() {
-      console.log(`[TabManager] showTabSwitcher invoked, tabs count: ${this.tabs.size}`);
-      if (this.tabs.size === 0) return; // Don't show if empty
+      if (this.tabs.size === 0) return;
       this.broadcastTabsUpdate();
       this.setUiMode('tab-switcher');
   }
@@ -169,23 +196,19 @@ export class TabManager {
           this.uiView.webContents.send('tab-switcher-action', direction);
       } else {
           this.showTabSwitcher();
-          // Send 'next' immediately so first cmd+tab selects the second item (previous tab)
-          // Actually, since selectedIndex defaults to 0, let's just let it be 0.
       }
   }
   
   public hideUi() {
-      console.log('[TabManager] hideUi invoked');
       this.setUiMode('hidden');
       if (this.activeTabId) {
-          this.tabs.get(this.activeTabId)?.view.webContents.focus();
+          this.tabs.get(this.activeTabId)?.view?.webContents.focus();
       } else {
           this.mainWindow.focus();
       }
   }
 
   private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher', intent?: string) {
-      console.log(`[TabManager] setUiMode: ${mode}`);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
@@ -200,8 +223,7 @@ export class TabManager {
               }
           }
       }
-      
-      // Send IPC to SolidJS to show the correct component
+
       this.uiView.webContents.send('update-ui-mode', mode, payload);
       
       try {
@@ -209,13 +231,9 @@ export class TabManager {
       } catch(e) {}
 
       if (mode !== 'hidden') {
-          // Ensure UI view is on top and focused
           this.mainWindow.contentView.addChildView(this.uiView);
-          
-          // Re-apply bounds
           const bounds = this.mainWindow.getContentBounds();
           this.uiView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
-          
           this.mainWindow.setIgnoreMouseEvents(false);
           this.uiView.webContents.focus();
       } else {
@@ -227,12 +245,19 @@ export class TabManager {
       }
   }
 
-  private broadcastTabsUpdate() {
+  public broadcastTabsUpdate() {
       const simplifiedTabs = Array.from(this.tabs.values()).map(t => ({
           id: t.id,
           title: t.title,
           url: t.url
       }));
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
+  }
+
+  public getState(): TabManagerState {
+    return {
+      tabs: Array.from(this.tabs.values()).map(t => ({ id: t.id, url: t.url, title: t.title })),
+      activeTabId: this.activeTabId
+    };
   }
 }
