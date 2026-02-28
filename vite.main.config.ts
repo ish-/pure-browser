@@ -22,7 +22,8 @@ export default defineConfig({
         'url',
         'child_process',
         'crypto',
-        'os'
+        'os',
+        'better-sqlite3'
       ]
     }
   }

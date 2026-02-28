@@ -22,16 +22,18 @@ export function TabSwitcher(props: TabSwitcherProps) {
   let listRef: HTMLUListElement | undefined;
 
   createEffect(() => {
-    setCurrentIntent(props.intent || 'search');
+    const intent = props.intent || 'search';
+    setCurrentIntent(intent);
+    // Reset selection and query whenever intent changes (e.g. Cmd+E pressed
+    // while navigate mode is already open — tabs list and ordering both change)
+    setSearchQuery('');
+    setSelectedIndex(intent === 'navigate' && props.tabs.length > 1 ? 1 : 0);
+    // Focus the search input when switching to search mode
+    if (intent === 'search') inputRef?.focus();
   });
 
   onMount(() => {
     inputRef?.focus();
-
-    // Set initial selection to the second tab (the "next" one) if available
-    if (props.tabs.length > 1) {
-      setSelectedIndex(1);
-    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
