@@ -358,7 +358,14 @@ function setupMenu() {
               if (win) windowManagers.get(win.id)?.reloadActiveTab(true);
             }
           },
-          { role: 'toggleDevTools' },
+          {
+            label: 'Toggle Developer Tools',
+            accelerator: 'CmdOrCtrl+Alt+I',
+            click: () => {
+              const win = BrowserWindow.getFocusedWindow();
+              if (win) windowManagers.get(win.id)?.toggleDevTools();
+            }
+          },
           { type: 'separator' },
           { role: 'resetZoom' },
           { role: 'zoomIn' },
@@ -450,6 +457,7 @@ function createWindow(initialState?: WindowState) {
     height: initialState?.bounds.height || Math.floor(height * 0.8),
     frame: false,
     transparent: true,
+    backgroundColor: '#333333',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true
