@@ -2,6 +2,7 @@ import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemCon
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
+import { registerContextMenu } from './contextMenu';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -246,6 +247,8 @@ function createWindow(initialState?: WindowState) {
   });
 
   mainWindow.contentView.addChildView(uiView);
+  
+  registerContextMenu(uiView.webContents);
   
   uiView.webContents.on('console-message', (event, level, message, line, sourceId) => {
     console.log(`[UI Renderer] ${message} (line ${line})`);

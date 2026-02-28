@@ -1,4 +1,5 @@
 import { app, WebContentsView, BrowserWindow, ipcMain } from 'electron';
+import { registerContextMenu } from './contextMenu';
 
 export interface TabData {
   id: string;
@@ -42,13 +43,6 @@ export class TabManager {
     this.mainWindow.on('resize', () => {
       this.updateBounds();
     });
-
-    // Prevent system shortcuts like Ctrl+Space (language switch on macOS) while UI is active
-    this.uiView.webContents.on('before-input-event', (event, input) => {
-      if (this.currentMode === 'tab-switcher' && input.control && input.key === ' ') {
-        event.preventDefault();
-      }
-    });
   }
 
   private updateBounds() {
@@ -76,6 +70,8 @@ export class TabManager {
         contextIsolation: true,
       }
     });
+
+    registerContextMenu(view.webContents);
 
     view.webContents.on('page-title-updated', (e, title) => {
       const t = this.tabs.get(id);
