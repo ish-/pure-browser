@@ -1,9 +1,53 @@
-.nav-gesture-svg {
+/* ── Nav gesture overlay ─────────────────────────────────── */
+
+.nav-gesture-overlay {
   position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
+  top: 0;
+  bottom: 0;
+  width: 60px;            /* narrow strip along the edge */
+  display: flex;
+  align-items: center;
   pointer-events: none;
   z-index: 9999;
-  overflow: visible;
 }
+
+.nav-gesture--back    { left: 0;  justify-content: flex-start; }
+.nav-gesture--forward { right: 0; justify-content: flex-end;   }
+
+/* ── Circle ──────────────────────────────────────────────── */
+
+.nav-gesture-circle {
+  border-radius: 50%;
+  background: rgba(66, 66, 66, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+  will-change: transform;
+}
+
+.nav-gesture-circle--reached {
+  background: rgba(55, 55, 55, 1);
+  box-shadow: 0 0 0 3px rgba(130, 160, 255, 0.55),
+              0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* ── Arrow icon ──────────────────────────────────────────── */
+
+.nav-gesture-arrow {
+  width: 20px;
+  height: 20px;
+  color: rgba(255, 255, 255, 0.88);
+  transition: color 0.15s ease;
+}
+
+.nav-gesture-circle--reached .nav-gesture-arrow {
+  color: #fff;
+}
+
+/* Flip the chevron horizontally for forward direction */
+.nav-gesture-arrow--forward {
+  transform: scaleX(-1);
+}
+

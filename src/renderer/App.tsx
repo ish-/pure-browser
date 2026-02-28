@@ -4,7 +4,6 @@ import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import { Home } from './components/Home/Home';
 import { History } from './components/History/History';
-import { NavGestureIndicator } from './components/NavGestureIndicator/NavGestureIndicator';
 import './App.css';
 
 export function App() {
@@ -71,9 +70,6 @@ export function App() {
 
   return (
     <div class="App" onClick={handleBackdropClick}>
-      {/* Navigation gesture indicator – always mounted, manages own visibility */}
-      <NavGestureIndicator />
-
       <Show when={mode() === 'home' || tabs().length === 0}>
         <Home />
       </Show>

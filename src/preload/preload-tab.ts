@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ---------------------------------------------------------------------------
 // Back / forward navigation via horizontal swipe gesture (macOS two-finger)
+// With Chromium-style arrow indicator rendered directly in the page DOM.
 // ---------------------------------------------------------------------------
 (() => {
   // How many accumulated px of horizontal scroll are needed to fire navigation.
@@ -15,19 +16,147 @@ document.addEventListener('DOMContentLoaded', () => {
   // After this many ms with no wheel events the gesture state is reset.
   const RESET_DELAY_MS = 250;
 
+  // Visual constants
+  const CIRCLE_SIZE = 42;    // px – diameter of the indicator circle
+  const MAX_TRAVEL  = 38;    // px – how far the circle center travels into the viewport
+  const HIDDEN_POS  = -(CIRCLE_SIZE / 2 + 4); // starting position (off-screen)
+
   let accDeltaX = 0;
   let triggered = false;
   let resetTimer: ReturnType<typeof setTimeout> | null = null;
   let gestureId = 0; // monotonic id per gesture for log correlation
 
+  // DOM references for the injected indicator
+  let host: HTMLDivElement | null = null;
+  let shadow: ShadowRoot | null = null;
+  let circleEl: HTMLDivElement | null = null;
+  let overlayEl: HTMLDivElement | null = null;
+
   const log = (...args: unknown[]) => console.log('[nav-gesture]', ...args);
 
   log('preload init – gesture module loaded');
 
+  // ─── Inject indicator DOM (once) ───────────────────────────────────
+  function ensureIndicatorDOM() {
+    if (host) return;
+
+    host = document.createElement('div');
+    host.id = '__nav-gesture-host';
+    shadow = host.attachShadow({ mode: 'closed' });
+
+    shadow.innerHTML = `
+      <style>
+        :host {
+          all: initial;
+          position: fixed !important;
+          inset: 0 !important;
+          pointer-events: none !important;
+          z-index: 2147483647 !important;
+        }
+        .overlay {
+          position: fixed;
+          top: 0; bottom: 0;
+          width: 60px;
+          display: flex;
+          align-items: center;
+          pointer-events: none;
+        }
+        .overlay--back    { left: 0;  justify-content: flex-start; }
+        .overlay--forward { right: 0; justify-content: flex-end;   }
+        .circle {
+          width: ${CIRCLE_SIZE}px;
+          height: ${CIRCLE_SIZE}px;
+          border-radius: 50%;
+          background: rgba(66, 66, 66, 0.92);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+          transition: background 0.12s ease, box-shadow 0.12s ease;
+          will-change: transform;
+        }
+        .circle--reached {
+          background: rgba(55, 55, 55, 1);
+          box-shadow: 0 0 0 3px rgba(130,160,255,0.55),
+                      0 2px 10px rgba(0,0,0,0.35);
+        }
+        .arrow {
+          width: 20px;
+          height: 20px;
+          color: rgba(255,255,255,0.88);
+          transition: color 0.12s ease;
+        }
+        .circle--reached .arrow {
+          color: #fff;
+        }
+        .arrow--forward {
+          transform: scaleX(-1);
+        }
+      </style>
+      <div class="overlay" id="overlay">
+        <div class="circle" id="circle">
+          <svg class="arrow" id="arrow" viewBox="0 0 24 24">
+            <polyline
+              points="15,6 9,12 15,18"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
+    `;
+
+    overlayEl = shadow.getElementById('overlay') as HTMLDivElement;
+    circleEl  = shadow.getElementById('circle') as HTMLDivElement;
+
+    document.documentElement.appendChild(host);
+  }
+
+  // ─── Update visual state ───────────────────────────────────────────
+  function showIndicator(direction: 'back' | 'forward', ratio: number) {
+    ensureIndicatorDOM();
+    if (!overlayEl || !circleEl || !shadow) return;
+
+    host!.style.display = '';
+
+    // Position overlay on correct edge
+    overlayEl.className = `overlay overlay--${direction}`;
+
+    // Slide the circle from off-screen to MAX_TRAVEL based on ratio
+    const offsetX = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
+    circleEl.style.transform = `translateX(${offsetX}px)`;
+
+    // Reached state
+    if (ratio >= 1) {
+      circleEl.classList.add('circle--reached');
+    } else {
+      circleEl.classList.remove('circle--reached');
+    }
+
+    // Flip arrow for forward
+    const arrowEl = shadow.getElementById('arrow');
+    if (arrowEl) {
+      if (direction === 'forward') {
+        arrowEl.classList.add('arrow--forward');
+      } else {
+        arrowEl.classList.remove('arrow--forward');
+      }
+    }
+  }
+
+  function hideIndicator() {
+    if (host) {
+      host.style.display = 'none';
+    }
+  }
+
+  // ─── Gesture logic ─────────────────────────────────────────────────
   function resetGesture() {
     log(`resetGesture (id=${gestureId}) – triggered=${triggered}, accDeltaX=${accDeltaX.toFixed(1)}`);
-    // Always tell the UI to hide the indicator, whether or not navigation fired
-    ipcRenderer.send('nav-gesture-cancel');
+    hideIndicator();
     accDeltaX = 0;
     triggered = false;
     gestureId++;
@@ -58,10 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
     resetTimer = setTimeout(resetGesture, RESET_DELAY_MS);
 
     // Already fired for this gesture – wait for reset
-    if (triggered) {
-      // Log occasionally to avoid spam (first event after trigger)
-      return;
-    }
+    if (triggered) return;
 
     const absX = Math.abs(e.deltaX);
     const absY = Math.abs(e.deltaY);
@@ -80,11 +206,11 @@ document.addEventListener('DOMContentLoaded', () => {
     accDeltaX += e.deltaX;
 
     const abs = Math.abs(accDeltaX);
-    // Report visual progress once we have a few px of clear horizontal intent
+    // Show visual progress once we have a few px of clear horizontal intent
     if (abs > 4) {
       const direction = accDeltaX < 0 ? 'back' : 'forward';
       const ratio = Math.min(abs / TRIGGER_THRESHOLD, 1);
-      ipcRenderer.send('nav-gesture-progress', { direction, ratio });
+      showIndicator(direction, ratio);
     }
 
     // deltaX < 0  →  fingers moved right  →  go back
@@ -92,13 +218,13 @@ document.addEventListener('DOMContentLoaded', () => {
       triggered = true;
       log(`id=${gestureId} TRIGGER back – accDeltaX=${accDeltaX.toFixed(1)}`);
       ipcRenderer.send('nav-gesture-back');
-      ipcRenderer.send('nav-gesture-cancel'); // hide indicator immediately on trigger
+      hideIndicator();
     // deltaX > 0  →  fingers moved left   →  go forward
     } else if (accDeltaX > TRIGGER_THRESHOLD) {
       triggered = true;
       log(`id=${gestureId} TRIGGER forward – accDeltaX=${accDeltaX.toFixed(1)}`);
       ipcRenderer.send('nav-gesture-forward');
-      ipcRenderer.send('nav-gesture-cancel');
+      hideIndicator();
     }
   }, { passive: true });
 })();

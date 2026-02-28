@@ -36,14 +36,6 @@ contextBridge.exposeInMainWorld('browserAPI', {
   historyDelete: (ids: string[]) => ipcRenderer.send('history:delete', ids),
   historyClear: () => ipcRenderer.send('history:clear'),
   showHistory: () => ipcRenderer.send('show-history'),
-
-  // Navigation gesture visual feedback
-  onNavGesture: (callback: (data: { direction: 'back' | 'forward'; ratio: number }) => void) => {
-    ipcRenderer.on('nav-gesture-progress', (_event, data) => callback(data));
-  },
-  onNavGestureCancel: (callback: () => void) => {
-    ipcRenderer.on('nav-gesture-cancel', () => callback());
-  },
 });
 
 // Add TypeScript definition for window
@@ -64,9 +56,6 @@ declare global {
       historyDelete: (ids: string[]) => void;
       historyClear: () => void;
       showHistory: () => void;
-      // Navigation gesture
-      onNavGesture: (callback: (data: { direction: 'back' | 'forward'; ratio: number }) => void) => void;
-      onNavGestureCancel: (callback: () => void) => void;
     };
   }
 }
