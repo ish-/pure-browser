@@ -21,6 +21,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
+  createEffect(() => {
+    setCurrentIntent(props.intent || 'search');
+  });
+
   onMount(() => {
     inputRef?.focus();
 
@@ -134,7 +138,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
 
   return (
-    <div class="TabSwitcher">
+    <div class="TabSwitcher" onClick={(e) => e.stopPropagation()}>
       <div class="TabSwitcher__header">
         <Search class="TabSwitcher__icon" size={20} />
         <input
@@ -154,7 +158,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
         {filteredTabs().map((tab, index) => (
           <li
             class={`TabSwitcher__item ${index === selectedIndex() ? '--selected' : ''}`}
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               if (window.browserAPI) window.browserAPI.switchTab(tab.id);
             }}
           >
