@@ -12,7 +12,10 @@ document.addEventListener('DOMContentLoaded', () => {
 // ---------------------------------------------------------------------------
 (() => {
   // How many accumulated px of horizontal scroll are needed to fire navigation.
-  const TRIGGER_THRESHOLD = 60;
+  const TRIGGER_THRESHOLD = 120;
+  // Dead zone: horizontal px that must accumulate before any arrow is shown.
+  // This prevents brief flickers when the user is scrolling mostly vertically.
+  const DEAD_ZONE = 30;
   // After this many ms with no wheel events the gesture state is reset.
   const RESET_DELAY_MS = 250;
 
@@ -125,8 +128,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Position overlay on correct edge
     overlayEl.className = `overlay overlay--${direction}`;
 
-    // Slide the circle from off-screen to MAX_TRAVEL based on ratio
-    const offsetX = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
+    // Slide the circle from off-screen to MAX_TRAVEL based on ratio.
+    // For "back" (left edge): starts at negative (hidden left), moves positive (into viewport).
+    // For "forward" (right edge): starts at positive (hidden right), moves negative (into viewport).
+    const travel = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
+    const offsetX = direction === 'back' ? travel : -travel;
     circleEl.style.transform = `translateX(${offsetX}px)`;
 
     // Reached state
@@ -206,11 +212,15 @@ document.addEventListener('DOMContentLoaded', () => {
     accDeltaX += e.deltaX;
 
     const abs = Math.abs(accDeltaX);
-    // Show visual progress once we have a few px of clear horizontal intent
-    if (abs > 4) {
+    // Only show the visual indicator once past the dead zone
+    if (abs > DEAD_ZONE) {
       const direction = accDeltaX < 0 ? 'back' : 'forward';
-      const ratio = Math.min(abs / TRIGGER_THRESHOLD, 1);
+      // Map [DEAD_ZONE … TRIGGER_THRESHOLD] → [0 … 1]
+      const ratio = Math.min((abs - DEAD_ZONE) / (TRIGGER_THRESHOLD - DEAD_ZONE), 1);
       showIndicator(direction, ratio);
+    } else {
+      // Still inside dead zone – ensure indicator is hidden
+      hideIndicator();
     }
 
     // deltaX < 0  →  fingers moved right  →  go back
