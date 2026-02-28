@@ -10,7 +10,8 @@ import { globalShortcut } from 'electron';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-function setupShortcuts(manager: TabManager) {
+function registerShortcuts(manager: TabManager) {
+  globalShortcut.unregisterAll(); // Clear any existing
   globalShortcut.register('CommandOrControl+T', () => {
     console.log('[GlobalShortcut] Cmd+T pressed');
     manager.showOmnibar();
@@ -30,10 +31,10 @@ function setupShortcuts(manager: TabManager) {
     console.log('[GlobalShortcut] Cmd+W pressed');
     manager.closeCurrentTab();
   });
-  
-  app.on('will-quit', () => {
-    globalShortcut.unregisterAll();
-  });
+}
+
+function unregisterShortcuts() {
+  globalShortcut.unregisterAll();
 }
 
 function createWindow() {
@@ -68,7 +69,14 @@ function createWindow() {
   
   // Initialize Tab Manager (will handle bounds automatically)
   tabManager = new TabManager(mainWindow, uiView);
-  setupShortcuts(tabManager);
+  
+  app.on('browser-window-focus', () => {
+    if (tabManager) registerShortcuts(tabManager);
+  });
+  
+  app.on('browser-window-blur', () => {
+    unregisterShortcuts();
+  });
 
   // Load the SolidJS UI
   if (isDev) {
