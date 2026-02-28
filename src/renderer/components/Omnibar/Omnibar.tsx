@@ -11,13 +11,14 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       const url = props.initialUrl || '';
       setInputUrl(url);
       
-      // Every time the prop changes (e.g. user presses Cmd+L again)
-      // we should re-focus and re-select the text.
       if (inputRef) {
-        inputRef.focus();
-        if (url) {
-          inputRef.select();
-        }
+        // Use a small delay to ensure the browser has finished DOM updates and default focus handling
+        setTimeout(() => {
+          inputRef?.focus();
+          if (url) {
+            inputRef?.select();
+          }
+        }, 0);
       }
     });
 
