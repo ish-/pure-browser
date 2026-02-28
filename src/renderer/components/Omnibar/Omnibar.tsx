@@ -14,8 +14,22 @@ export function Omnibar() {
       if (e.key === 'Enter') {
         const val = inputUrl().trim();
         if (val && window.browserAPI) {
+          let finalUrl = val;
+
+          if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) {
+            finalUrl = val;
+          } else if (val.includes(' ')) {
+            finalUrl = `https://www.google.com/search?q=${encodeURIComponent(val)}`;
+          } else if (val.startsWith('localhost') || /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(val)) {
+            finalUrl = `http://${val}`;
+          } else if (val.includes('.')) {
+            finalUrl = `https://${val}`;
+          } else {
+            finalUrl = `https://www.google.com/search?q=${encodeURIComponent(val)}`;
+          }
+
           // Send to main process
-          window.browserAPI.openUrl(val);
+          window.browserAPI.openUrl(finalUrl);
           // UI will be hidden by Main process, but clear input anyway
           setInputUrl('');
         }

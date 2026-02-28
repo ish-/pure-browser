@@ -17,6 +17,11 @@ function registerShortcuts(manager: TabManager) {
     manager.showOmnibar();
   });
   
+  globalShortcut.register('CommandOrControl+L', () => {
+    console.log('[GlobalShortcut] Cmd+L pressed');
+    manager.showOmnibar();
+  });
+  
   globalShortcut.register('CommandOrControl+P', () => {
     console.log('[GlobalShortcut] Cmd+P pressed');
     manager.showTabSwitcher();
