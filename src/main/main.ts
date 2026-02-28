@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, screen, ipcMain, globalShortcut } from 'electron';
+import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
@@ -47,52 +47,100 @@ function debouncedSaveSession() {
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-function registerShortcuts() {
-  globalShortcut.unregisterAll();
-  
-  globalShortcut.register('CommandOrControl+N', () => {
-    createWindow();
-  });
+function setupMenu() {
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'New Window',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => createWindow()
+        },
+        {
+          label: 'New Tab',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow();
+            if (win) windowManagers.get(win.id)?.showOmnibar('new-tab');
+          }
+        },
+        {
+          label: 'Close Tab',
+          accelerator: 'CmdOrCtrl+W',
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow();
+            if (win) windowManagers.get(win.id)?.closeCurrentTab();
+          }
+        },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+          {
+            label: 'Open URL / Search',
+            accelerator: 'CmdOrCtrl+L',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showOmnibar('current-tab');
+            }
+          },
+          {
+            label: 'Switch Tab',
+            accelerator: 'CmdOrCtrl+P',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showTabSwitcher();
+            }
+          },
+          { role: 'toggleDevTools' }
+      ]
+    },
+    {
+      label: 'Navigation',
+      submenu: [
+        {
+            label: 'Next Tab',
+            accelerator: 'Ctrl+Tab',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.handleTabNavigate('next');
+            }
+        },
+        {
+            label: 'Previous Tab',
+            accelerator: 'Ctrl+Shift+Tab',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.handleTabNavigate('prev');
+            }
+        }
+      ]
+    }
+  ];
 
-  globalShortcut.register('CommandOrControl+T', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.showOmnibar('new-tab');
-  });
-  
-  globalShortcut.register('CommandOrControl+L', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.showOmnibar('current-tab');
-  });
-  
-  globalShortcut.register('CommandOrControl+P', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.showTabSwitcher();
-  });
-  
-  globalShortcut.register('Control+Tab', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.handleTabNavigate('next');
-  });
+  if (process.platform === 'darwin') {
+    template.unshift({
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    });
+  }
 
-  globalShortcut.register('Control+Shift+Tab', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.handleTabNavigate('prev');
-  });
-
-  globalShortcut.register('CommandOrControl+Tab', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.handleTabNavigate('next');
-  });
-
-  globalShortcut.register('CommandOrControl+Shift+Tab', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.handleTabNavigate('prev');
-  });
-  
-  globalShortcut.register('CommandOrControl+W', () => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win) windowManagers.get(win.id)?.closeCurrentTab();
-  });
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
 }
 
 function createWindow(initialState?: WindowState) {
@@ -122,11 +170,14 @@ function createWindow(initialState?: WindowState) {
 
   mainWindow.contentView.addChildView(uiView);
   
+  uiView.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    console.log(`[UI Renderer] ${message} (line ${line})`);
+  });
+
   const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, initialState);
   windowManagers.set(mainWindow.id, manager);
 
   uiView.webContents.on('did-finish-load', () => {
-    // Re-sync UI state once it's loaded
     manager.broadcastTabsUpdate();
     if (initialState?.activeTabId) {
       manager.switchToTab(initialState.activeTabId);
@@ -197,7 +248,7 @@ function loadSession() {
 }
 
 app.whenReady().then(() => {
-  registerShortcuts();
+  setupMenu();
   if (!loadSession()) {
     createWindow();
   }
