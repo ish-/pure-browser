@@ -1,6 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'home';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history';
+
+export interface HistoryEntry {
+  id: string;
+  url: string;
+  title: string;
+  visitTime: number;
+  visitCount: number;
+}
 
 contextBridge.exposeInMainWorld('browserAPI', {
   // Receives state from Main
@@ -18,7 +26,16 @@ contextBridge.exposeInMainWorld('browserAPI', {
   navigateActiveTab: (url: string) => ipcRenderer.send('navigate-active-tab', url),
   switchTab: (tabId: string) => ipcRenderer.send('switch-tab', tabId),
   closeCurrentTab: () => ipcRenderer.send('close-current-tab'),
-  hideUi: () => ipcRenderer.send('hide-ui')
+  hideUi: () => ipcRenderer.send('hide-ui'),
+
+  // History APIs
+  historyGetAll: (startTime?: number, endTime?: number): Promise<HistoryEntry[]> =>
+    ipcRenderer.invoke('history:get-all', startTime, endTime),
+  historySearch: (query: string, limit?: number): Promise<HistoryEntry[]> =>
+    ipcRenderer.invoke('history:search', query, limit),
+  historyDelete: (ids: string[]) => ipcRenderer.send('history:delete', ids),
+  historyClear: () => ipcRenderer.send('history:clear'),
+  showHistory: () => ipcRenderer.send('show-history'),
 });
 
 // Add TypeScript definition for window
@@ -33,6 +50,12 @@ declare global {
       switchTab: (tabId: string) => void;
       closeCurrentTab: () => void;
       hideUi: () => void;
+      // History
+      historyGetAll: (startTime?: number, endTime?: number) => Promise<HistoryEntry[]>;
+      historySearch: (query: string, limit?: number) => Promise<HistoryEntry[]>;
+      historyDelete: (ids: string[]) => void;
+      historyClear: () => void;
+      showHistory: () => void;
     };
   }
 }

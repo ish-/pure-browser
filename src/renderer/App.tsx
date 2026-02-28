@@ -1,8 +1,9 @@
-import { createSignal, onMount, onCleanup, Match, Switch } from 'solid-js';
+import { createSignal, onMount, onCleanup, Match, Switch, Show } from 'solid-js';
 import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import { Home } from './components/Home/Home';
+import { History } from './components/History/History';
 import './App.css';
 
 export function App() {
@@ -82,6 +83,12 @@ export function App() {
       <Show when={mode() === 'tab-switcher'}>
         <div class="fixed inset-0 pointer-events-none">
           <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} />
+        </div>
+      </Show>
+
+      <Show when={mode() === 'history'}>
+        <div class="fixed inset-0 pointer-events-auto z-50">
+          <History />
         </div>
       </Show>
     </div>

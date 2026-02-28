@@ -1,6 +1,6 @@
 .Omnibar {
-  @apply w-[600px] bg-gray-900/80 backdrop-blur-md rounded-2xl shadow-2xl border border-white/10 overflow-hidden;
-  @apply fixed top-[20%] left-1/2 -translate-x-1/2; /* Centered slightly near top */
+  @apply w-[600px] bg-gray-900/80 backdrop-blur-md rounded-2xl shadow-2xl border border-white/10 overflow-hidden pointer-events-auto;
+  @apply fixed top-[20%] left-1/2 -translate-x-1/2;
 }
 
 .Omnibar__container {
@@ -14,4 +14,54 @@
 .Omnibar__input {
   @apply flex-1 bg-transparent border-none outline-none text-white caret-white text-xl font-medium placeholder-gray-500;
   caret-color: white !important;
+}
+
+/* ─── Suggestions dropdown ─── */
+.Omnibar__suggestions {
+  @apply list-none m-0 p-2 border-t border-white/10 max-h-[360px] overflow-y-auto;
+}
+
+.Omnibar__suggestions::-webkit-scrollbar {
+  width: 4px;
+}
+
+.Omnibar__suggestions::-webkit-scrollbar-thumb {
+  @apply bg-white/20 rounded-full;
+}
+
+.Omnibar__suggestion {
+  @apply flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-colors;
+}
+
+.Omnibar__suggestion.--selected,
+.Omnibar__suggestion:hover {
+  @apply bg-white/10;
+}
+
+.Omnibar__suggestion-icon {
+  @apply flex items-center justify-center w-7 h-7 rounded-lg bg-gray-800 text-gray-400 shrink-0;
+}
+
+.Omnibar__suggestion-body {
+  @apply flex flex-col min-w-0 flex-1;
+}
+
+.Omnibar__suggestion-title {
+  @apply text-sm text-white truncate;
+}
+
+.Omnibar__suggestion-title mark {
+  @apply bg-blue-500/30 text-blue-200 rounded-sm px-0.5;
+}
+
+.Omnibar__suggestion-url {
+  @apply text-xs text-gray-500 truncate;
+}
+
+.Omnibar__suggestion-url mark {
+  @apply bg-blue-500/20 text-blue-300 rounded-sm px-0.5;
+}
+
+.Omnibar__suggestion-go {
+  @apply text-gray-500 shrink-0;
 }

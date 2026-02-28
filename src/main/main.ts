@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
+import { HistoryManager } from './HistoryManager';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -15,6 +16,7 @@ interface SessionData {
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const windowManagers = new Map<number, TabManager>();
 let isQuitting = false;
+const historyManager = new HistoryManager();
 
 function saveSession() {
   if (isQuitting) return;
@@ -153,6 +155,14 @@ function setupMenu() {
                 if (win) windowManagers.get(win.id)?.showTabSwitcher('search');
             }
           },
+          {
+            label: 'History',
+            accelerator: 'CmdOrCtrl+Y',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showHistory();
+            }
+          },
           { type: 'separator' },
           { role: 'reload' },
           { role: 'forceReload' },
@@ -254,7 +264,7 @@ function createWindow(initialState?: WindowState) {
     console.log(`[UI Renderer] ${message} (line ${line})`);
   });
 
-  const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, initialState);
+  const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, initialState);
   windowManagers.set(mainWindow.id, manager);
 
   uiView.webContents.on('did-finish-load', () => {
@@ -314,6 +324,28 @@ ipcMain.on('navigate-active-tab', (event, url) => {
   if (win) windowManagers.get(win.id)?.navigateActiveTab(url);
 });
 
+// History IPC Handlers
+ipcMain.handle('history:get-all', (_event, startTime?: number, endTime?: number) => {
+  return historyManager.getAll(startTime, endTime);
+});
+
+ipcMain.handle('history:search', (_event, query: string, limit?: number) => {
+  return historyManager.search(query, limit);
+});
+
+ipcMain.on('history:delete', (_event, ids: string[]) => {
+  historyManager.deleteByIds(ids);
+});
+
+ipcMain.on('history:clear', () => {
+  historyManager.clearAll();
+});
+
+ipcMain.on('show-history', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.showHistory();
+});
+
 function loadSession() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -355,4 +387,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   isQuitting = true;
   saveSession();
+  historyManager.flush();
 });

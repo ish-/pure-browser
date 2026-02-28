@@ -1,5 +1,6 @@
 import { app, WebContentsView, BrowserWindow, ipcMain } from 'electron';
 import { registerContextMenu } from './contextMenu';
+import { HistoryManager } from './HistoryManager';
 
 export interface TabData {
   id: string;
@@ -19,13 +20,15 @@ export class TabManager {
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
   private tabCounter = 0;
-  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' = 'hidden';
+  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history' = 'hidden';
   private onStateChange: () => void;
+  private historyManager: HistoryManager;
 
-  constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, initialState?: TabManagerState) {
+  constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
     this.uiView = uiView;
     this.onStateChange = onStateChange;
+    this.historyManager = historyManager;
 
     if (initialState && initialState.tabs.length > 0) {
       initialState.tabs.forEach(tab => {
@@ -79,6 +82,8 @@ export class TabManager {
         t.title = title;
         this.broadcastTabsUpdate();
         this.onStateChange();
+        // Update history with improved title
+        this.historyManager.addVisit(t.url, title);
       }
     });
 
@@ -88,6 +93,18 @@ export class TabManager {
           t.url = url;
           this.broadcastTabsUpdate();
           this.onStateChange();
+          // Record navigation in history
+          this.historyManager.addVisit(url, t.title);
+        }
+    });
+
+    view.webContents.on('did-navigate-in-page', (e, url) => {
+        const t = this.tabs.get(id);
+        if (t) {
+          t.url = url;
+          this.broadcastTabsUpdate();
+          this.onStateChange();
+          this.historyManager.addVisit(url, t.title);
         }
     });
     
@@ -203,6 +220,10 @@ export class TabManager {
       }
   }
   
+  public showHistory() {
+      this.setUiMode('history');
+  }
+
   public hideUi() {
       if (this.tabs.size === 0) {
           this.setUiMode('home');
@@ -216,7 +237,7 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home', intent?: string) {
+  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' | 'history', intent?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
