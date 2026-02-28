@@ -96,6 +96,14 @@ function setupMenu() {
                 if (win) windowManagers.get(win.id)?.showTabSwitcher();
             }
           },
+          {
+            label: 'Search Tabs',
+            accelerator: 'CmdOrCtrl+E',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showTabSwitcher('search');
+            }
+          },
           { role: 'toggleDevTools' }
       ]
     },

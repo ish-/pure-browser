@@ -9,6 +9,7 @@ export function App() {
   const [mode, setMode] = createSignal<UiMode>('hidden');
   const [omnibarInitialUrl, setOmnibarInitialUrl] = createSignal<string>('');
   const [omnibarIntent, setOmnibarIntent] = createSignal<'new-tab' | 'current-tab'>('new-tab');
+  const [tabSwitcherIntent, setTabSwitcherIntent] = createSignal<'search' | 'navigate'>('search');
   const [tabs, setTabs] = createSignal<Tab[]>([]);
 
   onMount(() => {
@@ -25,7 +26,13 @@ export function App() {
           if (payload.intent) {
             setOmnibarIntent(payload.intent);
           }
-        } else if (newMode !== 'omnibar') {
+        } else if (newMode === 'tab-switcher') {
+          if (payload && payload.intent) {
+            setTabSwitcherIntent(payload.intent);
+          } else {
+            setTabSwitcherIntent('search');
+          }
+        } else {
           setOmnibarInitialUrl(''); // reset
           setOmnibarIntent('new-tab');
         }
@@ -74,7 +81,7 @@ export function App() {
       
       <Show when={mode() === 'tab-switcher'}>
         <div class="fixed inset-0 pointer-events-none">
-          <TabSwitcher tabs={tabs()} />
+          <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} />
         </div>
       </Show>
     </div>

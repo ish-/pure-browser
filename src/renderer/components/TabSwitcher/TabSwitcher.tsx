@@ -11,6 +11,7 @@ export interface Tab {
 
 export interface TabSwitcherProps {
   tabs: Tab[];
+  intent?: 'search' | 'navigate';
 }
 
 export function TabSwitcher(props: TabSwitcherProps) {
@@ -31,9 +32,15 @@ export function TabSwitcher(props: TabSwitcherProps) {
         setSelectedIndex((prev) => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const selectedTab = filteredTabs()[selectedIndex()];
-        if (selectedTab && window.browserAPI) {
-          window.browserAPI.switchTab(selectedTab.id);
+        if (filteredTabs().length === 0 && searchQuery().trim() !== '') {
+          if (window.browserAPI) {
+            window.browserAPI.openUrl(searchQuery().trim());
+          }
+        } else {
+          const selectedTab = filteredTabs()[selectedIndex()];
+          if (selectedTab && window.browserAPI) {
+            window.browserAPI.switchTab(selectedTab.id);
+          }
         }
       }
     };
@@ -69,8 +76,19 @@ export function TabSwitcher(props: TabSwitcherProps) {
       });
     }
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (props.intent === 'navigate' && e.key === 'Control') {
+        e.preventDefault();
+        handleTabSwitchSelect();
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
+    window.addEventListener('keyup', handleKeyUp);
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    });
   });
 
   const fuseOptions = {

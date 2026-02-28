@@ -186,17 +186,17 @@ export class TabManager {
       this.setUiMode('omnibar', intent);
   }
 
-  public showTabSwitcher() {
+  public showTabSwitcher(intent: string = 'search') {
       if (this.tabs.size === 0) return;
       this.broadcastTabsUpdate();
-      this.setUiMode('tab-switcher');
+      this.setUiMode('tab-switcher', intent);
   }
 
   public handleTabNavigate(direction: 'next' | 'prev') {
       if (this.currentMode === 'tab-switcher') {
           this.uiView.webContents.send('tab-switcher-action', direction);
       } else {
-          this.showTabSwitcher();
+          this.showTabSwitcher('navigate');
       }
   }
   
@@ -227,6 +227,8 @@ export class TabManager {
                   payload.url = activeTab.url;
               }
           }
+      } else if (mode === 'tab-switcher') {
+          payload = { intent };
       }
 
       this.uiView.webContents.send('update-ui-mode', mode, payload);
