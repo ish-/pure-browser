@@ -162,6 +162,11 @@ export function TabSwitcher(props: TabSwitcherProps) {
               e.stopPropagation();
               if (window.browserAPI) window.browserAPI.switchTab(tab.id);
             }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (window.browserAPI) window.browserAPI.switchTab(tab.id);
+            }}
           >
             <div class="TabSwitcher__item-icon">
                 {/* Fallback to Globe if we don't extract favicons yet */}
