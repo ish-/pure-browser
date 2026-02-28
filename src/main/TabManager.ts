@@ -146,6 +146,18 @@ export class TabManager {
     }
   }
 
+  public reloadActiveTab(ignoreCache: boolean = false) {
+    if (!this.activeTabId) return;
+    const activeTab = this.tabs.get(this.activeTabId);
+    if (activeTab?.view) {
+      if (ignoreCache) {
+        activeTab.view.webContents.reloadIgnoringCache();
+      } else {
+        activeTab.view.webContents.reload();
+      }
+    }
+  }
+
   public switchToTab(id: string) {
     if (!this.tabs.has(id)) return;
     

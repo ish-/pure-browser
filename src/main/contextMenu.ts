@@ -12,6 +12,13 @@ export function registerContextMenu(webContents: WebContents) {
       { role: 'selectAll' },
       { type: 'separator' },
       {
+        label: 'Reload',
+        click: () => {
+          webContents.reload();
+        }
+      },
+      { type: 'separator' },
+      {
         label: 'Inspect Element',
         click: () => {
           webContents.inspectElement(params.x, params.y);

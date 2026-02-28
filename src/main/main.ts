@@ -164,8 +164,22 @@ function setupMenu() {
             }
           },
           { type: 'separator' },
-          { role: 'reload' },
-          { role: 'forceReload' },
+          {
+            label: 'Reload',
+            accelerator: 'CmdOrCtrl+R',
+            click: () => {
+              const win = BrowserWindow.getFocusedWindow();
+              if (win) windowManagers.get(win.id)?.reloadActiveTab();
+            }
+          },
+          {
+            label: 'Force Reload',
+            accelerator: 'CmdOrCtrl+Shift+R',
+            click: () => {
+              const win = BrowserWindow.getFocusedWindow();
+              if (win) windowManagers.get(win.id)?.reloadActiveTab(true);
+            }
+          },
           { role: 'toggleDevTools' },
           { type: 'separator' },
           { role: 'resetZoom' },
