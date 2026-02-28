@@ -6,7 +6,7 @@ export interface ContextMenuLinkHandlers {
 }
 
 export function registerContextMenu(webContents: WebContents, linkHandlers?: ContextMenuLinkHandlers) {
-  webContents.on('context-menu', (event, params) => {
+  webContents.on('context-menu', (_event, params) => {
     const template: MenuItemConstructorOptions[] = [];
 
     // Link-specific items

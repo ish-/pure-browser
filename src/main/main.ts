@@ -123,7 +123,7 @@ function setupMenu() {
               { role: 'unhide' },
               { type: 'separator' },
               { role: 'quit' }
-            ]
+            ] as MenuItemConstructorOptions[]
           } as MenuItemConstructorOptions
         ]
       : []),
@@ -175,14 +175,14 @@ function setupMenu() {
                 submenu: [
                   { role: 'startSpeaking' },
                   { role: 'stopSpeaking' }
-                ]
+                ] as MenuItemConstructorOptions[]
               }
-            ]
+            ] as MenuItemConstructorOptions[]
           : [
               { role: 'delete' },
               { type: 'separator' },
               { role: 'selectAll' }
-            ])
+            ] as MenuItemConstructorOptions[])
       ]
     },
     {
@@ -295,10 +295,10 @@ function setupMenu() {
               { role: 'front' },
               { type: 'separator' },
               { role: 'window' }
-            ]
+            ] as MenuItemConstructorOptions[]
           : [
               { role: 'close' }
-            ])
+            ] as MenuItemConstructorOptions[])
       ]
     },
     {
@@ -348,7 +348,7 @@ function createWindow(initialState?: WindowState) {
   
   registerContextMenu(uiView.webContents);
   
-  uiView.webContents.on('console-message', (event, level, message, line, sourceId) => {
+  uiView.webContents.on('console-message', (_event, _level, message, line, _sourceId) => {
     console.log(`[UI Renderer] ${message} (line ${line})`);
   });
 

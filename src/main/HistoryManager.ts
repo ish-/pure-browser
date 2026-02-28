@@ -23,7 +23,6 @@ export class HistoryManager {
   private stmtGetAll!: Database.Statement;
   private stmtGetRange!: Database.Statement;
   private stmtSearch!: Database.Statement;
-  private stmtDeleteIds!: Database.Statement; // used dynamically
   private stmtClear!: Database.Statement;
   private stmtTrim!: Database.Statement;
 

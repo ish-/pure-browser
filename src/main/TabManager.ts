@@ -1,4 +1,4 @@
-import { app, WebContentsView, BrowserWindow, ipcMain } from 'electron';
+import { WebContentsView, BrowserWindow } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -123,7 +123,7 @@ export class TabManager {
     // Flag to identify the first did-navigate (from loadURL) vs subsequent user navigations
     let isInitialLoad = true;
 
-    view.webContents.on('page-title-updated', (e, title) => {
+    view.webContents.on('page-title-updated', (_e, title) => {
       const t = this.tabs.get(id);
       if (t) {
         t.title = title;
@@ -134,7 +134,7 @@ export class TabManager {
       }
     });
 
-    view.webContents.on('did-navigate', (e, url) => {
+    view.webContents.on('did-navigate', (_e, url) => {
         const t = this.tabs.get(id);
         if (t) {
           t.url = url;
@@ -178,7 +178,7 @@ export class TabManager {
         }
     });
 
-    view.webContents.on('did-navigate-in-page', (e, url, isMainFrame) => {
+    view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
         const t = this.tabs.get(id);
         if (t) {
           t.url = url;

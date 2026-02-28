@@ -1,5 +1,5 @@
 import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
-import { Search, Globe, File } from 'lucide-solid';
+import { Search, Globe } from 'lucide-solid';
 import Fuse from 'fuse.js';
 import './TabSwitcher.css';
 

@@ -1,6 +1,6 @@
-import { createSignal, onMount, onCleanup, createEffect, createMemo, For, Show } from 'solid-js';
-import { Search, Trash2, Clock, Globe, ExternalLink } from 'lucide-solid';
-import Fuse from 'fuse.js';
+import { createSignal, onMount, createEffect, createMemo, For, Show } from 'solid-js';
+import { Search, Trash2, Clock, Globe } from 'lucide-solid';
+import Fuse, { type FuseResult } from 'fuse.js';
 import './History.css';
 
 interface HistoryEntry {
@@ -70,7 +70,7 @@ export function History() {
   const [allEntries, setAllEntries] = createSignal<HistoryEntry[]>([]);
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selected, setSelected] = createSignal<Set<string>>(new Set());
-  const [fuseResults, setFuseResults] = createSignal<Fuse.FuseResult<HistoryEntry>[]>([]);
+  const [fuseResults, setFuseResults] = createSignal<FuseResult<HistoryEntry>[]>([]);
   let inputRef: HTMLInputElement | undefined;
   let contentRef: HTMLDivElement | undefined;
 
@@ -146,9 +146,9 @@ export function History() {
   const toggleSelectAll = () => {
     const all = displayEntries();
     if (selected().size === all.length) {
-      setSelected(new Set());
+      setSelected(new Set<string>());
     } else {
-      setSelected(new Set(all.map((e) => e.id)));
+      setSelected(new Set<string>(all.map((e) => e.id)));
     }
   };
 
@@ -163,14 +163,14 @@ export function History() {
     const ids = Array.from(selected());
     if (ids.length === 0) return;
     window.browserAPI?.historyDelete(ids);
-    setSelected(new Set());
+    setSelected(new Set<string>());
     // Reload
     await loadHistory();
   };
 
   const clearAllHistory = async () => {
     window.browserAPI?.historyClear();
-    setSelected(new Set());
+    setSelected(new Set<string>());
     setAllEntries([]);
   };
 
@@ -212,7 +212,7 @@ export function History() {
             value={searchQuery()}
             onInput={(e) => {
               setSearchQuery(e.currentTarget.value);
-              setSelected(new Set());
+              setSelected(new Set<string>());
             }}
           />
         </div>
