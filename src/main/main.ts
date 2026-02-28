@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
@@ -14,6 +14,7 @@ interface SessionData {
 }
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
+const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
 const windowManagers = new Map<number, TabManager>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
@@ -49,6 +50,57 @@ function debouncedSaveSession() {
 }
 
 const isDev = process.env.NODE_ENV !== 'production';
+
+/**
+ * Save session cookies (cookies without an expiration date) to disk.
+ * These would otherwise be lost between app restarts.
+ */
+async function saveSessionCookies() {
+  try {
+    const cookies = await session.defaultSession.cookies.get({});
+    const sessionCookies = cookies.filter(c => !c.expirationDate);
+    fs.writeFileSync(SESSION_COOKIES_FILE, JSON.stringify(sessionCookies, null, 2));
+    console.log(`[Main] Saved ${sessionCookies.length} session cookies.`);
+  } catch (err) {
+    console.error('[Main] Failed to save session cookies:', err);
+  }
+}
+
+/**
+ * Restore previously saved session cookies, converting them to persistent
+ * cookies with a 1-year expiry so they survive future restarts.
+ */
+async function restoreSessionCookies() {
+  try {
+    if (!fs.existsSync(SESSION_COOKIES_FILE)) return;
+    const raw = fs.readFileSync(SESSION_COOKIES_FILE, 'utf-8');
+    const cookies: Electron.Cookie[] = JSON.parse(raw);
+    let restored = 0;
+    for (const cookie of cookies) {
+      try {
+        const domain = cookie.domain?.startsWith('.') ? cookie.domain.slice(1) : cookie.domain;
+        const url = `http${cookie.secure ? 's' : ''}://${domain}${cookie.path || '/'}`;
+        await session.defaultSession.cookies.set({
+          url,
+          name: cookie.name,
+          value: cookie.value,
+          domain: cookie.domain,
+          path: cookie.path,
+          secure: cookie.secure,
+          httpOnly: cookie.httpOnly,
+          sameSite: cookie.sameSite as 'unspecified' | 'no_restriction' | 'lax' | 'strict' | undefined,
+          expirationDate: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
+        });
+        restored++;
+      } catch (_) {
+        // Skip individual cookie errors (e.g. invalid domain)
+      }
+    }
+    console.log(`[Main] Restored ${restored}/${cookies.length} session cookies.`);
+  } catch (err) {
+    console.error('[Main] Failed to restore session cookies:', err);
+  }
+}
 
 function setupMenu() {
   const template: MenuItemConstructorOptions[] = [
@@ -192,6 +244,23 @@ function setupMenu() {
     {
       label: 'Navigation',
       submenu: [
+        {
+            label: 'Back',
+            accelerator: 'CmdOrCtrl+[',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.goBack();
+            }
+        },
+        {
+            label: 'Forward',
+            accelerator: 'CmdOrCtrl+]',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.goForward();
+            }
+        },
+        { type: 'separator' },
         {
             label: 'Next Tab',
             accelerator: 'Ctrl+Tab',
@@ -360,6 +429,50 @@ ipcMain.on('show-history', (event) => {
   if (win) windowManagers.get(win.id)?.showHistory();
 });
 
+// Horizontal swipe gesture back/forward – sender is the tab's WebContents
+// Uses managed per-tab navigation history so back/forward survives session restore.
+ipcMain.on('nav-gesture-back', (event) => {
+  const wc = event.sender;
+  console.log(`[nav-gesture] BACK received – wcId=${wc.id}, url=${wc.getURL()}`);
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(wc.id)) {
+      manager.goBackByWebContentsId(wc.id);
+      break;
+    }
+  }
+});
+
+ipcMain.on('nav-gesture-forward', (event) => {
+  const wc = event.sender;
+  console.log(`[nav-gesture] FORWARD received – wcId=${wc.id}, url=${wc.getURL()}`);
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(wc.id)) {
+      manager.goForwardByWebContentsId(wc.id);
+      break;
+    }
+  }
+});
+
+// Route gesture progress/cancel from a tab WebContents to its window's UI view
+ipcMain.on('nav-gesture-progress', (event, data) => {
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(event.sender.id)) {
+      manager.sendToUi('nav-gesture-progress', data);
+      break;
+    }
+  }
+});
+
+ipcMain.on('nav-gesture-cancel', (event) => {
+  console.log(`[nav-gesture] CANCEL received – wcId=${event.sender.id}`);
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(event.sender.id)) {
+      manager.sendToUi('nav-gesture-cancel');
+      break;
+    }
+  }
+});
+
 function loadSession() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -379,8 +492,12 @@ function loadSession() {
   return false;
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   setupMenu();
+
+  // Restore session cookies saved from the previous run
+  await restoreSessionCookies();
+
   if (!loadSession()) {
     createWindow();
   }
@@ -398,8 +515,24 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  isQuitting = true;
+app.on('before-quit', async () => {
+  // Clear any pending debounced save
+  if (saveTimeout) clearTimeout(saveTimeout);
+
+  // Save session state while windows are still valid (before isQuitting flag blocks it)
   saveSession();
+  isQuitting = true;
+
+  // Persist session cookies so users stay logged in
+  await saveSessionCookies();
+
+  // Flush all browsing data to disk
+  try {
+    await session.defaultSession.cookies.flushStore();
+    console.log('[Main] Cookies flushed to disk.');
+  } catch (err) {
+    console.error('[Main] Failed to flush cookies:', err);
+  }
+
   historyManager.flush();
 });
