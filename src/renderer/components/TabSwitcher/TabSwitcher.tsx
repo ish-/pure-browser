@@ -23,6 +23,11 @@ export function TabSwitcher(props: TabSwitcherProps) {
   onMount(() => {
     inputRef?.focus();
 
+    // Set initial selection to the second tab (the "next" one) if available
+    if (props.tabs.length > 1) {
+      setSelectedIndex(1);
+    }
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();

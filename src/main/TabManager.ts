@@ -253,11 +253,18 @@ export class TabManager {
   }
 
   public broadcastTabsUpdate() {
-      const simplifiedTabs = Array.from(this.tabs.values()).map(t => ({
-          id: t.id,
-          title: t.title,
-          url: t.url
-      }));
+      const activeId = this.activeTabId;
+      const simplifiedTabs = Array.from(this.tabs.values())
+          .map(t => ({
+              id: t.id,
+              title: t.title,
+              url: t.url
+          }))
+          .sort((a, b) => {
+              if (a.id === activeId) return -1;
+              if (b.id === activeId) return 1;
+              return 0;
+          });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
   }
 
