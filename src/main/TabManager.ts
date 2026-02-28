@@ -173,8 +173,16 @@ export class TabManager {
       
       this.currentMode = mode;
       
+      let payload: any = undefined;
+      if (mode === 'omnibar' && this.activeTabId) {
+          const activeTab = this.tabs.get(this.activeTabId);
+          if (activeTab) {
+              payload = activeTab.url;
+          }
+      }
+      
       // Send IPC to SolidJS to show the correct component
-      this.uiView.webContents.send('update-ui-mode', mode);
+      this.uiView.webContents.send('update-ui-mode', mode, payload);
       
       try {
           this.mainWindow.contentView.removeChildView(this.uiView);

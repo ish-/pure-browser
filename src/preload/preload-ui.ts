@@ -4,8 +4,8 @@ export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher';
 
 contextBridge.exposeInMainWorld('browserAPI', {
   // Receives state from Main
-  onModeChanged: (callback: (mode: UiMode) => void) => {
-    ipcRenderer.on('update-ui-mode', (_event, mode) => callback(mode));
+  onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => {
+    ipcRenderer.on('update-ui-mode', (_event, mode, payload) => callback(mode, payload));
   },
   onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => {
     ipcRenderer.on('update-tabs', (_event, tabs) => callback(tabs));
@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
 declare global {
   interface Window {
     browserAPI: {
-      onModeChanged: (callback: (mode: UiMode) => void) => void;
+      onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => void;
       onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => void;
       onTabSwitcherAction?: (callback: (action: 'next' | 'prev' | 'select') => void) => void;
       openUrl: (url: string) => void;

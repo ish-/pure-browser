@@ -6,13 +6,19 @@ import './App.css';
 
 export function App() {
   const [mode, setMode] = createSignal<UiMode>('hidden');
+  const [omnibarInitialUrl, setOmnibarInitialUrl] = createSignal<string>('');
   const [tabs, setTabs] = createSignal<Tab[]>([]);
 
   onMount(() => {
     // Listen for mode changes from Main Process
     if (window.browserAPI) {
-      window.browserAPI.onModeChanged((newMode: UiMode) => {
+      window.browserAPI.onModeChanged((newMode: UiMode, payload?: any) => {
         setMode(newMode);
+        if (newMode === 'omnibar' && typeof payload === 'string') {
+          setOmnibarInitialUrl(payload);
+        } else {
+          setOmnibarInitialUrl(''); // reset
+        }
       });
       window.browserAPI.onTabsUpdated((newTabs: Tab[]) => {
         setTabs(newTabs);
@@ -48,7 +54,7 @@ export function App() {
     <div class="App" onClick={handleBackdropClick}>
       <Switch>
         <Match when={mode() === 'omnibar'}>
-          <Omnibar />
+          <Omnibar initialUrl={omnibarInitialUrl()} />
         </Match>
         <Match when={mode() === 'tab-switcher'}>
           <TabSwitcher tabs={tabs()} />

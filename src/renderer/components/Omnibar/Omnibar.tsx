@@ -2,13 +2,17 @@ import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
 import { Search } from 'lucide-solid';
 import './Omnibar.css';
 
-export function Omnibar() {
-  const [inputUrl, setInputUrl] = createSignal('');
+export function Omnibar(props: { initialUrl?: string }) {
+  const [inputUrl, setInputUrl] = createSignal(props.initialUrl || '');
   let inputRef: HTMLInputElement | undefined;
 
   onMount(() => {
     // Focus the input when the component mounts (which means main process showed it)
-    inputRef?.focus();
+    if (inputRef) {
+        inputRef.focus();
+        // Auto-select the text so it can be easily overwritten
+        inputRef.select();
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
