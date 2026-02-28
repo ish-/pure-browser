@@ -22,6 +22,23 @@ export class TabManager {
     ipcMain.on('open-url', (_, url) => this.openTab(url));
     ipcMain.on('switch-tab', (_, tabId) => this.switchToTab(tabId));
     ipcMain.on('close-current-tab', () => this.closeCurrentTab());
+    
+    // Centralize resize logic here
+    this.mainWindow.on('resize', () => {
+      this.updateBounds();
+    });
+  }
+
+  private updateBounds() {
+      const bounds = this.mainWindow.getContentBounds();
+      // bounds: x and y in getContentBounds are screen coordinates, but setBounds uses coordinates relative to the view's container.
+      const localBounds = { x: 0, y: 0, width: bounds.width, height: bounds.height };
+      
+      this.uiView.setBounds(localBounds);
+      
+      for (const tab of this.tabs.values()) {
+          tab.view.setBounds(localBounds);
+      }
   }
 
   public openTab(url: string) {
@@ -59,14 +76,7 @@ export class TabManager {
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', view });
     
     this.mainWindow.contentView.addChildView(view);
-    
-    // Ensure the new view takes up the whole background
-    const updateBounds = () => {
-        const bounds = this.mainWindow.getBounds();
-        view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
-    };
-    updateBounds();
-    this.mainWindow.on('resize', updateBounds); // Simplified, ideally manage this centrally
+    this.updateBounds();
 
     this.switchToTab(id);
     this.broadcastTabsUpdate();
@@ -77,23 +87,18 @@ export class TabManager {
     
     this.activeTabId = id;
 
-    // Bring the selected tab to the front of all OTHER tabs
-    // Note: We don't change z-index directly in modern WebContentsView easily, 
-    // the standard way is to remove and re-add to push it to the top of the stack.
-    // However, our UI view MUST always be on top of EVERYTHING.
-
     const targetTab = this.tabs.get(id)!;
     
-    // 1. Remove UI
-    this.mainWindow.contentView.removeChildView(this.uiView);
-    
-    // 2. Remove Target Tab and Re-add it to push to top of tab stack
-    this.mainWindow.contentView.removeChildView(targetTab.view);
+    // Push Target Tab to top of stack
+    try {
+        this.mainWindow.contentView.removeChildView(targetTab.view);
+    } catch(e) {}
     this.mainWindow.contentView.addChildView(targetTab.view);
     
-    // 3. Re-add UI on top of everything
-    this.mainWindow.contentView.addChildView(this.uiView);
-
+    // Ensure bounds are correct after re-adding
+    const bounds = this.mainWindow.getContentBounds();
+    targetTab.view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+    
     // Focus it
     targetTab.view.webContents.focus();
     
@@ -106,7 +111,9 @@ export class TabManager {
      
      const currentTab = this.tabs.get(this.activeTabId);
      if (currentTab) {
-         this.mainWindow.contentView.removeChildView(currentTab.view);
+         try {
+             this.mainWindow.contentView.removeChildView(currentTab.view);
+         } catch(e) {}
          /* @ts-ignore - explicitly destroy webcontents to free memory */
          currentTab.view.webContents.destroy?.(); 
          this.tabs.delete(this.activeTabId);
@@ -151,10 +158,18 @@ export class TabManager {
       // Send IPC to SolidJS to show the correct component
       this.uiView.webContents.send('update-ui-mode', mode);
       
+      try {
+          this.mainWindow.contentView.removeChildView(this.uiView);
+      } catch(e) {}
+
       if (mode !== 'hidden') {
           // Ensure UI view is on top and focused
-          this.mainWindow.contentView.removeChildView(this.uiView);
           this.mainWindow.contentView.addChildView(this.uiView);
+          
+          // Re-apply bounds
+          const bounds = this.mainWindow.getContentBounds();
+          this.uiView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+          
           this.uiView.webContents.focus();
       }
   }

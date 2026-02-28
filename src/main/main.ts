@@ -66,16 +66,7 @@ function createWindow() {
     console.log(`[UI Renderer] ${message} (line ${line})`);
   });
   
-  // Make UI view fill the entire window
-  const updateBounds = () => {
-    if (mainWindow && uiView) {
-      uiView.setBounds({ x: 0, y: 0, width: mainWindow.getBounds().width, height: mainWindow.getBounds().height });
-    }
-  };
-  mainWindow.on('resize', updateBounds);
-  updateBounds();
-  
-  // Initialize Tab Manager
+  // Initialize Tab Manager (will handle bounds automatically)
   tabManager = new TabManager(mainWindow, uiView);
   setupShortcuts(tabManager);
 
