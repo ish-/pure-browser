@@ -36,8 +36,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setSelectedIndex((prev) => Math.max(prev - 1, 0));
-      } else if (e.key === ' ') {
-        // Space key: if in navigate mode, switch to search mode and focus input
+      } else if (['/', '?', '`', '§'].includes(e.key)) {
+        // Persist switcher and focus search on /, ?, `, or §
         if (currentIntent() === 'navigate') {
           e.preventDefault();
           setCurrentIntent('search');
