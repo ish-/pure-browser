@@ -16,6 +16,7 @@ interface SessionData {
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
 const windowManagers = new Map<number, TabManager>();
+const uiWebContentsIds = new Set<number>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
 
@@ -340,6 +341,9 @@ function createWindow(initialState?: WindowState) {
   });
 
   mainWindow.contentView.addChildView(uiView);
+
+  // Track UI webContents ID for scoped CSP
+  uiWebContentsIds.add(uiView.webContents.id);
   
   registerContextMenu(uiView.webContents);
   
@@ -366,6 +370,7 @@ function createWindow(initialState?: WindowState) {
   }
 
   mainWindow.on('close', () => {
+    uiWebContentsIds.delete(uiView.webContents.id);
     windowManagers.delete(mainWindow.id);
     debouncedSaveSession();
   });
@@ -453,26 +458,6 @@ ipcMain.on('nav-gesture-forward', (event) => {
   }
 });
 
-// Route gesture progress/cancel from a tab WebContents to its window's UI view
-ipcMain.on('nav-gesture-progress', (event, data) => {
-  for (const manager of windowManagers.values()) {
-    if (manager.hasTabWebContents(event.sender.id)) {
-      manager.sendToUi('nav-gesture-progress', data);
-      break;
-    }
-  }
-});
-
-ipcMain.on('nav-gesture-cancel', (event) => {
-  console.log(`[nav-gesture] CANCEL received – wcId=${event.sender.id}`);
-  for (const manager of windowManagers.values()) {
-    if (manager.hasTabWebContents(event.sender.id)) {
-      manager.sendToUi('nav-gesture-cancel');
-      break;
-    }
-  }
-});
-
 function loadSession() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -495,19 +480,23 @@ function loadSession() {
 app.whenReady().then(async () => {
   setupMenu();
 
-  // Set Content-Security-Policy headers for the UI renderer.
+  // Set Content-Security-Policy headers only for the UI renderer.
   // Production: strict policy (no eval). Dev: permissive for Vite HMR.
+  // Tab webContents (browsed websites) are left untouched.
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          isDev
-            ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
-            : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
-        ]
-      }
-    });
+    if (details.webContentsId != null && uiWebContentsIds.has(details.webContentsId)) {
+      return callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [
+            isDev
+              ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
+              : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+          ]
+        }
+      });
+    }
+    callback({ responseHeaders: details.responseHeaders });
   });
 
   // Restore session cookies saved from the previous run
