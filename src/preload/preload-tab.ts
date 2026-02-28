@@ -11,23 +11,31 @@ document.addEventListener('DOMContentLoaded', () => {
 // With Chromium-style arrow indicator rendered directly in the page DOM.
 // ---------------------------------------------------------------------------
 (() => {
-  // How many accumulated px of horizontal scroll are needed to fire navigation.
-  const TRIGGER_THRESHOLD = 120;
-  // Dead zone: horizontal px that must accumulate before any arrow is shown.
-  // This prevents brief flickers when the user is scrolling mostly vertically.
-  const DEAD_ZONE = 30;
-  // After this many ms with no wheel events the gesture state is reset.
-  const RESET_DELAY_MS = 250;
+  // Gesture configuration
+  const TRIGGER_THRESHOLD = 240; // px of horizontal scroll needed
+  const DEAD_ZONE = 30;          // px to ignore before showing arrows
+  const SCROLL_GAP_MS = 200;     // max gap between scroll events to consider them the same swipe
 
   // Visual constants
-  const CIRCLE_SIZE = 42;    // px – diameter of the indicator circle
-  const MAX_TRAVEL  = 38;    // px – how far the circle center travels into the viewport
-  const HIDDEN_POS  = -(CIRCLE_SIZE / 2 + 4); // starting position (off-screen)
+  const CIRCLE_SIZE = 42;
+  const MAX_TRAVEL  = 38;
+  const HIDDEN_POS  = -(CIRCLE_SIZE / 2 + 4);
 
+  // State
   let accDeltaX = 0;
+  let gestureId = 0;
+  
+  // We start in a locked out state. This guarantees that if a navigation just happened,
+  // we ignore any residual inertial scrolling from the previous page's swipe
+  // until there's an actual 200ms pause.
+  let isLockedOut = true;
   let triggered = false;
-  let resetTimer: ReturnType<typeof setTimeout> | null = null;
-  let gestureId = 0; // monotonic id per gesture for log correlation
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  
+  // Navigation availability (queried asynchronously at gesture start)
+  let canGoBack = false;
+  let canGoForward = false;
+  let navQueried = false;
 
   // DOM references for the injected indicator
   let host: HTMLDivElement | null = null;
@@ -160,12 +168,16 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ─── Gesture logic ─────────────────────────────────────────────────
-  function resetGesture() {
-    log(`resetGesture (id=${gestureId}) – triggered=${triggered}, accDeltaX=${accDeltaX.toFixed(1)}`);
-    hideIndicator();
-    accDeltaX = 0;
+  function markSilence() {
+    if (accDeltaX !== 0 || triggered || isLockedOut) {
+      log(`silence (id=${gestureId}) – unlocking. was: triggered=${triggered}, locked=${isLockedOut}, acc=${accDeltaX.toFixed(1)}`);
+    }
+    isLockedOut = false;
     triggered = false;
+    accDeltaX = 0;
+    navQueried = false;
     gestureId++;
+    hideIndicator();
   }
 
   /**
@@ -187,13 +199,33 @@ document.addEventListener('DOMContentLoaded', () => {
     return false;
   }
 
-  window.addEventListener('wheel', (e: WheelEvent) => {
-    // Restart the inactivity timer on every event
-    if (resetTimer) clearTimeout(resetTimer);
-    resetTimer = setTimeout(resetGesture, RESET_DELAY_MS);
+  /** Ask Main whether back/forward is available for this tab. */
+  function queryNavAvailability() {
+    if (navQueried) return;
+    navQueried = true;
+    
+    // Optimistically assume true so we don't drop the first few pixels of a valid swipe
+    canGoBack = true;
+    canGoForward = true;
+    
+    ipcRenderer.invoke('nav-can-navigate').then((res: { canGoBack: boolean; canGoForward: boolean }) => {
+      canGoBack = res.canGoBack;
+      canGoForward = res.canGoForward;
+      log(`canGoBack=${canGoBack}, canGoForward=${canGoForward}`);
+    }).catch(() => {
+      canGoBack = false;
+      canGoForward = false;
+    });
+  }
 
-    // Already fired for this gesture – wait for reset
-    if (triggered) return;
+  window.addEventListener('wheel', (e: WheelEvent) => {
+    // A scroll event arrived! Reset the silence timer
+    if (silenceTimer) clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(markSilence, SCROLL_GAP_MS);
+
+    // If we are locked out (waiting for silence after page load) 
+    // or already triggered navigation during this swipe session, ignore everything.
+    if (isLockedOut || triggered) return;
 
     const absX = Math.abs(e.deltaX);
     const absY = Math.abs(e.deltaY);
@@ -209,12 +241,25 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    // Query nav availability once per gesture cycle
+    queryNavAvailability();
+
     accDeltaX += e.deltaX;
 
     const abs = Math.abs(accDeltaX);
+    const direction: 'back' | 'forward' = accDeltaX < 0 ? 'back' : 'forward';
+
+    // Don't show or trigger if navigation is impossible in this direction
+    const allowed = direction === 'back' ? canGoBack : canGoForward;
+    if (!allowed) {
+      // Reset accumulation so the indicator doesn't flash when switching direction
+      accDeltaX = 0;
+      hideIndicator();
+      return;
+    }
+
     // Only show the visual indicator once past the dead zone
     if (abs > DEAD_ZONE) {
-      const direction = accDeltaX < 0 ? 'back' : 'forward';
       // Map [DEAD_ZONE … TRIGGER_THRESHOLD] → [0 … 1]
       const ratio = Math.min((abs - DEAD_ZONE) / (TRIGGER_THRESHOLD - DEAD_ZONE), 1);
       showIndicator(direction, ratio);

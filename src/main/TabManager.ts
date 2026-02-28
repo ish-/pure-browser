@@ -554,6 +554,17 @@ export class TabManager {
     return false;
   }
 
+  /** Check whether the tab identified by its webContents ID can go back / forward. */
+  public canNavigateByWebContentsId(wcId: number): { canGoBack: boolean; canGoForward: boolean } {
+    for (const tab of this.tabs.values()) {
+      if (tab.view?.webContents.id === wcId) {
+        const nh = tab.navHistory;
+        return { canGoBack: nh.currentIndex > 0, canGoForward: nh.currentIndex < nh.entries.length - 1 };
+      }
+    }
+    return { canGoBack: false, canGoForward: false };
+  }
+
   /** Send a message to the UI view of this window. */
   public sendToUi(channel: string, ...args: any[]) {
     if (!this.mainWindow.isDestroyed()) {
