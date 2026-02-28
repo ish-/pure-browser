@@ -2,6 +2,7 @@ import { createSignal, onMount, onCleanup, Match, Switch } from 'solid-js';
 import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
+import { Home } from './components/Home/Home';
 import './App.css';
 
 export function App() {
@@ -24,7 +25,7 @@ export function App() {
           if (payload.intent) {
             setOmnibarIntent(payload.intent);
           }
-        } else {
+        } else if (newMode !== 'omnibar') {
           setOmnibarInitialUrl(''); // reset
           setOmnibarIntent('new-tab');
         }
@@ -63,13 +64,19 @@ export function App() {
     <div class="App" onClick={handleBackdropClick}>
       <Switch>
         <Match when={mode() === 'omnibar'}>
-          <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />
+          <div class="fixed inset-0 pointer-events-none">
+            <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />
+          </div>
         </Match>
         <Match when={mode() === 'tab-switcher'}>
-          <TabSwitcher tabs={tabs()} />
+          <div class="fixed inset-0 pointer-events-none">
+            <TabSwitcher tabs={tabs()} />
+          </div>
+        </Match>
+        <Match when={mode() === 'home'}>
+           <Home />
         </Match>
         <Match when={mode() === 'hidden'}>
-           {/* Render nothing, pure transparent window */}
            <></>
         </Match>
       </Switch>

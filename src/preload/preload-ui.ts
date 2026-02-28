@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'home';
 
 contextBridge.exposeInMainWorld('browserAPI', {
   // Receives state from Main

@@ -18,7 +18,7 @@ export class TabManager {
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
   private tabCounter = 0;
-  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' = 'hidden';
+  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home' = 'hidden';
   private onStateChange: () => void;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, initialState?: TabManagerState) {
@@ -26,7 +26,7 @@ export class TabManager {
     this.uiView = uiView;
     this.onStateChange = onStateChange;
 
-    if (initialState) {
+    if (initialState && initialState.tabs.length > 0) {
       initialState.tabs.forEach(tab => {
         this.tabs.set(tab.id, { ...tab });
         const numericId = parseInt(tab.id.replace('tab-', ''));
@@ -35,6 +35,10 @@ export class TabManager {
         }
       });
       this.activeTabId = initialState.activeTabId;
+      // We'll let the main process or initial switch handle the first tab
+    } else {
+      // Default to home mode if no tabs
+      setTimeout(() => this.setUiMode('home'), 100);
     }
 
     // Centralize resize logic here
@@ -176,7 +180,7 @@ export class TabManager {
          this.switchToTab(firstAvailable);
      } else {
          this.broadcastTabsUpdate();
-         this.hideUi();
+         this.setUiMode('home');
      }
      this.onStateChange();
   }
@@ -200,6 +204,10 @@ export class TabManager {
   }
   
   public hideUi() {
+      if (this.tabs.size === 0) {
+          this.setUiMode('home');
+          return;
+      }
       this.setUiMode('hidden');
       if (this.activeTabId) {
           this.tabs.get(this.activeTabId)?.view?.webContents.focus();
@@ -208,7 +216,7 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher', intent?: string) {
+  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'home', intent?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
