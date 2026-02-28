@@ -17,6 +17,7 @@ export interface TabSwitcherProps {
 export function TabSwitcher(props: TabSwitcherProps) {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+  const [currentIntent, setCurrentIntent] = createSignal(props.intent || 'search');
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -35,6 +36,13 @@ export function TabSwitcher(props: TabSwitcherProps) {
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setSelectedIndex((prev) => Math.max(prev - 1, 0));
+      } else if (e.key === ' ') {
+        // Space key: if in navigate mode, switch to search mode and focus input
+        if (currentIntent() === 'navigate') {
+          e.preventDefault();
+          setCurrentIntent('search');
+          inputRef?.focus();
+        }
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (filteredTabs().length === 0 && searchQuery().trim() !== '') {
@@ -82,7 +90,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
     }
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (props.intent === 'navigate' && e.key === 'Control') {
+      if (currentIntent() === 'navigate' && e.key === 'Control') {
         e.preventDefault();
         handleTabSwitchSelect();
       }
