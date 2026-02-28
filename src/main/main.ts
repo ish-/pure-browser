@@ -335,8 +335,7 @@ function createWindow(initialState?: WindowState) {
       transparent: true,
       preload: path.join(__dirname, '../preload/preload-ui.js'),
       nodeIntegration: false,
-      contextIsolation: true,
-      partition: 'persist:ui'
+      contextIsolation: true
     }
   });
 
@@ -454,6 +453,17 @@ ipcMain.on('nav-gesture-forward', (event) => {
   }
 });
 
+// Query whether the current tab can go back / forward (used by gesture preload)
+ipcMain.handle('nav-can-navigate', (event) => {
+  const wcId = event.sender.id;
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(wcId)) {
+      return manager.canNavigateByWebContentsId(wcId);
+    }
+  }
+  return { canGoBack: false, canGoForward: false };
+});
+
 function loadSession() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -475,23 +485,6 @@ function loadSession() {
 
 app.whenReady().then(async () => {
   setupMenu();
-
-  // Set Content-Security-Policy headers for the UI renderer only.
-  // The UI uses a dedicated 'persist:ui' session partition so this
-  // does not affect websites loaded in tab webContents.
-  const uiSession = session.fromPartition('persist:ui');
-  uiSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          isDev
-            ? "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*"
-            : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
-        ]
-      }
-    });
-  });
 
   // Restore session cookies saved from the previous run
   await restoreSessionCookies();
