@@ -181,6 +181,8 @@ function createWindow(initialState?: WindowState) {
     manager.broadcastTabsUpdate();
     if (initialState?.activeTabId) {
       manager.switchToTab(initialState.activeTabId);
+    } else if (manager.getTabsCount() === 0) {
+      manager.showHome();
     }
   });
 
@@ -237,8 +239,12 @@ function loadSession() {
     if (fs.existsSync(SESSION_FILE)) {
       const data: SessionData = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'));
       if (data.windows && data.windows.length > 0) {
-        data.windows.forEach(w => createWindow(w));
-        return true;
+        // Filter out empty windows
+        const validWindows = data.windows.filter(w => w.tabs && w.tabs.length > 0);
+        if (validWindows.length > 0) {
+          validWindows.forEach(w => createWindow(w));
+          return true;
+        }
       }
     }
   } catch (err) {

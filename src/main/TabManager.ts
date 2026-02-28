@@ -36,9 +36,6 @@ export class TabManager {
       });
       this.activeTabId = initialState.activeTabId;
       // We'll let the main process or initial switch handle the first tab
-    } else {
-      // Default to home mode if no tabs
-      setTimeout(() => this.setUiMode('home'), 100);
     }
 
     // Centralize resize logic here
@@ -260,6 +257,14 @@ export class TabManager {
           url: t.url
       }));
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
+  }
+
+  public getTabsCount() {
+    return this.tabs.size;
+  }
+
+  public showHome() {
+    this.setUiMode('home');
   }
 
   public getState(): TabManagerState {
