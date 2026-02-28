@@ -40,7 +40,6 @@ export interface BrowserSettings {
 
   // Tabs
   switchToNewTab: boolean;
-  closeWindowWithLastTab: boolean;
 
   // Content
   enableJavascript: boolean;
@@ -60,7 +59,6 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   downloadPath: '',
   askBeforeDownload: true,
   switchToNewTab: true,
-  closeWindowWithLastTab: false,
   enableJavascript: true,
   enableImages: true,
   enableWebGL: true,
@@ -220,13 +218,6 @@ export function Settings() {
 
       <Row label="Switch to new tabs immediately" desc="Focus new tabs when they are opened">
         <Toggle value={settings().switchToNewTab} onChange={v => update('switchToNewTab', v)} />
-      </Row>
-
-      <Row label="Close window with last tab" desc="Quit when the last tab is closed">
-        <Toggle
-          value={settings().closeWindowWithLastTab}
-          onChange={v => update('closeWindowWithLastTab', v)}
-        />
       </Row>
 
       <div class="mt-6">
