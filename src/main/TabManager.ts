@@ -3,6 +3,7 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
+import { titleBarInset } from './windowControls';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -90,12 +91,21 @@ export class TabManager {
     this.mainWindow.on('resize', () => {
       this.updateBounds();
     });
+    // The title bar strip (windowControls.ts) is dropped in full screen.
+    this.mainWindow.on('enter-full-screen', () => this.updateBounds());
+    this.mainWindow.on('leave-full-screen', () => this.updateBounds());
   }
 
-  private updateBounds() {
-      const bounds = this.mainWindow.getContentBounds();
-      const localBounds = { x: 0, y: 0, width: bounds.width, height: bounds.height };
-      
+  /** Bounds for every child view: the content area below the optional title bar strip. */
+  private viewBounds(): Electron.Rectangle {
+      const { width, height } = this.mainWindow.getContentBounds();
+      const top = titleBarInset(this.mainWindow);
+      return { x: 0, y: top, width, height: Math.max(0, height - top) };
+  }
+
+  public updateBounds() {
+      const localBounds = this.viewBounds();
+
       this.uiView.setBounds(localBounds);
       
       for (const tab of this.tabs.values()) {
@@ -452,8 +462,7 @@ export class TabManager {
     this.mainWindow.contentView.addChildView(targetTab.view!);
     
     // Ensure bounds are correct after re-adding
-    const bounds = this.mainWindow.getContentBounds();
-    targetTab.view!.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+    targetTab.view!.setBounds(this.viewBounds());
     
     // Focus it
     targetTab.view!.webContents.focus();
@@ -646,12 +655,18 @@ export class TabManager {
 
       if (mode !== 'hidden') {
           this.mainWindow.contentView.addChildView(this.uiView);
-          const bounds = this.mainWindow.getContentBounds();
-          this.uiView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
+          this.uiView.setBounds(this.viewBounds());
           this.mainWindow.setIgnoreMouseEvents(false);
           this.uiView.webContents.focus();
       } else {
           this.mainWindow.setIgnoreMouseEvents(false);
+      }
+  }
+
+  /** Send to every browser:// tab with a view; they run the renderer with preload-ui. */
+  public sendToInternalPages(channel: string, ...args: unknown[]) {
+      for (const tab of this.tabs.values()) {
+          if (tab.view && this.isInternalUrl(tab.url)) tab.view.webContents.send(channel, ...args);
       }
   }
 

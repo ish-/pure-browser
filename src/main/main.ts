@@ -6,6 +6,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
+import { setWindowControls, windowControlsSupported } from './windowControls';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
+  showWindowControls: false,
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -403,7 +405,26 @@ function setupMenu() {
           { role: 'zoomIn' },
           { role: 'zoomOut' },
           { type: 'separator' },
-          { role: 'togglefullscreen' }
+          { role: 'togglefullscreen' },
+          ...(windowControlsSupported
+            ? [{
+                id: WINDOW_CONTROLS_MENU_ID,
+                label: 'Show Window Controls',
+                type: 'checkbox',
+                checked: browserSettings.showWindowControls === true,
+                accelerator: 'CmdOrCtrl+Shift+B',
+                // A checkbox item has already flipped `checked` when click runs.
+                click: (item) => {
+                  browserSettings.showWindowControls = item.checked;
+                  saveSettings(browserSettings);
+                  applyWindowControls();
+                  // An open browser://settings shows the toggle: keep it in step.
+                  for (const manager of windowManagers.values()) {
+                    manager.sendToInternalPages('settings:changed', 'showWindowControls', item.checked);
+                  }
+                }
+              }] as MenuItemConstructorOptions[]
+            : [])
       ]
     },
     {
@@ -506,7 +527,9 @@ function createWindow(initialState?: WindowState) {
   });
 
   mainWindow.contentView.addChildView(uiView);
-  
+  // Before the TabManager, so that its first layout already leaves room for the strip.
+  setWindowControls(mainWindow, browserSettings.showWindowControls === true);
+
   registerContextMenu(uiView.webContents);
   
   uiView.webContents.on('console-message', ({ message, lineNumber }) => {
@@ -653,13 +676,30 @@ ipcMain.on('settings:set', (_event, key: string, value: any) => {
     }
   }
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
+  if (key === 'showWindowControls') applyWindowControls();
 });
 
 ipcMain.on('settings:reset', () => {
   browserSettings = { ...DEFAULT_SETTINGS };
   saveSettings(browserSettings);
   syncWebRequestHandlers();
+  applyWindowControls();
 });
+
+const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
+
+/** Apply `showWindowControls` to every open window and re-lay out its views; sync the View menu checkbox. */
+function applyWindowControls() {
+  const show = browserSettings.showWindowControls === true;
+  for (const [id, manager] of windowManagers) {
+    const win = BrowserWindow.fromId(id);
+    if (!win) continue;
+    setWindowControls(win, show);
+    manager.updateBounds();
+  }
+  const item = Menu.getApplicationMenu()?.getMenuItemById(WINDOW_CONTROLS_MENU_ID);
+  if (item) item.checked = show;
+}
 
 // Extensions IPC Handlers
 ipcMain.on('show-extensions', (event) => {

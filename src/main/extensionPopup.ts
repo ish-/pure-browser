@@ -1,4 +1,5 @@
 import { BrowserWindow, session } from 'electron';
+import { titleBarInset } from './windowControls';
 
 /**
  * Extension action popups as regular small windows: native frame, traffic
@@ -77,7 +78,8 @@ export function openExtensionPopup(opts: {
     const content = opts.parent.getContentBounds();
     const [width] = win.getSize();
     const x = opts.alignment?.includes('right') ? content.x + a.x : content.x + a.x + a.width - width;
-    const y = content.y + a.y + a.height + ANCHOR_GAP;
+    // The anchor is in overlay coordinates, and the overlay sits below the title bar strip.
+    const y = content.y + titleBarInset(opts.parent) + a.y + a.height + ANCHOR_GAP;
     win.setPosition(Math.round(Math.max(content.x, x)), Math.round(y));
   };
 

@@ -28,6 +28,7 @@ export interface BrowserSettings {
   // Appearance
   theme: 'system' | 'light' | 'dark';
   pageZoom: number; // 50 – 200, percentage
+  showWindowControls: boolean; // macOS: traffic lights + drag strip
 
   // Privacy
   doNotTrack: boolean;
@@ -53,6 +54,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
+  showWindowControls: false,
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -112,6 +114,7 @@ const SHORTCUTS: { action: string; keys: string }[] = [
   { action: 'Zoom out', keys: `${mod} −` },
   { action: 'Reset zoom', keys: `${mod} 0` },
   { action: 'Toggle full screen', keys: isMac ? 'Ctrl ⌘ F' : 'F11' },
+  ...(isMac ? [{ action: 'Show / hide window controls', keys: '⌘ ⇧ B' }] : []),
   { action: 'New window', keys: `${mod} N` },
   { action: 'Developer tools', keys: `${mod} ⌥ I` },
 ];
@@ -143,6 +146,11 @@ export function Settings() {
         setSettings(prev => ({ ...prev, downloadPath: newPath }));
       });
     }
+
+    // Changes made elsewhere, e.g. window controls toggled from the View menu
+    window.browserAPI?.onSettingChanged?.((key, value) => {
+      setSettings(prev => ({ ...prev, [key]: value }));
+    });
   });
 
   /* Persist a key immediately */
@@ -297,6 +305,12 @@ export function Settings() {
           <span class="Settings__range-value">{settings().pageZoom}%</span>
         </div>
       </Row>
+
+      <Show when={isMac}>
+        <Row label="Show window controls" desc="Title bar with the close, minimize and zoom buttons; drag it to move the window. Toggle with ⌘ ⇧ B">
+          <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
+        </Row>
+      </Show>
     </div>
   );
 

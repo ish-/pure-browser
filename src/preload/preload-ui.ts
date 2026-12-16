@@ -85,6 +85,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onDownloadPathChosen: (callback: (path: string) => void) => {
     ipcRenderer.on('settings:download-path-chosen', (_event, p) => callback(p));
   },
+  onSettingChanged: (callback: (key: string, value: any) => void) => {
+    ipcRenderer.on('settings:changed', (_event, key, value) => callback(key, value));
+  },
   getSearchUrlTemplate: (): Promise<string> => ipcRenderer.invoke('settings:search-url-template'),
 
   // Extensions APIs
@@ -126,6 +129,8 @@ declare global {
       settingsClearBrowsingData: () => void;
       settingsChooseDownloadPath: () => void;
       onDownloadPathChosen: (callback: (path: string) => void) => void;
+      /** A setting changed outside the Settings page, e.g. from the View menu. */
+      onSettingChanged: (callback: (key: string, value: any) => void) => void;
       getSearchUrlTemplate: () => Promise<string>;
       // Extensions
       showExtensions: () => void;
