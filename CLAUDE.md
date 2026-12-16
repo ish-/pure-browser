@@ -54,13 +54,14 @@ Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalSho
 ### Preloads
 
 - `src/preload/preload-ui.ts` holds the only `contextBridge` surface (`window.browserAPI`) and its `declare global` type. Adding an IPC call means changing three places: the `ipcMain` handler in `main.ts`, the bridge object, and the `Window.browserAPI` type in the same file.
-- `src/preload/preload-tab.ts` runs in every web page and exposes nothing to the page. It implements the macOS two-finger swipe for back/forward:
-  - accumulates `wheel` deltaX;
-  - draws a Chromium-style arrow indicator inside a closed shadow root;
-  - asks `nav-can-navigate` whether navigation is possible;
-  - sends `nav-gesture-back` or `nav-gesture-forward`.
+- `src/preload/preload-tab.ts` runs in every web page and exposes nothing to the page. It implements the macOS two-finger swipe for back/forward. DOM wheel events carry no phase, and Electron's `input-event` gives only the event type, so the gesture is rebuilt from timing and from the shape of the deltas:
+  - a gesture ends after 150 ms without wheel events, or when the deltas rise again after inertia;
+  - its owner is decided once, from the first pixels: a vertical start, a cancelled wheel, a box on the scroll chain that can still scroll that way, or `overscroll-behavior-x` give the whole gesture to the page;
+  - inertia, a run of smoothly decaying deltas, does not move the arrow. Its start counts as the release, and navigation is decided then, so pulling back before lifting cancels;
+  - it asks `nav-can-navigate` for back/forward availability, the macOS "Swipe between pages" setting, and the time since the tab last navigated by swipe, so the leftover inertia of that swipe is ignored on the new page;
+  - it draws a Chromium-style arrow inside a closed shadow root and sends `nav-gesture-back` or `nav-gesture-forward`.
 
-  Keep page injection minimal; this is a core principle of the project (see `docs/1-concept.md`).
+  The thresholds are constants at the top of the file and were tuned on synthetic CDP wheel events only; `DEBUG = true` logs every decision to the tab's DevTools console. A swipe over an iframe is not seen, because the preload runs in the main frame only. Keep page injection minimal; this is a core principle of the project (see `docs/1-concept.md`).
 - `preload-ui` also calls `injectBrowserAction()` from `electron-chrome-extensions`, which exposes `window.browserAction` (extension actions, badges, popups) to the overlay and internal pages.
 - `src/preload/preload-titlebar.ts` is the preload of each window's own webContents, which hosts the title-bar strip. It exposes only `window.titleBar.action(...)` for the strip's back/forward/reload/stop buttons; the `titlebar:action` handler in `main.ts` accepts it only from that webContents.
 - `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages and aliases Chromium's native `browser` namespace to the library-patched `chrome`.

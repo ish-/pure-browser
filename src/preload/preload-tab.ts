@@ -7,279 +7,434 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Back / forward navigation via horizontal swipe gesture (macOS two-finger)
-// With Chromium-style arrow indicator rendered directly in the page DOM.
+// Back / forward by a horizontal two-finger swipe (macOS trackpad), with a
+// Chromium-style arrow drawn in the page.
+//
+// A DOM wheel event has no phase, so the page cannot tell fingers on the pad
+// from the inertia after they lift: Blink drops the zero-delta phase events,
+// and Electron's `input-event` carries only the event type. The gesture is
+// rebuilt from timing and from the shape of the deltas instead:
+//
+// - A gesture is a run of wheel events with no gap over GESTURE_GAP_MS, or a
+//   run of rising deltas after inertia (the fingers touched down again).
+// - Its owner is decided once, from the first pixels, as Chromium latches a
+//   scroll: a vertical start, a page that cancels the wheel, a box on the
+//   scroll chain that can still scroll that way, or overscroll-behavior-x
+//   stopping the chain all make the whole gesture the page's.
+// - Inertia is a run of smoothly decaying deltas. It does not move the arrow,
+//   and its start is taken as the moment the fingers lifted.
+// - Navigation is decided on release, not when the threshold is crossed, so
+//   pulling back before lifting cancels, as in Chrome. A fast flick commits
+//   from a shorter travel.
 // ---------------------------------------------------------------------------
 (() => {
-  // Gesture configuration
-  const TRIGGER_THRESHOLD = 240; // px of horizontal scroll needed
-  const DEAD_ZONE = 30;          // px to ignore before showing arrows
-  const SCROLL_GAP_MS = 200;     // max gap between scroll events to consider them the same swipe
+  // Tunables. Distances are CSS px of wheel delta, as the page sees them.
+  const GESTURE_GAP_MS = 150;      // silence that ends a gesture and releases a swipe
+  const AXIS_DECIDE_PX = 12;       // travel before the axis is decided
+  const AXIS_RATIO = 1.5;          // |x| must exceed |y| by this for a horizontal gesture
+  const SHOW_AFTER_PX = 20;        // travel before the arrow starts to slide in
+  const COMMIT_PX = 180;           // travel that commits on release
+  const FLICK_MIN_PX = 70;         // shorter travel that still commits when released fast
+  const FLICK_SPEED = 1.2;         // px/ms at release that counts as a flick
+  const DECAY_MIN_RATIO = 0.7;     // a decaying step keeps at least this share of the last delta
+  const SUSPECT_STEPS = 3;         // decaying steps that freeze the arrow (maybe released)
+  const SUSPECT_DROP = 0.08;       //   ...with at least this total drop
+  const INERTIA_STEPS = 6;         // decaying steps that confirm inertia and decide the swipe
+  const INERTIA_DROP = 0.2;        //   ...with at least this total drop
+  const RESIDUAL_WINDOW_MS = 1500; // after a swipe navigation, a decaying start is its leftover inertia
+  const SCROLL_EPS = 1;            // px of scroll room ignored (subpixel layouts)
+  const DEBUG = false;
 
-  // Visual constants
+  // Indicator geometry
   const CIRCLE_SIZE = 42;
-  const MAX_TRAVEL  = 38;
-  const HIDDEN_POS  = -(CIRCLE_SIZE / 2 + 4);
+  const MAX_TRAVEL = 38;
+  const HIDDEN_POS = -(CIRCLE_SIZE / 2 + 4);
+  const LEAVE_MS = 180;
 
-  // State
-  let accDeltaX = 0;
-  let gestureId = 0;
-  
-  // We start in a locked out state. This guarantees that if a navigation just happened,
-  // we ignore any residual inertial scrolling from the previous page's swipe
-  // until there's an actual 200ms pause.
-  let isLockedOut = true;
-  let triggered = false;
+  type Dir = 'back' | 'forward';
+  type Phase = 'pending' | 'swipe' | 'page' | 'done';
+
+  interface NavInfo {
+    canGoBack: boolean;
+    canGoForward: boolean;
+    swipeEnabled: boolean;      // macOS "Swipe between pages" with two fingers
+    sinceGestureNavMs: number;  // since this tab last navigated by swipe
+  }
+  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, swipeEnabled: false, sinceGestureNavMs: Infinity };
+
+  /** Tracks whether the deltas decay like inertia. `mag` is the delta size on the gesture's axis. */
+  interface Decay {
+    prev: number;
+    prevDt: number;
+    steps: number;       // consecutive decaying steps
+    startMag: number;    // delta size when the decay began
+    startSpeed: number;  // px/ms when the decay began: the release speed
+    rises: number;       // consecutive clearly rising steps
+    suspect: boolean;
+    inertia: boolean;    // sticky for the gesture
+  }
+
+  interface Gesture {
+    phase: Phase;
+    lastTs: number;
+    path: Element[];        // scroll chain of the first event
+    events: WheelEvent[];   // while pending, to read defaultPrevented once dispatched
+    last: WheelEvent | null;
+    sumX: number;
+    sumY: number;
+    nav: NavInfo | null;
+    navAsked: boolean;
+    dir: Dir;
+    travel: number;         // toward `dir`, fingers and all
+    shown: number;          // what the arrow shows; frozen while inertia is suspected
+    decay: Decay;
+  }
+
+  let gesture: Gesture | null = null;
   let silenceTimer: ReturnType<typeof setTimeout> | null = null;
-  
-  // Navigation availability (queried asynchronously at gesture start)
-  let canGoBack = false;
-  let canGoForward = false;
-  let navQueried = false;
 
-  // DOM references for the injected indicator
+  const log: (...args: unknown[]) => void = DEBUG ? (...args) => console.log('[nav-gesture]', ...args) : () => {};
+
+  // ─── Indicator ─────────────────────────────────────────────────────
   let host: HTMLDivElement | null = null;
-  let shadow: ShadowRoot | null = null;
-  let circleEl: HTMLDivElement | null = null;
   let overlayEl: HTMLDivElement | null = null;
+  let circleEl: HTMLDivElement | null = null;
+  let arrowEl: Element | null = null;
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const log = (...args: unknown[]) => console.log('[nav-gesture]', ...args);
-
-  log('preload init – gesture module loaded');
-
-  // ─── Inject indicator DOM (once) ───────────────────────────────────
-  function ensureIndicatorDOM() {
-    if (host) return;
-
-    host = document.createElement('div');
-    host.id = '__nav-gesture-host';
-    shadow = host.attachShadow({ mode: 'closed' });
-
-    shadow.innerHTML = `
-      <style>
-        :host {
-          all: initial;
-          position: fixed !important;
-          inset: 0 !important;
-          pointer-events: none !important;
-          z-index: 2147483647 !important;
-        }
-        .overlay {
-          position: fixed;
-          top: 0; bottom: 0;
-          width: 60px;
-          display: flex;
-          align-items: center;
-          pointer-events: none;
-        }
-        .overlay--back    { left: 0;  justify-content: flex-start; }
-        .overlay--forward { right: 0; justify-content: flex-end;   }
-        .circle {
-          width: ${CIRCLE_SIZE}px;
-          height: ${CIRCLE_SIZE}px;
-          border-radius: 50%;
-          background: rgba(66, 66, 66, 0.92);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.28);
-          transition: background 0.12s ease, box-shadow 0.12s ease;
-          will-change: transform;
-        }
-        .circle--reached {
-          background: rgba(55, 55, 55, 1);
-          box-shadow: 0 0 0 3px rgba(130,160,255,0.55),
-                      0 2px 10px rgba(0,0,0,0.35);
-        }
-        .arrow {
-          width: 20px;
-          height: 20px;
-          color: rgba(255,255,255,0.88);
-          transition: color 0.12s ease;
-        }
-        .circle--reached .arrow {
-          color: #fff;
-        }
-        .arrow--forward {
-          transform: scaleX(-1);
-        }
-      </style>
-      <div class="overlay" id="overlay">
-        <div class="circle" id="circle">
-          <svg class="arrow" id="arrow" viewBox="0 0 24 24">
-            <polyline
-              points="15,6 9,12 15,18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+  function ensureIndicator(): boolean {
+    if (!host) {
+      host = document.createElement('div');
+      // Inline !important beats any page rule that matches the host.
+      host.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important;'
+        + ' pointer-events: none !important; z-index: 2147483647 !important;';
+      const shadow = host.attachShadow({ mode: 'closed' });
+      shadow.innerHTML = `
+        <style>
+          .overlay {
+            position: fixed;
+            top: 0; bottom: 0;
+            width: 60px;
+            display: flex;
+            align-items: center;
+            pointer-events: none;
+          }
+          .overlay--back    { left: 0;  justify-content: flex-start; }
+          .overlay--forward { right: 0; justify-content: flex-end;   }
+          .circle {
+            width: ${CIRCLE_SIZE}px;
+            height: ${CIRCLE_SIZE}px;
+            border-radius: 50%;
+            background: rgba(66, 66, 66, 0.92);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+            transition: background 0.12s ease, box-shadow 0.12s ease;
+            will-change: transform, opacity;
+          }
+          .circle--reached {
+            background: rgba(55, 55, 55, 1);
+            box-shadow: 0 0 0 3px rgba(130,160,255,0.55),
+                        0 2px 10px rgba(0,0,0,0.35);
+          }
+          .circle--leaving {
+            transition: transform ${LEAVE_MS}ms ease-out, opacity ${LEAVE_MS}ms ease-out,
+                        background 0.12s ease, box-shadow 0.12s ease;
+          }
+          .arrow {
+            width: 20px;
+            height: 20px;
+            color: rgba(255,255,255,0.88);
+            transition: color 0.12s ease;
+          }
+          .circle--reached .arrow { color: #fff; }
+          .arrow--forward { transform: scaleX(-1); }
+        </style>
+        <div class="overlay" id="overlay">
+          <div class="circle" id="circle">
+            <svg class="arrow" id="arrow" viewBox="0 0 24 24">
+              <polyline
+                points="15,6 9,12 15,18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
         </div>
-      </div>
-    `;
-
-    overlayEl = shadow.getElementById('overlay') as HTMLDivElement;
-    circleEl  = shadow.getElementById('circle') as HTMLDivElement;
-
-    document.documentElement.appendChild(host);
+      `;
+      overlayEl = shadow.getElementById('overlay') as HTMLDivElement;
+      circleEl = shadow.getElementById('circle') as HTMLDivElement;
+      arrowEl = shadow.getElementById('arrow');
+    }
+    // A page that rebuilds <html> (document.open, hydrating the whole document) drops the host.
+    if (!host.isConnected) {
+      if (!document.documentElement) return false;
+      document.documentElement.appendChild(host);
+    }
+    return true;
   }
 
-  // ─── Update visual state ───────────────────────────────────────────
-  function showIndicator(direction: 'back' | 'forward', ratio: number) {
-    ensureIndicatorDOM();
-    if (!overlayEl || !circleEl || !shadow) return;
+  const indicatorVisible = () => !!host && host.isConnected && host.style.display !== 'none';
 
-    host!.style.display = '';
+  function circleOffset(dir: Dir, ratio: number): number {
+    const x = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
+    return dir === 'back' ? x : -x;
+  }
 
-    // Position overlay on correct edge
-    overlayEl.className = `overlay overlay--${direction}`;
+  const progress = (travel: number) =>
+    Math.min(Math.max((travel - SHOW_AFTER_PX) / (COMMIT_PX - SHOW_AFTER_PX), 0), 1);
 
-    // Slide the circle from off-screen to MAX_TRAVEL based on ratio.
-    // For "back" (left edge): starts at negative (hidden left), moves positive (into viewport).
-    // For "forward" (right edge): starts at positive (hidden right), moves negative (into viewport).
-    const travel = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
-    const offsetX = direction === 'back' ? travel : -travel;
-    circleEl.style.transform = `translateX(${offsetX}px)`;
+  /** The arrow follows the fingers: no transition on transform. */
+  function showIndicator(dir: Dir, travel: number) {
+    const ratio = progress(travel);
+    // Touch the page DOM only once there is something to show.
+    if (ratio <= 0 && !indicatorVisible()) return;
+    if (!ensureIndicator()) return;
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    host!.style.removeProperty('display');
+    overlayEl!.className = `overlay overlay--${dir}`;
+    arrowEl!.classList.toggle('arrow--forward', dir === 'forward');
+    circleEl!.className = travel >= COMMIT_PX ? 'circle circle--reached' : 'circle';
+    circleEl!.style.transform = `translateX(${circleOffset(dir, ratio)}px)`;
+    circleEl!.style.opacity = '1';
+  }
 
-    // Reached state
-    if (ratio >= 1) {
-      circleEl.classList.add('circle--reached');
+  /** On release: slide back to the edge on cancel, go on and fade on commit. */
+  function releaseIndicator(dir: Dir, committed: boolean) {
+    if (!indicatorVisible()) return;
+    circleEl!.classList.add('circle--leaving');
+    if (committed) {
+      circleEl!.classList.add('circle--reached');
+      circleEl!.style.transform = `translateX(${circleOffset(dir, 1)}px) scale(1.15)`;
     } else {
-      circleEl.classList.remove('circle--reached');
+      circleEl!.style.transform = `translateX(${circleOffset(dir, 0)}px)`;
     }
+    circleEl!.style.opacity = '0';
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      host?.style.setProperty('display', 'none', 'important');
+    }, LEAVE_MS);
+  }
 
-    // Flip arrow for forward
-    const arrowEl = shadow.getElementById('arrow');
-    if (arrowEl) {
-      if (direction === 'forward') {
-        arrowEl.classList.add('arrow--forward');
-      } else {
-        arrowEl.classList.remove('arrow--forward');
+  // ─── Inertia detection ─────────────────────────────────────────────
+  function newDecay(mag: number): Decay {
+    return { prev: mag, prevDt: 16, steps: 0, startMag: mag, startSpeed: 0, rises: 0, suspect: false, inertia: false };
+  }
+
+  /** `reversed`: the fingers moved against the gesture. Inertia never does that. */
+  function trackDecay(d: Decay, mag: number, dt: number, reversed: boolean) {
+    if (reversed) {
+      d.steps = 0;
+      d.rises = 0;
+    } else if (mag < d.prev && mag >= d.prev * DECAY_MIN_RATIO) {
+      if (d.steps === 0) {
+        d.startMag = d.prev;
+        d.startSpeed = d.prev / Math.min(Math.max(d.prevDt, 8), 50);
       }
+      d.steps++;
+      d.rises = 0;
+    } else if (mag > d.prev + 0.5) {
+      // Inertia never speeds up.
+      d.steps = 0;
+      d.rises = mag > d.prev * 1.2 + 1 ? d.rises + 1 : 0;
+    } else if (mag < d.prev * DECAY_MIN_RATIO) {
+      // A sharp drop is braking fingers, not inertia.
+      d.steps = 0;
+      d.rises = 0;
     }
+    // A plateau (equal deltas) neither breaks nor extends a run.
+    d.prev = mag;
+    d.prevDt = dt;
+    const drop = d.steps > 0 ? 1 - mag / d.startMag : 0;
+    d.suspect = d.steps >= SUSPECT_STEPS && drop >= SUSPECT_DROP;
+    if (d.steps >= INERTIA_STEPS && drop >= INERTIA_DROP) d.inertia = true;
   }
 
-  function hideIndicator() {
-    if (host) {
-      host.style.display = 'none';
-    }
-  }
+  // ─── Who owns a horizontal scroll ──────────────────────────────────
+  const SCROLLS = new Set(['auto', 'scroll', 'overlay']);
+  const NO_USER_SCROLL = new Set(['hidden', 'clip']);
 
-  // ─── Gesture logic ─────────────────────────────────────────────────
-  function markSilence() {
-    if (accDeltaX !== 0 || triggered || isLockedOut) {
-      log(`silence (id=${gestureId}) – unlocking. was: triggered=${triggered}, locked=${isLockedOut}, acc=${accDeltaX.toFixed(1)}`);
-    }
-    isLockedOut = false;
-    triggered = false;
-    accDeltaX = 0;
-    navQueried = false;
-    gestureId++;
-    hideIndicator();
+  /** Whether `el` can still scroll toward the left (or right) edge. */
+  function hasRoomX(el: Element, towardLeft: boolean, style: CSSStyleDeclaration): boolean {
+    const max = el.scrollWidth - el.clientWidth;
+    if (max <= SCROLL_EPS) return false;
+    // RTL boxes count scrollLeft from 0 at the right edge down to -max.
+    const [lo, hi] = style.direction === 'rtl' ? [-max, 0] : [0, max];
+    return towardLeft ? el.scrollLeft > lo + SCROLL_EPS : el.scrollLeft < hi - SCROLL_EPS;
   }
 
   /**
-   * Walk up the DOM from `el` to see if any ancestor (before <html>) is
-   * horizontally scrollable AND currently has room to scroll in the direction
-   * we're about to consume. If so the page should handle the scroll, not us.
+   * True when this horizontal scroll belongs to the page: a box on the chain can still scroll
+   * that way, or stops scroll chaining with overscroll-behavior-x, as the viewport does too.
    */
-  function isHorizontallyScrollable(el: Element | null, deltaX: number): boolean {
-    while (el && el !== document.documentElement) {
-      const style = window.getComputedStyle(el);
-      const overflowX = style.overflowX;
-      if (overflowX === 'auto' || overflowX === 'scroll') {
-        const canScrollRight = deltaX > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth;
-        const canScrollLeft  = deltaX < 0 && el.scrollLeft > 0;
-        if (canScrollRight || canScrollLeft) return true;
+  function pageTakesScroll(path: Element[], towardLeft: boolean): boolean {
+    const html = document.documentElement;
+    const body = document.body;
+    const htmlStyle = getComputedStyle(html);
+    // <body>'s overflow goes to the viewport unless <html> sets its own.
+    const bodyIsViewport = htmlStyle.overflowX === 'visible' && htmlStyle.overflowY === 'visible';
+
+    for (const el of path) {
+      if (el === html || (el === body && bodyIsViewport)) continue;
+      const style = getComputedStyle(el);
+      const field = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+      if (!field && !SCROLLS.has(style.overflowX) && !SCROLLS.has(style.overflowY)) continue;
+      // A scroll container without overflow is not on the chain.
+      if (el.scrollWidth - el.clientWidth <= SCROLL_EPS && el.scrollHeight - el.clientHeight <= SCROLL_EPS) continue;
+      if ((field || !NO_USER_SCROLL.has(style.overflowX)) && hasRoomX(el, towardLeft, style)) {
+        log('page: scrollable box', el);
+        return true;
       }
-      el = el.parentElement;
+      if (style.overscrollBehaviorX !== 'auto') {
+        log('page: overscroll-behavior-x on', el);
+        return true;
+      }
+    }
+
+    const viewportStyle = bodyIsViewport && body ? getComputedStyle(body) : htmlStyle;
+    const root = document.scrollingElement ?? html;
+    if (!NO_USER_SCROLL.has(viewportStyle.overflowX) && hasRoomX(root, towardLeft, getComputedStyle(root))) {
+      log('page: viewport scrolls');
+      return true;
+    }
+    if (htmlStyle.overscrollBehaviorX !== 'auto') {
+      log('page: overscroll-behavior-x on <html>');
+      return true;
     }
     return false;
   }
 
-  /** Ask Main whether back/forward is available for this tab. */
-  function queryNavAvailability() {
-    if (navQueried) return;
-    navQueried = true;
-    
-    // Optimistically assume true so we don't drop the first few pixels of a valid swipe
-    canGoBack = true;
-    canGoForward = true;
-    
-    ipcRenderer.invoke('nav-can-navigate').then((res: { canGoBack: boolean; canGoForward: boolean }) => {
-      canGoBack = res.canGoBack;
-      canGoForward = res.canGoForward;
-      log(`canGoBack=${canGoBack}, canGoForward=${canGoForward}`);
-    }).catch(() => {
-      canGoBack = false;
-      canGoForward = false;
+  // ─── Gesture ───────────────────────────────────────────────────────
+  const shouldCommit = (travel: number, speed: number) =>
+    travel >= COMMIT_PX || (travel >= FLICK_MIN_PX && speed >= FLICK_SPEED);
+
+  function startGesture(e: WheelEvent) {
+    const path = e.composedPath().filter((n): n is Element => (n as Node).nodeType === Node.ELEMENT_NODE);
+    gesture = {
+      phase: 'pending',
+      lastTs: e.timeStamp,
+      path,
+      events: [e],
+      last: null,
+      sumX: e.deltaX,
+      sumY: e.deltaY,
+      nav: null,
+      navAsked: false,
+      dir: 'back',
+      travel: 0,
+      shown: 0,
+      decay: newDecay(Math.abs(e.deltaX) + Math.abs(e.deltaY)),
+    };
+  }
+
+  function toPage(g: Gesture, why: string) {
+    log(`page owns the gesture: ${why}`);
+    g.phase = 'page';
+    g.events = [];
+  }
+
+  function askNav(g: Gesture) {
+    g.navAsked = true;
+    ipcRenderer.invoke('nav-can-navigate').then(
+      (nav: NavInfo) => { g.nav = nav; },
+      () => { g.nav = NO_NAV; },
+    ).then(() => {
+      if (g === gesture && g.phase === 'pending') decide(g);
     });
   }
 
-  window.addEventListener('wheel', (e: WheelEvent) => {
-    // A scroll event arrived! Reset the silence timer
-    if (silenceTimer) clearTimeout(silenceTimer);
-    silenceTimer = setTimeout(markSilence, SCROLL_GAP_MS);
-
-    // If we are locked out (waiting for silence after page load) 
-    // or already triggered navigation during this swipe session, ignore everything.
-    if (isLockedOut || triggered) return;
-
-    const absX = Math.abs(e.deltaX);
-    const absY = Math.abs(e.deltaY);
-
-    // Skip when vertical scroll clearly dominates (diagonal/accidental)
-    if (absY > absX * 2) return;
-    // Skip tiny deltas that have no horizontal intent yet
-    if (absX < 1) return;
-
-    // Let the page / scrollable child consume the event if it can
-    if (isHorizontallyScrollable(e.target as Element, e.deltaX)) {
-      log(`id=${gestureId} SKIP scrollable element, deltaX=${e.deltaX.toFixed(1)}`);
+  function decide(g: Gesture) {
+    if (g.events.length < 3) return;
+    const ax = Math.abs(g.sumX);
+    const ay = Math.abs(g.sumY);
+    if (ax + ay < AXIS_DECIDE_PX) return;
+    if (ax < ay * AXIS_RATIO) return toPage(g, 'vertical');
+    if (!g.nav) {
+      if (!g.navAsked) askNav(g);
       return;
     }
-
-    // Query nav availability once per gesture cycle
-    queryNavAvailability();
-
-    accDeltaX += e.deltaX;
-
-    const abs = Math.abs(accDeltaX);
-    const direction: 'back' | 'forward' = accDeltaX < 0 ? 'back' : 'forward';
-
-    // Don't show or trigger if navigation is impossible in this direction
-    const allowed = direction === 'back' ? canGoBack : canGoForward;
-    if (!allowed) {
-      // Reset accumulation so the indicator doesn't flash when switching direction
-      accDeltaX = 0;
-      hideIndicator();
-      return;
+    const dir: Dir = g.sumX < 0 ? 'back' : 'forward';
+    if (!g.nav.swipeEnabled) return toPage(g, 'swipe between pages is off in macOS settings');
+    if (!(dir === 'back' ? g.nav.canGoBack : g.nav.canGoForward)) return toPage(g, `no ${dir} history`);
+    if (g.nav.sinceGestureNavMs < RESIDUAL_WINDOW_MS && g.decay.steps >= 2) {
+      return toPage(g, 'inertia left over from the previous swipe');
     }
+    // The last event may still be in dispatch; the others are done.
+    if (g.events.slice(0, -1).some((ev) => ev.defaultPrevented)) return toPage(g, 'page cancelled the wheel');
+    if (pageTakesScroll(g.path, dir === 'back')) return toPage(g, 'page scrolls');
 
-    // Only show the visual indicator once past the dead zone
-    if (abs > DEAD_ZONE) {
-      // Map [DEAD_ZONE … TRIGGER_THRESHOLD] → [0 … 1]
-      const ratio = Math.min((abs - DEAD_ZONE) / (TRIGGER_THRESHOLD - DEAD_ZONE), 1);
-      showIndicator(direction, ratio);
+    g.phase = 'swipe';
+    g.dir = dir;
+    g.travel = ax;
+    g.shown = ax;
+    g.events = [];
+    log(`swipe ${dir}`);
+    showIndicator(dir, g.shown);
+  }
+
+  function finish(g: Gesture, commit: boolean, why: string) {
+    log(`${commit ? 'COMMIT' : 'cancel'} ${g.dir} (${why}), shown=${g.shown.toFixed(0)}, speed=${g.decay.startSpeed.toFixed(2)}`);
+    g.phase = 'done';
+    releaseIndicator(g.dir, commit);
+    if (commit) ipcRenderer.send(g.dir === 'back' ? 'nav-gesture-back' : 'nav-gesture-forward');
+  }
+
+  function onSilence() {
+    silenceTimer = null;
+    const g = gesture;
+    // Fingers held still or lifted without inertia: decide on distance alone.
+    if (g?.phase === 'swipe') finish(g, shouldCommit(g.shown, 0), 'silence');
+  }
+
+  function onWheel(e: WheelEvent) {
+    // Pinch-zoom arrives as ctrl+wheel; line/page deltas come from mouse wheels.
+    if (e.ctrlKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return;
+
+    const g0 = gesture;
+    if (!g0 || e.timeStamp - g0.lastTs > GESTURE_GAP_MS) {
+      if (g0?.phase === 'swipe') finish(g0, shouldCommit(g0.shown, 0), 'gap');
+      startGesture(e);
     } else {
-      // Still inside dead zone – ensure indicator is hidden
-      hideIndicator();
+      const dt = e.timeStamp - g0.lastTs;
+      g0.lastTs = e.timeStamp;
+      const toward = g0.phase === 'swipe' ? (g0.dir === 'back' ? -e.deltaX : e.deltaX) : 0;
+      const mag = g0.phase === 'swipe' ? Math.abs(e.deltaX) : Math.abs(e.deltaX) + Math.abs(e.deltaY);
+      trackDecay(g0.decay, mag, dt, toward < 0);
+
+      if ((g0.phase === 'page' || g0.phase === 'done') && g0.decay.inertia && g0.decay.rises >= 2) {
+        log('fingers back on the pad during inertia: new gesture');
+        startGesture(e);
+      } else if (g0.phase === 'pending') {
+        g0.sumX += e.deltaX;
+        g0.sumY += e.deltaY;
+        g0.events.push(e);
+        decide(g0);
+      } else if (g0.phase === 'swipe') {
+        if (g0.last?.defaultPrevented) {
+          finish(g0, false, 'page cancelled the wheel');
+        } else {
+          g0.travel += toward;
+          if (g0.decay.inertia) {
+            finish(g0, shouldCommit(g0.shown, g0.decay.startSpeed), 'inertia');
+          } else {
+            if (!g0.decay.suspect) g0.shown = Math.max(g0.travel, 0);
+            showIndicator(g0.dir, g0.shown);
+          }
+        }
+      }
     }
 
-    // deltaX < 0  →  fingers moved right  →  go back
-    if (accDeltaX < -TRIGGER_THRESHOLD) {
-      triggered = true;
-      log(`id=${gestureId} TRIGGER back – accDeltaX=${accDeltaX.toFixed(1)}`);
-      ipcRenderer.send('nav-gesture-back');
-      hideIndicator();
-    // deltaX > 0  →  fingers moved left   →  go forward
-    } else if (accDeltaX > TRIGGER_THRESHOLD) {
-      triggered = true;
-      log(`id=${gestureId} TRIGGER forward – accDeltaX=${accDeltaX.toFixed(1)}`);
-      ipcRenderer.send('nav-gesture-forward');
-      hideIndicator();
-    }
-  }, { passive: true });
+    gesture!.last = e;
+    if (silenceTimer) clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(onSilence, GESTURE_GAP_MS);
+  }
+
+  // Capture on window runs before any page listener, so a page that stops propagation
+  // does not hide the gesture; whether it cancelled the event is read after dispatch.
+  window.addEventListener('wheel', onWheel, { passive: true, capture: true });
 })();

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog } from 'electron';
+import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
@@ -781,9 +781,15 @@ ipcMain.handle('settings:search-url-template', () => {
 
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
 // Uses managed per-tab navigation history so back/forward survives session restore.
+
+// When each tab last navigated by swipe. The swipe's inertia keeps arriving at the new
+// page, and the preload must not read it as a new swipe.
+const lastGestureNavAt = new WeakMap<WebContents, number>();
+
 ipcMain.on('nav-gesture-back', (event) => {
   const wc = event.sender;
   console.log(`[nav-gesture] BACK received – wcId=${wc.id}, url=${wc.getURL()}`);
+  lastGestureNavAt.set(wc, Date.now());
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
       manager.goBackByWebContentsId(wc.id);
@@ -795,6 +801,7 @@ ipcMain.on('nav-gesture-back', (event) => {
 ipcMain.on('nav-gesture-forward', (event) => {
   const wc = event.sender;
   console.log(`[nav-gesture] FORWARD received – wcId=${wc.id}, url=${wc.getURL()}`);
+  lastGestureNavAt.set(wc, Date.now());
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
       manager.goForwardByWebContentsId(wc.id);
@@ -803,15 +810,19 @@ ipcMain.on('nav-gesture-forward', (event) => {
   }
 });
 
-// Query whether the current tab can go back / forward (used by gesture preload)
+// Asked by the gesture preload once per horizontal gesture: whether the tab can go back / forward,
+// whether macOS allows two-finger swipe navigation, and how long ago the last swipe navigated.
 ipcMain.handle('nav-can-navigate', (event) => {
-  const wcId = event.sender.id;
+  const wc = event.sender;
+  const swipeEnabled = process.platform !== 'darwin' || systemPreferences.isSwipeTrackingFromScrollEventsEnabled();
+  const navAt = lastGestureNavAt.get(wc);
+  const sinceGestureNavMs = navAt === undefined ? Infinity : Date.now() - navAt;
   for (const manager of windowManagers.values()) {
-    if (manager.hasTabWebContents(wcId)) {
-      return manager.canNavigateByWebContentsId(wcId);
+    if (manager.hasTabWebContents(wc.id)) {
+      return { ...manager.canNavigateByWebContentsId(wc.id), swipeEnabled, sinceGestureNavMs };
     }
   }
-  return { canGoBack: false, canGoForward: false };
+  return { canGoBack: false, canGoForward: false, swipeEnabled, sinceGestureNavMs };
 });
 
 function loadSession() {
