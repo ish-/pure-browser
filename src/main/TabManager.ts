@@ -368,6 +368,23 @@ export class TabManager {
     }
   }
 
+  /**
+   * Toggle DevTools for whatever the user is looking at: the overlay when it is
+   * visible, otherwise the active tab. Views fill the whole window, so DevTools
+   * always open detached.
+   */
+  public toggleDevTools() {
+    const target = this.currentMode !== 'hidden'
+      ? this.uiView.webContents
+      : (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
+    if (!target || target.isDestroyed()) return;
+    if (target.isDevToolsOpened()) {
+      target.closeDevTools();
+    } else {
+      target.openDevTools({ mode: 'detach' });
+    }
+  }
+
   public goBack() {
     if (!this.activeTabId) return;
     const activeTab = this.tabs.get(this.activeTabId);
