@@ -1,311 +1,191 @@
-# Web Extensions in Electron
+# Web Extensions
 
-> This document provides a comprehensive overview of Chrome/WebExtension support in Electron,
-> what is available out-of-the-box, what needs to be built, and which libraries and projects
-> can accelerate the implementation for **pure-browser**.
+Status as of 2026-12-16. Chrome extensions are supported: install from the Chrome Web Store,
+content scripts, MV3 service workers, `chrome.tabs`/`chrome.windows` wired to our tab model, and
+action popups behind a keyboard overlay. Request blocking by filter lists (uBlock Origin Lite) does
+not work yet, because of an upstream Electron bug; see [Known gaps](#known-gaps).
+
+Items marked *(unverified)* come from docs, PRs or reading code, not from running them here.
 
 ---
 
-## 1. Electron's Built-in Extension Support
+## 1. Stack
 
-Electron ships with **partial** Chrome Extension API support. It was originally designed for
-DevTools extensions but has been gradually expanding toward general-purpose extension support.
+| Piece | Version | Role |
+|---|---|---|
+| Electron | 45.8 (Chromium 156) | `session.extensions` loader, native subset of `chrome.*`, MV3 service workers |
+| [`electron-chrome-extensions`](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-extensions) | 4.10.0, MIT | `chrome.tabs`, `windows`, `action`, `contextMenus`, `cookies`, `notifications`, `webNavigation`, popups |
+| [`electron-chrome-web-store`](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-web-store) | 0.13.0, MIT | "Add to Chrome" on chromewebstore.google.com, unpack to `userData/Extensions/`, load at startup, auto-update every 5 h |
 
-### 1.1 Loading Extensions
+Why Electron ≥ 45.1: MV3 service workers only receive extension events from 45.1.0
+([electron#55154](https://github.com/electron/electron/pull/55154)). Service worker preload
+scripts, which the library builds on, arrived in 35 ([electron#44411](https://github.com/electron/electron/pull/44411)).
 
-```js
-const { session } = require('electron');
+`electron-chrome-extensions` was GPL-3.0 or a paid Patron license until 2026-10-25, when it
+switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 
-// Load an unpacked extension directory (no .crx support)
-const ext = await session.defaultSession.loadExtension('/path/to/unpacked/extension');
-console.log('Loaded:', ext.id, ext.name);
+---
+
+## 2. How it is wired
+
+| File | What it does |
+|---|---|
+| `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`. |
+| `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
+| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `show-extensions`. Menu item **Extensions** on `Cmd+Shift+E`. |
+| `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
+| `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsRemove`. |
+| `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome` (see §4). |
+| `src/renderer/components/Extensions/` | The overlay. |
+
+Things to know when changing this code:
+
+- **Tab ID = `webContents.id`.** The library keeps its own tab store keyed by `WebContents`.
+- **Echo guard.** The library calls our `selectTab` hook whenever its active tab changes, including
+  when we told it. `extensions.ts` ignores the hook while it is inside its own `addTab`/`selectTab`
+  call (`syncDepth`).
+- **Closing.** The library listens for `destroyed` on tabs and then calls our `removeTab` hook.
+  `closeTab` removes the tab from our maps first, so that second call finds nothing.
+- **Lazy tabs are invisible.** A restored tab has no `WebContents` until first shown, so
+  `chrome.tabs.query` does not see it.
+- **Popups** are child `BrowserWindow`s from the library (`PopupView`), anchored to the rect we pass
+  to `browserAction.activate`. The overlay passes the palette's top-left corner, and main hides the
+  overlay on `browser-action-popup-created`. The popup closes when the main window gets focus.
+- **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
+  preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
+  app is not packaged yet)*.
+
+### The overlay (`Cmd+Shift+E`)
+
+Type to filter, `↑/↓` to select, `Enter` to activate (opens the popup or fires
+`chrome.action.onClicked`), `⌘⌫` twice to uninstall, `Esc` to close. The last row opens the Chrome
+Web Store in a tab. Extensions without an action are listed but inert.
+
+---
+
+## 3. Verified behaviour
+
+Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §6).
+
+| Check | Result |
+|---|---|
+| Install Dark Reader 4.9.135 (MV3) from the Web Store | ✅ |
+| Extensions reload on restart before tabs restore | ✅ |
+| Content scripts in pages (isolated world) | ✅ Dark Reader darkens gnu.org. On example.com it reports "Dark theme detected" and skips, which is correct in dark mode. |
+| `runtime.sendMessage` content script → SW, `sender.tab` filled | ✅ |
+| `tabs.sendMessage` SW → content script (plain, `frameId`, `documentId`) | ✅ |
+| `chrome.tabs.query` | ✅ returns our tabs with the correct `active` |
+| `chrome.tabs.create` / `update({active})` / `remove` | ✅ go through `TabManager`. `openOrder`, MRU and `session.json` stay consistent. |
+| Overlay lists the extension with its `crx://` icon (CSP does not block it) | ✅ |
+| `Enter` → action popup at the palette position, overlay hidden | ✅ |
+| uBlock Origin Lite 2026.1214 service worker starts | ✅ after the `browser` alias; ❌ before (crash on `browser.commands.onCommand`) |
+| uBOL static filter lists block ads | ❌ `adsbygoogle.js`, `analytics.js`, `gpt.js` all load, although `testMatchOutcome` matches rule 5229 of `ublock-filters` |
+| DNR session rule added by an extension blocks a request | ✅ while no `session.webRequest` listener exists; ❌ as soon as one is registered (DNT on); ✅ again after it is removed |
+
+Not tested: password managers, `chrome.windows.create` from an extension, `chrome.contextMenus`
+items, `npm run dev` mode, Windows/Linux.
+
+---
+
+## 4. Known gaps
+
+### Request blocking (ad blockers)
+
+Two Electron problems. Both have open fixes from the library's author, unmerged as of this writing:
+
+1. **Static `declarativeNetRequest` rulesets never load** for extensions added with
+   `session.extensions.loadExtension`, because that path skips Chromium's install flow
+   ([electron#55729](https://github.com/electron/electron/pull/55729), also fixes
+   `runtime.onInstalled`). Dynamic and session rules work. uBOL's lists hold about 310k static rules.
+   The dynamic-rule cap is far lower, so converting them is not an option.
+2. **Any `session.webRequest` listener disables `chrome.webRequest` and DNR for all extensions**
+   ([electron#55700](https://github.com/electron/electron/pull/55700), semver-major, backport targets
+   45 and 46). The workaround is already in `syncWebRequestHandlers()` (`src/main/main.ts`): DNT/GPC
+   headers, third-party cookie stripping and image blocking register their listener only while the
+   setting is on. Settings shows a note on those three toggles. A change applies to pages loaded
+   afterwards.
+
+Options until #55729 lands:
+
+- wait (uBOL is installable now and will start blocking once the fix ships);
+- `@ghostery/adblocker-electron` 2.20 (the renamed `@cliqz/adblocker-electron`) as a built-in
+  blocker. It uses `session.webRequest` *(unverified: from memory)*, so it would switch off extension
+  request blocking entirely, the same as gap 2;
+- a DNR shim in a preload, as some Electron browsers did in 2026 *(unverified)*. That is a large
+  piece of work.
+
+Full uBlock Origin (MV2) is no longer offered by the Chrome Web Store *(unverified: third-party
+reports)*, and `installChromeWebStore` defaults to `minimumManifestVersion: 3` anyway.
+
+### `browser` namespace
+
+Chromium 156 exposes a native `browser` object separate from `chrome`. `electron-chrome-extensions`
+patches only `chrome` and freezes it. Extensions that use `self.browser || self.chrome` saw
+`browser.tabs` bypass our tab model, and no `commands`, `contextMenus`, `cookies`, `downloads`,
+`notifications`, `privacy`, `topSites`, `webNavigation`, `webRequest` or `windows` at all.
+`preload-extension-compat.ts` replaces `browser` with a getter returning the patched `chrome`. Drop it
+once the library handles this.
+
+### Smaller gaps
+
+- `chrome.commands` exists but is a stub. Extension keyboard shortcuts do not fire.
+- `chrome.permissions.request`: the `requestPermissions` hook is not implemented
+  *(unverified what the library returns then)*.
+- Unknown-permission warnings at load (e.g. `fontSettings`, `contextMenus` for Dark Reader) are
+  harmless.
+- In dev mode internal pages are `http://localhost:5173`, so `<all_urls>` content scripts also run
+  in our Home/Settings tabs. In production they are `file://`, which extensions cannot reach without
+  `allowFileAccess`.
+- No incognito: Electron loads extensions only into persistent sessions.
+- Unpacked or local extensions are not exposed in the UI (`allowUnpackedExtensions: false`).
+
+---
+
+## 5. Landscape (December 2026)
+
+- **Electron itself** supports a subset of the APIs and calls full Chrome compatibility a non-goal.
+  Maintainers: "V3 Chrome extensions are supported. We just don't support all specific APIs"
+  ([electron#49984](https://github.com/electron/electron/issues/49984)). The API moved to
+  `session.extensions` in 36 ([electron#45597](https://github.com/electron/electron/pull/45597)).
+  Current list: <https://www.electronjs.org/docs/latest/api/extensions>.
+- **No new engine.** `electron-chrome-extensions` is still the only maintained library. Everything
+  else on npm/GitHub is a fork of it.
+- **CEF** (Chrome runtime style) can load extensions via `--load-extension` / `chrome://extensions`,
+  but support is described as partial, and projects like OBS keep it disabled. Moving to CEF means a
+  C++ rewrite for a similar result.
+- **MV2 is gone from Chrome.** Disabled in Chrome 138 (July 2025), and the Web Store removed the
+  remaining MV2 items in 2026 *(unverified: both from third-party reports)*.
+
+---
+
+## 6. Testing recipe
+
+Test against an isolated profile, never your real `userData`. Drive the app through CDP:
+
+```sh
+NODE_ENV=production node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . \
+  --user-data-dir=/tmp/pb-profile --remote-debugging-port=9333 --inspect=9339
 ```
 
-| Constraint | Detail |
-|---|---|
-| Format | **Unpacked only** — `.crx` files are not supported |
-| Persistence | Extensions must be re-loaded on every app launch |
-| Session | Only **persistent** sessions — in-memory sessions throw an error |
-| Manifest | Both V2 and V3 are partially supported (V3 improving in Electron ≥ 35) |
+- `http://127.0.0.1:9333/json/list` lists pages, popups and extension service workers.
+  `Runtime.evaluate` on a service worker runs inside the extension: `chrome.tabs.query`,
+  `chrome.declarativeNetRequest.*`. Content-script worlds are visible after `Runtime.enable`, as
+  isolated contexts named after the extension.
+- `9339` is the Node main process. Load app modules relative to the bundle, e.g.
+  `require('module').createRequire('<repo>/dist/main/pure-browser.js')('electron-chrome-web-store').installExtension('<id>')`.
+- Menu accelerators need a focused window. To avoid stealing focus, call the bridge from the overlay
+  page instead: `window.browserAPI.showExtensions()`.
+- Stop the instance by its PID. Never run `killall Electron`.
 
-### 1.2 Supported Manifest Keys
-
-| Key | Notes |
-|---|---|
-| `name`, `version`, `author`, `short_name` | Metadata — fully supported |
-| `manifest_version` | 2 and 3 |
-| `permissions` | Standard permissions array |
-| `host_permissions` | Manifest V3 only |
-| `content_scripts` | Fully supported |
-| `background` | Manifest V2 (background pages) |
-| `devtools_page` | Fully supported |
-| `default_locale` | i18n support |
-| `minimum_chrome_version` | Version gate |
-
-> [!WARNING]
-> `action` / `browser_action` / `page_action` — **NOT supported natively**.
-> Electron has no built-in toolbar or extension button UI. You must build this yourself or use
-> `electron-chrome-extensions`.
-
-### 1.3 Supported `chrome.*` APIs
-
-#### Fully Supported
-
-| API | Notes |
-|---|---|
-| `chrome.devtools.inspectedWindow` | All features |
-| `chrome.devtools.network` | All features |
-| `chrome.devtools.panels` | All features |
-| `chrome.scripting` | All features (Manifest V3, `executeScript`, `insertCSS`, etc.) |
-| `chrome.webRequest` | All features ⚠️ conflicts with Electron's native `session.webRequest` |
-
-#### Partially Supported
-
-| API | What works | What doesn't |
-|---|---|---|
-| `chrome.runtime` | `getManifest`, `getURL`, `sendMessage`, `connect`, `reload`, `getPlatformInfo`, `getBackgroundPage`, `onStartup`, `onInstalled`, `onSuspend`, `onConnect`, `onMessage` | `chrome.runtime.openOptionsPage` and others are missing |
-| `chrome.extension` | `getURL`, `getBackgroundPage`, `lastError` | Most other methods |
-| `chrome.tabs` | `sendMessage`, `reload`, `executeScript`, `query` (partial: `url`, `title`, `audible`, `active`, `muted`), `update` (partial: `url`, `muted`) | `create`, `remove`, `move`, `highlight`, `captureVisibleTab`, `onCreated`, `onUpdated`, `onActivated` — **not natively supported** (tab ID `-1` also not supported) |
-| `chrome.storage` | `chrome.storage.local` | `chrome.storage.sync`, `chrome.storage.managed` |
-| `chrome.management` | `getAll`, `get`, `getSelf`, `getPermissionWarnings*`, `onEnabled`, `onDisabled` | No `setEnabled`, `uninstall`, etc. |
-
-#### Not Supported (Natively)
-
-| API | Alternative |
-|---|---|
-| `chrome.browserAction` / `chrome.action` | Must build custom UI or use `electron-chrome-extensions` |
-| `chrome.pageAction` | Same as above |
-| `chrome.contextMenus` | Use Electron's native `Menu` API |
-| `chrome.notifications` | Use Electron's native `Notification` API or Web `Notification` |
-| `chrome.bookmarks` | Must build custom implementation (SQLite / JSON) |
-| `chrome.history` | Must build custom implementation (already done via `better-sqlite3`) |
-| `chrome.cookies` | Use Electron's `session.cookies` API |
-| `chrome.downloads` | Use Electron's `session.downloadURL` / `will-download` event |
-| `chrome.declarativeNetRequest` | Not explicitly supported; use `session.webRequest` instead |
-| `chrome.i18n` | Partially via Chromium internals |
-| `chrome.alarms` | Must implement manually |
-| `chrome.identity` | Not supported (no Google auth services in Electron) |
-| `chrome.gcm` / `chrome.pushMessaging` | Not supported (no GCM in Electron builds) |
+Extension IDs used above: Dark Reader `eimadpbcbfnmbkopoojfekhnkhdbieeh`, uBlock Origin Lite
+`ddkjiahejlhfcafbddmgiahcphecmpfh`.
 
 ---
 
-## 2. What Needs to Be Built for pure-browser
+## 7. Next steps
 
-Since pure-browser is keyboard-centric with no permanent toolbar, extension integration
-requires a custom approach.
-
-### 2.1 Extension Lifecycle Management
-
-| Feature | Description | Priority |
-|---|---|---|
-| **Load/unload extensions** | Scan a directory, call `loadExtension`, persist preference list | 🔴 High |
-| **Extension persistence** | Re-load stored extensions on app launch | 🔴 High |
-| **Extension settings UI** | List installed extensions, enable/disable/remove via keyboard menu | 🟡 Medium |
-| **CRX unpacking** | Download + extract `.crx` → unpacked directory | 🟢 Low |
-
-### 2.2 Extension UI (Popup, Action Icons)
-
-| Feature | Description | Priority |
-|---|---|---|
-| **Extension list overlay** | Floating menu (e.g. `Cmd+Shift+E`) showing installed extensions with icons | 🔴 High |
-| **Popup rendering** | Open extension popup HTML in a `BrowserWindow` or `WebContentsView`, positioned near the overlay | 🔴 High |
-| **Badge text/color** | Read `browserAction.setBadgeText` and render in the extension list | 🟡 Medium |
-| **Page action** | Show page-specific extension actions in the omnibar or a dedicated overlay | 🟢 Low |
-
-### 2.3 Tab/Window Bridge
-
-Electron doesn't natively map `WebContentsView` instances to Chrome's tab model. Extensions
-that call `chrome.tabs.create`, `chrome.tabs.query`, etc. need a bridge layer.
-
-| Feature | Description | Priority |
-|---|---|---|
-| **Tab ID mapping** | Map each `WebContentsView` to a numeric tab ID for the extension API | 🔴 High |
-| **`chrome.tabs.create`** | Route to pure-browser's tab-creation logic | 🔴 High |
-| **`chrome.tabs.query`** | Return list of open tabs with `url`, `title`, `active` | 🔴 High |
-| **`chrome.tabs.remove`** | Route to pure-browser's tab-closing logic | 🟡 Medium |
-| **`chrome.tabs.onUpdated`** | Emit events when URL/title change | 🟡 Medium |
-| **`chrome.windows.create`** | Route to pure-browser's window-creation logic | 🟢 Low |
-
-### 2.4 Content Script Support
-
-Content scripts are already supported natively by Electron. However:
-
-| Feature | Description | Priority |
-|---|---|---|
-| **`content_scripts` in manifest** | Works out-of-the-box via `loadExtension` | ✅ Done |
-| **`chrome.scripting.executeScript`** | Works natively (Electron supports `chrome.scripting`) | ✅ Done |
-| **Isolated worlds** | Supported via Chromium's content script isolation | ✅ Done |
-
-### 2.5 Native Feature Alternatives
-
-Instead of relying on extensions for common browser features, pure-browser can implement
-them natively for better performance and reliability.
-
-| Feature | Extension approach | Native approach |
-|---|---|---|
-| **Ad blocking** | Load uBlock Origin extension | Use `@cliqz/adblocker-electron` + EasyList |
-| **Dark mode** | Load Dark Reader extension | Inject CSS via `webContents.insertCSS()` or a preload script |
-| **Userscripts** | Load Tampermonkey extension | Custom userscript engine using `webContents.executeJavaScript()` |
-| **Password manager** | Load Bitwarden extension | Native IPC + local vault (complex) |
-| **Cookie management** | Extension-based | `session.cookies` API |
-| **HTTPS enforcement** | HTTPS Everywhere extension | `session.webRequest.onBeforeRequest` redirect |
-
----
-
-## 3. Libraries & Projects
-
-### 3.1 `electron-chrome-extensions`
-
-> **The most important library for extension support in Electron browsers.**
-
-| | |
-|---|---|
-| **npm** | `electron-chrome-extensions` |
-| **GitHub** | [samuelmaddock/electron-chrome-extensions](https://github.com/nicemoodboardx/nicemoodboard) |
-| **What it does** | Implements `chrome.tabs`, `chrome.windows`, `chrome.browserAction`, `chrome.contextMenus`, and many other APIs on top of Electron's base support |
-
-**Key features:**
-- Custom `createTab`, `selectTab`, `removeTab` handlers — fits pure-browser's custom tab model
-- `<browser-action-list>` custom element for rendering extension action icons
-- `browser-action-popup-created` event for opening popups
-- Supports both Manifest V2 and experimental V3
-
-**Integration sketch:**
-```js
-import { ElectronChromeExtensions } from 'electron-chrome-extensions';
-
-const extensions = new ElectronChromeExtensions({
-  session: session.defaultSession,
-  createTab(details) {
-    // Hook into pure-browser's tab creation
-    const view = createNewTab(details.url);
-    return [view.webContents, view.window];
-  },
-  selectTab(webContents, window) {
-    // Hook into pure-browser's tab switching
-    switchToTab(webContents);
-  },
-  removeTab(webContents, window) {
-    // Hook into pure-browser's tab closing
-    closeTab(webContents);
-  },
-});
-```
-
-**Caveats:**
-- `chrome.webRequest` listeners won't fire if Electron's native `session.webRequest` is also in use
-- No incognito / non-persistent session support
-- Manifest V3 service workers — experimental (improving with Electron 35+)
-
----
-
-### 3.2 `@cliqz/adblocker-electron`
-
-| | |
-|---|---|
-| **npm** | `@cliqz/adblocker-electron` |
-| **What it does** | High-performance ad/tracker blocking using EasyList, EasyPrivacy, and uBlock-format filter lists |
-
-```js
-import { ElectronBlocker } from '@cliqz/adblocker-electron';
-
-const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking();
-blocker.enableBlockingInSession(session.defaultSession);
-```
-
-- Works with `session.webRequest` — no extension needed
-- Supports cosmetic filtering (hiding elements via CSS)
-- Very fast (compiled filter engine, Rust-based core)
-
----
-
-### 3.3 `electron-browser-shell`
-
-| | |
-|---|---|
-| **GitHub** | [nicemoodboardx/nicemoodboard](https://github.com/nicemoodboardx/nicemoodboard) |
-| **What it does** | Minimal, tabbed Electron browser that serves as a testbed for `electron-chrome-extensions` |
-
-**Useful as a reference for:**
-- Tab management with extension support
-- Popup rendering for `browserAction`
-- Extension loading and persistence patterns
-
----
-
-### 3.4 Other Reference Projects
-
-| Project | Focus | Notes |
-|---|---|---|
-| **[nicemoodboardx/nicemoodboard](https://github.com/nicemoodboardx/nicemoodboard)** (Lulumi) | Lightweight browser | Web Extensions API support |
-| **[nicemoodboardx/nicemoodboard](https://github.com/nicemoodboardx/nicemoodboard)** (Wexond) | Modern browser | Partial Chrome extension support |
-| **[nicemoodboardx/nicemoodboard](https://github.com/nicemoodboardx/nicemoodboard)** (Min) | Minimal browser | Built-in ad blocking, no full extension support |
-| **[nicemoodboardx/nicemoodboard](https://github.com/nicemoodboardx/nicemoodboard)** (electron-as-browser) | Browser helper lib | Navigation UI, tab management utilities |
-
----
-
-### 3.5 `electron-devtools-installer`
-
-| | |
-|---|---|
-| **npm** | `electron-devtools-installer` |
-| **What it does** | Simplifies loading DevTools extensions (React, Vue, Redux, etc.) |
-
-Not directly related to web extensions for end-users, but useful for developer experience.
-
----
-
-## 4. Manifest V3 Status in Electron
-
-| Feature | Status (Electron 34) | Expected (Electron 35+) |
-|---|---|---|
-| `host_permissions` | ✅ Supported | ✅ |
-| `content_scripts` | ✅ Supported | ✅ |
-| Service Worker background | ⚠️ Partial | ✅ Service Worker Preload Scripts |
-| `chrome.scripting` | ✅ Supported | ✅ |
-| `chrome.action` (MV3 `browserAction`) | ❌ Not natively | Via `electron-chrome-extensions` |
-| `declarativeNetRequest` | ❌ Not supported | Unclear roadmap |
-| `chrome.offscreen` | ❌ | Unknown |
-| `chrome.sidePanel` | ❌ | Unknown |
-
----
-
-## 5. Recommended Implementation Strategy
-
-### Phase 1 — Native Features (No extension engine)
-1. **Ad blocking** via `@cliqz/adblocker-electron`
-2. **Dark mode** via CSS injection (`webContents.insertCSS`)
-3. **Userscripts** via `webContents.executeJavaScript` / preload scripts
-4. **HTTPS upgrade** via `session.webRequest.onBeforeRequest`
-
-### Phase 2 — Basic Extension Loading
-1. Install `electron-chrome-extensions`
-2. Implement tab ID ↔ `WebContentsView` mapping
-3. Wire `createTab`, `selectTab`, `removeTab` handlers
-4. Build extension list overlay (`Cmd+Shift+E`)
-5. Build popup rendering (small `BrowserWindow` anchored to overlay)
-
-### Phase 3 — Extension Ecosystem
-1. CRX download + unpack pipeline
-2. Extension persistence across launches
-3. Extension settings / permissions UI
-4. Badge rendering in the extension list
-5. Context menu items from extensions (`chrome.contextMenus`)
-
-### Phase 4 — Advanced
-1. Per-site extension permissions
-2. Extension update mechanism
-3. Manifest V3 service worker debugging
-4. Support for complex extensions (password managers, etc.)
-
----
-
-## 6. Key Risks & Considerations
-
-| Risk | Mitigation |
-|---|---|
-| **API gaps** — complex extensions will break | Prioritize simple extensions (ad blockers, dark mode, translators). Provide fallback error messages. |
-| **`webRequest` conflict** — Electron's native `webRequest` blocks extension `webRequest` listeners | Use `electron-chrome-extensions`'s session handling, or dedicate a separate session for extensions that need `webRequest` |
-| **No native extension UI** — pure-browser has no toolbar | Design a keyboard-driven extension overlay (aligns with the project's philosophy) |
-| **Manifest V3 instability** — service worker support is still maturing | Pin Electron version, test extensions individually, prefer MV2 where possible for now |
-| **Performance** — loading many extensions adds overhead | Lazy-load extensions, profile startup time, consider native alternatives for critical features |
+1. Ad blocking: wait for electron#55729 / #55700, or decide on a built-in blocker (§4).
+2. Implement `requestPermissions` with a dialog, like the install confirmation.
+3. Map `chrome.commands` to Application Menu accelerators, so extension shortcuts work.
+4. Packaging: make sure both libraries' preload files ship.
+5. Try password managers (Bitwarden, 1Password) and record the results in §3.
