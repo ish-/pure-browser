@@ -6,7 +6,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
-import { setWindowControls, windowControlsSupported } from './windowControls';
+import { setWindowControls, windowControlsSupported, TitleBarAction } from './windowControls';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -514,6 +514,8 @@ function createWindow(initialState?: WindowState) {
     transparent: true,
     backgroundColor: '#333333',
     webPreferences: {
+      // The window's own webContents hosts the title bar strip (windowControls.ts).
+      preload: path.join(__dirname, '../preload/preload-titlebar.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -616,6 +618,14 @@ ipcMain.on('close-tab', (event, tabId) => {
 ipcMain.on('toggle-tab-mute', (event, tabId) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.toggleTabMute(String(tabId));
+});
+
+// Buttons of the title bar strip. Only the window's own webContents hosts it.
+const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = ['back', 'forward', 'reload', 'hard-reload', 'stop'];
+ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || event.sender !== win.webContents || !TITLE_BAR_ACTIONS.includes(action)) return;
+  windowManagers.get(win.id)?.titleBarAction(action);
 });
 
 ipcMain.on('hide-ui', (event) => {

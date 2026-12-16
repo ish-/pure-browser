@@ -11,10 +11,22 @@ import { BrowserWindow } from 'electron';
  * the handle for moving the window. Nothing overlaps the strip, so the drag
  * region cannot swallow clicks meant for a tab.
  *
- * The strip shows the active tab's URL (host emphasised) and a braille spinner
- * while the tab loads. TabManager reports both through setTitleBarInfo; the
- * page animates the spinner itself.
+ * Right of the traffic lights are back, forward and reload buttons; reload turns
+ * into stop while the tab loads, and Shift+click reloads ignoring the cache.
+ * Clicks go out through preload-titlebar ('titlebar:action', handled in main.ts
+ * by TabManager.titleBarAction). In the middle is the active tab's URL (host
+ * emphasised), with a braille spinner while the tab loads. TabManager reports
+ * the state through setTitleBarInfo; the page animates the spinner itself.
  */
+
+export type TitleBarAction = 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop';
+
+export interface TitleBarInfo {
+  url: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
 
 /** Height of a standard macOS title bar; the traffic lights are centred in it. */
 const TITLE_BAR_HEIGHT = 28;
@@ -29,14 +41,25 @@ const STRIP_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!DOCTYP
 <style>
   html, body { margin: 0; height: 100%; background: transparent; }
   #bar {
+    position: relative;
     height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
-    /* Clear of the traffic lights, and symmetric so the URL stays centred. */
-    padding: 0 80px;
+    /* Clear of the traffic lights and the buttons, and symmetric so the URL stays centred. */
+    padding: 0 170px;
     display: flex; align-items: center; justify-content: center;
     app-region: drag; user-select: none; cursor: default;
     font: 12px -apple-system, system-ui, sans-serif; color: #8a8a8a;
     background: #e8e8e8; box-shadow: inset 0 -1px #d1d1d1;
   }
+  /* Right of the traffic lights, which end at about 70px. */
+  #nav { position: absolute; left: 80px; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
+  #nav button {
+    app-region: no-drag;
+    width: 26px; height: 20px; padding: 0; border: 0; border-radius: 5px;
+    background: transparent; color: inherit; cursor: default;
+    font: 14px/1 -apple-system, system-ui, sans-serif;
+  }
+  #nav button:hover:not(:disabled) { background: rgba(0, 0, 0, .08); color: #262626; }
+  #nav button:disabled { opacity: .35; }
   #title { position: relative; min-width: 0; }
   #url { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #url b { font-weight: normal; color: #262626; }
@@ -45,16 +68,33 @@ const STRIP_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!DOCTYP
   #spin { position: absolute; right: 100%; margin-right: 6px; }
   @media (prefers-color-scheme: dark) {
     #bar { color: #8c8c8c; background: #2a2a2a; box-shadow: inset 0 -1px #000; }
+    #nav button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); color: #e6e6e6; }
     #url b { color: #e6e6e6; }
   }
 </style>
-<div id="bar"><div id="title"><span id="spin"></span><span id="url"></span></div></div>
+<div id="bar">
+  <div id="nav">
+    <button id="back" tabindex="-1" title="Back" disabled>←</button>
+    <button id="forward" tabindex="-1" title="Forward" disabled>→</button>
+    <button id="reload" tabindex="-1" title="Reload" disabled>↻</button>
+  </div>
+  <div id="title"><span id="spin"></span><span id="url"></span></div>
+</div>
 <script>
   const FRAMES = '${SPINNER_FRAMES}';
-  const spin = document.getElementById('spin');
-  const urlEl = document.getElementById('url');
+  const $ = (id) => document.getElementById(id);
+  const spin = $('spin');
+  const urlEl = $('url');
   let timer = 0;
   let frame = 0;
+  let loading = false;
+
+  const send = (action) => window.titleBar?.action(action);
+  $('back').onclick = () => send('back');
+  $('forward').onclick = () => send('forward');
+  $('reload').onclick = (e) => send(loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
+  // Keep the click from focusing the button; main gives focus back to the tab.
+  for (const button of document.querySelectorAll('button')) button.onmousedown = (e) => e.preventDefault();
 
   function showUrl(url) {
     let host = '';
@@ -70,8 +110,15 @@ const STRIP_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!DOCTYP
     urlEl.replaceChildren(url.slice(0, at), hostEl, restEl);
   }
 
-  window.update = ({ url, loading }) => {
-    showUrl(url);
+  window.update = (info) => {
+    showUrl(info.url);
+    loading = info.loading;
+    $('back').disabled = !info.canGoBack;
+    $('forward').disabled = !info.canGoForward;
+    const reload = $('reload');
+    reload.disabled = !info.url;
+    reload.textContent = loading ? '✕' : '↻';
+    reload.title = loading ? 'Stop' : 'Reload (Shift: ignore cache)';
     if (loading && !timer) {
       spin.textContent = FRAMES[frame = 0];
       timer = setInterval(() => { spin.textContent = FRAMES[++frame % FRAMES.length]; }, ${SPINNER_MS});
@@ -83,16 +130,11 @@ const STRIP_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!DOCTYP
   };
 </script>`);
 
-export interface TitleBarInfo {
-  url: string;
-  loading: boolean;
-}
-
 const shown = new WeakSet<BrowserWindow>();
 /** Windows whose strip page has loaded and defines update(). */
 const ready = new WeakSet<BrowserWindow>();
-/** Latest info per window, kept while the strip is hidden so that showing it starts current. */
-const titleBarInfo = new WeakMap<BrowserWindow, TitleBarInfo>();
+/** Latest info per window as JSON, kept while the strip is hidden so that showing it starts current. */
+const titleBarInfo = new WeakMap<BrowserWindow, string>();
 
 export const windowControlsSupported = process.platform === 'darwin';
 
@@ -121,14 +163,14 @@ export function titleBarInset(win: BrowserWindow): number {
 
 /** What the strip shows for this window; cheap to call on every navigation and load event. */
 export function setTitleBarInfo(win: BrowserWindow, info: TitleBarInfo) {
-  const prev = titleBarInfo.get(win);
-  if (prev && prev.url === info.url && prev.loading === info.loading) return;
-  titleBarInfo.set(win, info);
+  const json = JSON.stringify(info);
+  if (titleBarInfo.get(win) === json) return;
+  titleBarInfo.set(win, json);
   pushTitleBarInfo(win);
 }
 
 function pushTitleBarInfo(win: BrowserWindow) {
-  const info = titleBarInfo.get(win);
-  if (!info || !ready.has(win) || win.isDestroyed()) return;
-  win.webContents.executeJavaScript(`update(${JSON.stringify(info)})`).catch(() => {});
+  const json = titleBarInfo.get(win);
+  if (!json || !ready.has(win) || win.isDestroyed()) return;
+  win.webContents.executeJavaScript(`update(${json})`).catch(() => {});
 }

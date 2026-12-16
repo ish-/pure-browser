@@ -307,7 +307,7 @@ export function Settings() {
       </Row>
 
       <Show when={isMac}>
-        <Row label="Show window controls" desc="Title bar with the close, minimize and zoom buttons; drag it to move the window. Toggle with ⌘ ⇧ B">
+        <Row label="Show window controls" desc="Title bar with the window buttons, back / forward / reload and the page URL; drag it to move the window. Toggle with ⌘ ⇧ B">
           <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
         </Row>
       </Show>

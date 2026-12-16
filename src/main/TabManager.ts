@@ -3,7 +3,7 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
-import { setTitleBarInfo, titleBarInset } from './windowControls';
+import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -116,15 +116,30 @@ export class TabManager {
       return { x: 0, y: top, width, height: Math.max(0, height - top) };
   }
 
-  /** Show the active tab's URL in the title bar strip, with a spinner while it loads. */
+  /** Show the active tab's URL, load state and back/forward availability in the title bar strip. */
   private updateTitleBar() {
       const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
       const wc = tab?.view?.webContents;
+      const nh = tab?.navHistory;
       setTitleBarInfo(this.mainWindow, {
           url: tab?.url ?? '',
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
+          canGoBack: !!nh && nh.currentIndex > 0,
+          canGoForward: !!nh && nh.currentIndex < nh.entries.length - 1,
       });
+  }
+
+  /** A click on a title bar button acts on the active tab, then gives back the focus the click took. */
+  public titleBarAction(action: TitleBarAction) {
+      const wc = this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined;
+      if (action === 'back') this.goBack();
+      else if (action === 'forward') this.goForward();
+      else if (action === 'reload') this.reloadActiveTab();
+      else if (action === 'hard-reload') this.reloadActiveTab(true);
+      else if (action === 'stop' && wc && !wc.isDestroyed()) wc.stop();
+      const focusTarget = this.currentMode !== 'hidden' ? this.uiView.webContents : wc;
+      if (focusTarget && !focusTarget.isDestroyed()) focusTarget.focus();
   }
 
   public updateBounds() {
