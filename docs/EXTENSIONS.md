@@ -30,11 +30,12 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 
 | File | What it does |
 |---|---|
-| `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`. |
+| `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`, `openPopupWindow`. |
+| `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
-| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `show-extensions`. Menu item **Extensions** on `Cmd+Shift+E`. |
+| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
-| `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsRemove`. |
+| `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`. |
 | `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome` (see §4). |
 | `src/renderer/components/Extensions/` | The overlay. |
 
@@ -48,9 +49,17 @@ Things to know when changing this code:
   `closeTab` removes the tab from our maps first, so that second call finds nothing.
 - **Lazy tabs are invisible.** A restored tab has no `WebContents` until first shown, so
   `chrome.tabs.query` does not see it.
-- **Popups** are child `BrowserWindow`s from the library (`PopupView`), anchored to the rect we pass
-  to `browserAction.activate`. The overlay passes the palette's top-left corner, and main hides the
-  overlay on `browser-action-popup-created`. The popup closes when the main window gets focus.
+- **Popups** are our own child `BrowserWindow`s (`extensionPopup.ts`), not the library's frameless
+  `PopupView`. They have the native title bar and traffic lights, can be dragged, take the page's
+  preferred size (clamped to Chrome's 25–800 × 25–600) and close with `Cmd/Ctrl+W`, the close
+  button or the page's `window.close()`. Unlike Chrome they stay open on blur. One window per
+  extension; activating it again brings it forward.
+  - Overlay `Enter` → `extensionsOpenPopup` → `openPopupWindow`, which accepts only a page of that
+    same extension, then opens the window below the palette's top-left corner.
+  - `chrome.action.openPopup()` from an extension still makes the library create its `PopupView`.
+    The `browser-action-popup-created` handler makes it transparent, takes the URL on `did-navigate`,
+    destroys it and opens ours (no anchor, so it lands where the OS puts it). The library then logs
+    `ERR_FAILED` for the aborted load; that is expected.
 - **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
@@ -77,13 +86,17 @@ Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §
 | `chrome.tabs.query` | ✅ returns our tabs with the correct `active` |
 | `chrome.tabs.create` / `update({active})` / `remove` | ✅ go through `TabManager`. `openOrder`, MRU and `session.json` stay consistent. |
 | Overlay lists the extension with its `crx://` icon (CSP does not block it) | ✅ |
-| `Enter` → action popup at the palette position, overlay hidden | ✅ |
+| `Enter` → action popup at the palette position, overlay hidden | ✅ framed window, title "Dark Reader settings", 28 px native title bar, movable, sized to the page (276 × 580 content) |
+| `chrome.action.openPopup()` from the SW | ✅ library popup replaced by ours, no other window left over |
+| Close Tab menu item with the popup focused | ✅ closes the popup only; main window and its tabs untouched |
 | uBlock Origin Lite 2026.1214 service worker starts | ✅ after the `browser` alias; ❌ before (crash on `browser.commands.onCommand`) |
 | uBOL static filter lists block ads | ❌ `adsbygoogle.js`, `analytics.js`, `gpt.js` all load, although `testMatchOutcome` matches rule 5229 of `ublock-filters` |
 | DNR session rule added by an extension blocks a request | ✅ while no `session.webRequest` listener exists; ❌ as soon as one is registered (DNT on); ✅ again after it is removed |
 
 Not tested: password managers, `chrome.windows.create` from an extension, `chrome.contextMenus`
-items, `npm run dev` mode, Windows/Linux.
+items, `npm run dev` mode, Windows/Linux. The popup's `Cmd+W` was checked by calling the menu item's
+`click()` with the popup focused, not by a real keypress, and its frame by window bounds, not by
+looking at it.
 
 ---
 
@@ -174,7 +187,9 @@ NODE_ENV=production node_modules/electron/dist/Electron.app/Contents/MacOS/Elect
 - `9339` is the Node main process. Load app modules relative to the bundle, e.g.
   `require('module').createRequire('<repo>/dist/main/pure-browser.js')('electron-chrome-web-store').installExtension('<id>')`.
 - Menu accelerators need a focused window. To avoid stealing focus, call the bridge from the overlay
-  page instead: `window.browserAPI.showExtensions()`.
+  page instead: `window.browserAPI.showExtensions()`. For a handler that reads
+  `BrowserWindow.getFocusedWindow()`, `focus()` the window from main and call the menu item's
+  `click()` (`Menu.getApplicationMenu()`).
 - Stop the instance by its PID. Never run `killall Electron`.
 
 Extension IDs used above: Dark Reader `eimadpbcbfnmbkopoojfekhnkhdbieeh`, uBlock Origin Lite
