@@ -11,7 +11,7 @@ pure-browser is a keyboard-first browser with no tab bar or address bar, built o
 There is no test runner and no linter.
 
 - `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then launches Electron after `sleep 2`.
-- `npm run build`: main → `dist/main/pure-browser.js`, preload → `dist/preload/{preload-ui,preload-tab,preload-titlebar,preload-extension-compat}.js`, renderer → `dist/renderer/`.
+- `npm run build`: main → `dist/main/pure-browser.js`, preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
 - `npm start`: runs `electron .` (the entry is `main` in `package.json`).
 - `npm run build:main`, `npm run build:preload`, `npm run build:renderer`: rebuild a single target. `npm run dev:main` and `npm run dev:preload` are `--watch` variants that `npm run dev` does not use.
 - Typecheck with `npx tsc --noEmit`. Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
@@ -35,7 +35,7 @@ Each window, created in `createWindow` in `src/main/main.ts`, has:
 - one `uiView` `WebContentsView` with the `preload-ui` preload, which hosts the overlay renderer (`src/renderer`, component `App`);
 - one `WebContentsView` per tab, created lazily in `TabManager.initTabView`. A restored tab does not load until you switch to it.
 
-Z-order is managed with `removeChildView` followed by `addChildView`, because the last view added ends up on top. The overlay is hidden by removing `uiView` from the window, not with CSS (see `TabManager.setUiMode`). Every view gets `TabManager.viewBounds()`: the full content area, or the area below a 28px title-bar strip while the `showWindowControls` setting is on (macOS, `src/main/windowControls.ts`). The window stays `frame: false`; the setting shows the traffic lights with `setWindowButtonVisibility` and loads a drag strip (`app-region: drag`) into the window's own webContents, which lies under all child views. The strip has back/forward/reload (stop while loading) buttons and shows the active tab's URL with a braille spinner while it loads (`TabManager.updateTitleBar` → `setTitleBarInfo`; clicks come back through `preload-titlebar` → `TabManager.titleBarAction`).
+Z-order is managed with `removeChildView` followed by `addChildView`, because the last view added ends up on top. The overlay is hidden by removing `uiView` from the window, not with CSS (see `TabManager.setUiMode`). Every view gets `TabManager.viewBounds()`: the full content area, or the area below a 28px title-bar strip while the `showWindowControls` setting is on (macOS, `src/main/windowControls.ts`). The window stays `frame: false`; the setting shows the traffic lights with `setWindowButtonVisibility` and loads a drag strip (`app-region: drag`) into the window's own webContents, which lies under all child views. The strip's page is `src/main/titleBarPage.ts`: back/forward/reload (stop while loading) on the left, the active tab's URL with a braille spinner while it loads in the middle, extension action icons and Search Tabs / History / Extensions / Settings buttons on the right (`TabManager.updateTitleBar` → `setTitleBarInfo`; clicks come back through `preload-ui` → `TabManager.titleBarAction`, extension popups through `titlebar:extension-popup`).
 
 `windowManagers` is a `Map<BrowserWindow.id, TabManager>` in `main.ts`. All `ipcMain` handlers are global in `main.ts` and find the right manager through `BrowserWindow.fromWebContents(event.sender)`. The nav-gesture handlers are the exception: they find the tab by `webContents.id` through `hasTabWebContents`.
 
@@ -63,7 +63,7 @@ Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalSho
 
   The thresholds are constants at the top of the file and were tuned on synthetic CDP wheel events only; `DEBUG = true` logs every decision to the tab's DevTools console. A swipe over an iframe is not seen, because the preload runs in the main frame only. Keep page injection minimal; this is a core principle of the project (see `docs/1-concept.md`).
 - `preload-ui` also calls `injectBrowserAction()` from `electron-chrome-extensions`, which exposes `window.browserAction` (extension actions, badges, popups) to the overlay and internal pages.
-- `src/preload/preload-titlebar.ts` is the preload of each window's own webContents, which hosts the title-bar strip. It exposes only `window.titleBar.action(...)` for the strip's back/forward/reload/stop buttons; the `titlebar:action` handler in `main.ts` accepts it only from that webContents.
+- `preload-ui` is also the preload of each window's own webContents, which hosts the title-bar strip (`browserAPI.titleBarAction` / `titleBarExtensionPopup`, accepted by `main.ts` only from that webContents). Do not give a second preload its own copy of `injectBrowserAction()`: Vite then splits it into a shared chunk, and a sandboxed preload cannot `require` it.
 - `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages and aliases Chromium's native `browser` namespace to the library-patched `chrome`.
 
 ### Extensions (`src/main/extensions.ts`)

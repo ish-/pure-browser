@@ -130,15 +130,24 @@ export class TabManager {
       });
   }
 
-  /** A click on a title bar button acts on the active tab, then gives back the focus the click took. */
+  /** A click on a title bar button, then the focus the click took goes back to what is in front. */
   public titleBarAction(action: TitleBarAction) {
-      const wc = this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined;
-      if (action === 'back') this.goBack();
-      else if (action === 'forward') this.goForward();
-      else if (action === 'reload') this.reloadActiveTab();
-      else if (action === 'hard-reload') this.reloadActiveTab(true);
-      else if (action === 'stop' && wc && !wc.isDestroyed()) wc.stop();
-      const focusTarget = this.currentMode !== 'hidden' ? this.uiView.webContents : wc;
+      const activeWc = () => (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
+      // Panel buttons toggle: a second click closes the panel they opened.
+      const togglePanel = (mode: UiMode, show: () => void) => (this.currentMode === mode ? this.hideUi() : show());
+      switch (action) {
+          case 'back': this.goBack(); break;
+          case 'forward': this.goForward(); break;
+          case 'reload': this.reloadActiveTab(); break;
+          case 'hard-reload': this.reloadActiveTab(true); break;
+          case 'stop': { const wc = activeWc(); if (wc && !wc.isDestroyed()) wc.stop(); break; }
+          case 'tabs': togglePanel('tab-switcher', () => this.showTabSwitcher('search')); break;
+          case 'history': togglePanel('history', () => this.showHistory()); break;
+          case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
+          case 'settings': this.showSettings(); break;
+      }
+      // Settings may have switched tabs: look the target up after the action.
+      const focusTarget = this.currentMode !== 'hidden' ? this.uiView.webContents : activeWc();
       if (focusTarget && !focusTarget.isDestroyed()) focusTarget.focus();
   }
 

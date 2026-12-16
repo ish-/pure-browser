@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 
 import type { FindOptions, FindResult } from '../main/findInPage';
+import type { TitleBarAction } from '../main/windowControls';
 import type { TabInfo } from '../main/TabManager';
 
 export type { FindOptions, FindResult, TabInfo };
@@ -100,6 +101,12 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.send('extensions:open-popup', extensionId, popupPath, anchorRect, alignment),
   extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
 
+  // Title bar strip (titleBarPage.ts): this preload also runs in the window's own webContents, which hosts it.
+  // Main accepts these from that webContents only.
+  titleBarAction: (action: TitleBarAction) => ipcRenderer.send('titlebar:action', action),
+  titleBarExtensionPopup: (extensionId: string, popupPath: string, anchorRect: BrowserActionActivateDetails['anchorRect']) =>
+    ipcRenderer.send('titlebar:extension-popup', extensionId, popupPath, anchorRect),
+
   // Find in page (the bar is the 'find' overlay mode; the engine runs in the active tab)
   findQuery: (query: string, opts: FindOptions): Promise<FindResult> => ipcRenderer.invoke('find:query', query, opts),
   findStep: (direction: 1 | -1): Promise<FindResult> => ipcRenderer.invoke('find:step', direction),
@@ -143,6 +150,10 @@ declare global {
       extensionsList: () => Promise<ExtensionInfo[]>;
       extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) => void;
       extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
+      // Title bar strip
+      titleBarAction: (action: TitleBarAction) => void;
+      /** Open an extension's popup below its icon; the rect is in strip coordinates. */
+      titleBarExtensionPopup: (extensionId: string, popupPath: string, anchorRect: BrowserActionActivateDetails['anchorRect']) => void;
       // Find in page
       findQuery: (query: string, opts: FindOptions) => Promise<FindResult>;
       findStep: (direction: 1 | -1) => Promise<FindResult>;

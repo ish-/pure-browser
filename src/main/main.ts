@@ -6,7 +6,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
-import { setWindowControls, windowControlsSupported, TitleBarAction } from './windowControls';
+import { setWindowControls, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -514,8 +514,10 @@ function createWindow(initialState?: WindowState) {
     transparent: true,
     backgroundColor: '#333333',
     webPreferences: {
-      // The window's own webContents hosts the title bar strip (windowControls.ts).
-      preload: path.join(__dirname, '../preload/preload-titlebar.js'),
+      // The window's own webContents hosts the title bar strip (titleBarPage.ts), which uses
+      // browserAPI.titleBar* and window.browserAction. One shared preload: sandboxed preloads
+      // cannot require a chunk shared between two of them.
+      preload: path.join(__dirname, '../preload/preload-ui.js'),
       nodeIntegration: false,
       contextIsolation: true
     }
@@ -621,11 +623,28 @@ ipcMain.on('toggle-tab-mute', (event, tabId) => {
 });
 
 // Buttons of the title bar strip. Only the window's own webContents hosts it.
-const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = ['back', 'forward', 'reload', 'hard-reload', 'stop'];
 ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || event.sender !== win.webContents || !TITLE_BAR_ACTIONS.includes(action)) return;
   windowManagers.get(win.id)?.titleBarAction(action);
+});
+
+// An extension icon in the title bar strip: its popup, below the icon.
+ipcMain.on('titlebar:extension-popup', (event, extensionId: string, popupPath: string, anchorRect: Partial<Electron.Rectangle>) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || event.sender !== win.webContents) return;
+  windowManagers.get(win.id)?.hideUi();
+  // The rect is in strip coordinates; openPopupWindow takes overlay ones, which start below the strip.
+  const anchor = {
+    x: Number(anchorRect?.x) || 0,
+    y: (Number(anchorRect?.y) || 0) - titleBarInset(win),
+    width: Number(anchorRect?.width) || 0,
+    height: Number(anchorRect?.height) || 0,
+  };
+  // Not 'right': the popup grows leftwards from the icon's right edge, as in Chrome.
+  if (!openPopupWindow(win, String(extensionId), String(popupPath), anchor, 'bottom left')) {
+    console.error(`[Extensions] refused popup ${popupPath} for ${extensionId}`);
+  }
 });
 
 ipcMain.on('hide-ui', (event) => {
