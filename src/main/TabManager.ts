@@ -3,6 +3,7 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
+import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -22,7 +23,7 @@ export interface TabManagerState {
   activeTabId: string | null;
 }
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
@@ -40,6 +41,8 @@ export class TabManager {
   private getSettings: () => Record<string, any>;
   /** Tracks tab IDs currently doing a managed back/forward navigation. */
   private managedNavTabs: Set<string> = new Set();
+  /** Tab whose page holds the current find session's highlights. */
+  private findTarget: Electron.WebContents | null = null;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -531,6 +534,49 @@ export class TabManager {
       this.setUiMode('extensions');
   }
 
+  /* ────── Find in page (engine in findInPage.ts) ────── */
+
+  private activeWebContents(): Electron.WebContents | undefined {
+    const wc = this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined;
+    return wc && !wc.isDestroyed() ? wc : undefined;
+  }
+
+  public showFind() {
+      if (!this.activeWebContents()) return;
+      this.setUiMode('find');
+  }
+
+  public async findQuery(query: string, opts: FindOptions): Promise<FindResult> {
+    const wc = this.activeWebContents();
+    if (this.currentMode !== 'find' || !wc) return EMPTY_FIND_RESULT;
+    this.findTarget = wc;
+    return findInPage(wc, query, opts);
+  }
+
+  public async findStep(direction: 1 | -1): Promise<FindResult> {
+    const wc = this.activeWebContents();
+    if (this.currentMode !== 'find' || !wc || wc !== this.findTarget) return EMPTY_FIND_RESULT;
+    return findStep(wc, direction);
+  }
+
+  /** Cmd+Enter: close the find bar and click the active match with a trusted mouse click. */
+  public async findActivate() {
+    const wc = this.activeWebContents();
+    if (this.currentMode !== 'find' || !wc || wc !== this.findTarget) return;
+    this.findTarget = null; // the engine ends the session itself, no clear on hide
+    const point = await prepareFindClick(wc);
+    this.hideUi();
+    if (point && !wc.isDestroyed()) sendClick(wc, point);
+  }
+
+  /** Remove highlights. On a plain close, leave the active match selected (and its link focused), as Chrome does. */
+  private endFind(keepSelection: boolean) {
+    const wc = this.findTarget;
+    this.findTarget = null;
+    if (!wc || wc.isDestroyed()) return;
+    void clearFind(wc, keepSelection && wc === this.activeWebContents());
+  }
+
   /** Open an internal browser:// page as a tab (reuse existing if found) */
   private openInternalPage(url: string): string {
     // Find existing tab with this URL
@@ -575,7 +621,8 @@ export class TabManager {
 
   private setUiMode(mode: UiMode, intent?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-      
+
+      if (this.currentMode === 'find' && mode !== 'find') this.endFind(mode === 'hidden');
       this.currentMode = mode;
       
       let payload: any = undefined;

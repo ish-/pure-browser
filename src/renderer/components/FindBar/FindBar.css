@@ -1,0 +1,49 @@
+.FindBar {
+  @apply w-[440px] bg-gray-900/90 backdrop-blur-md rounded-xl shadow-2xl border border-white/10 overflow-hidden pointer-events-auto;
+  @apply fixed top-3 right-3;
+}
+
+.FindBar__row {
+  @apply flex items-center gap-2 px-3 py-2;
+}
+
+.FindBar__icon {
+  @apply text-gray-400 shrink-0;
+}
+
+.FindBar__input {
+  @apply flex-1 min-w-0 bg-transparent border-none outline-none text-white text-base font-medium placeholder-gray-500;
+  caret-color: white !important;
+}
+
+.FindBar__input.--invalid {
+  @apply text-red-300;
+}
+
+.FindBar__count {
+  @apply text-xs text-gray-400 tabular-nums shrink-0;
+}
+
+.FindBar__count.--none {
+  @apply text-red-300;
+}
+
+.FindBar__toggle {
+  @apply w-7 h-7 flex items-center justify-center rounded-md text-gray-400 border border-transparent shrink-0 cursor-pointer transition-colors;
+}
+
+.FindBar__toggle:hover {
+  @apply bg-white/10 text-gray-200;
+}
+
+.FindBar__toggle.--active {
+  @apply bg-blue-500/30 text-blue-200 border-blue-400/40;
+}
+
+.FindBar__hint {
+  @apply px-3 pb-2 text-[11px] text-gray-500;
+}
+
+.FindBar__hint.--error {
+  @apply text-red-300 truncate;
+}

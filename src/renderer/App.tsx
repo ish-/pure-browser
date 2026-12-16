@@ -4,6 +4,7 @@ import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import { History } from './components/History/History';
 import { Extensions } from './components/Extensions/Extensions';
+import { FindBar } from './components/FindBar/FindBar';
 import './App.css';
 
 export function App() {
@@ -12,11 +13,15 @@ export function App() {
   const [omnibarIntent, setOmnibarIntent] = createSignal<'new-tab' | 'current-tab'>('new-tab');
   const [tabSwitcherIntent, setTabSwitcherIntent] = createSignal<'search' | 'navigate'>('search');
   const [tabs, setTabs] = createSignal<Tab[]>([]);
+  /** Bumped on every Cmd+F so an already open find bar refocuses. */
+  const [findOpenCount, setFindOpenCount] = createSignal(0);
 
   onMount(() => {
     // Listen for mode changes from Main Process
     if (window.browserAPI) {
       window.browserAPI.onModeChanged((newMode: UiMode, payload?: any) => {
+        // Before setMode, so a freshly mounted FindBar sees the new count once.
+        if (newMode === 'find') setFindOpenCount((c) => c + 1);
         setMode(newMode);
         if (newMode === 'omnibar' && payload) {
           if (typeof payload.url === 'string') {
@@ -85,6 +90,12 @@ export function App() {
       <Show when={mode() === 'extensions'}>
         <div class="fixed inset-0 pointer-events-none">
           <Extensions />
+        </div>
+      </Show>
+
+      <Show when={mode() === 'find'}>
+        <div class="fixed inset-0 pointer-events-none">
+          <FindBar openCount={findOpenCount()} />
         </div>
       </Show>
 

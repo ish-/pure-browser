@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions';
+import type { FindOptions, FindResult } from '../main/findInPage';
+
+export type { FindOptions, FindResult };
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 export interface ExtensionInfo {
   id: string;
@@ -90,6 +93,11 @@ contextBridge.exposeInMainWorld('browserAPI', {
   extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) =>
     ipcRenderer.send('extensions:open-popup', extensionId, popupPath, anchorRect, alignment),
   extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
+
+  // Find in page (the bar is the 'find' overlay mode; the engine runs in the active tab)
+  findQuery: (query: string, opts: FindOptions): Promise<FindResult> => ipcRenderer.invoke('find:query', query, opts),
+  findStep: (direction: 1 | -1): Promise<FindResult> => ipcRenderer.invoke('find:step', direction),
+  findActivate: (): Promise<void> => ipcRenderer.invoke('find:activate'),
 });
 
 // Add TypeScript definition for window
@@ -124,6 +132,10 @@ declare global {
       extensionsList: () => Promise<ExtensionInfo[]>;
       extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) => void;
       extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
+      // Find in page
+      findQuery: (query: string, opts: FindOptions) => Promise<FindResult>;
+      findStep: (direction: 1 | -1) => Promise<FindResult>;
+      findActivate: () => Promise<void>;
     };
     /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */
     browserAction?: {

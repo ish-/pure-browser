@@ -5,6 +5,7 @@ import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
+import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -307,7 +308,18 @@ function setupMenu() {
               { role: 'delete' },
               { type: 'separator' },
               { role: 'selectAll' }
-            ] as MenuItemConstructorOptions[])
+            ] as MenuItemConstructorOptions[]),
+        { type: 'separator' },
+        {
+          // Toggles (Cmd/Ctrl+Alt+R regex, Cmd/Ctrl+Alt+C case) and Cmd/Ctrl+Enter (click)
+          // are handled by the find bar itself, see FindBar.tsx.
+          label: 'Find…',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => {
+            const win = BrowserWindow.getFocusedWindow();
+            if (win) windowManagers.get(win.id)?.showFind();
+          }
+        }
       ]
     },
     {
@@ -578,6 +590,22 @@ ipcMain.on('hide-ui', (event) => {
 ipcMain.on('navigate-active-tab', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.navigateActiveTab(url);
+});
+
+// Find-in-page IPC Handlers
+ipcMain.handle('find:query', (event, query: string, opts: FindOptions) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return (win && windowManagers.get(win.id)?.findQuery(String(query ?? ''), opts ?? { regex: false, caseSensitive: false })) || EMPTY_FIND_RESULT;
+});
+
+ipcMain.handle('find:step', (event, direction: 1 | -1) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return (win && windowManagers.get(win.id)?.findStep(direction)) || EMPTY_FIND_RESULT;
+});
+
+ipcMain.handle('find:activate', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) await windowManagers.get(win.id)?.findActivate();
 });
 
 // History IPC Handlers
