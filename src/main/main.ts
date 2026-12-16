@@ -477,8 +477,8 @@ function createWindow(initialState?: WindowState) {
   
   registerContextMenu(uiView.webContents);
   
-  uiView.webContents.on('console-message', (_event, _level, message, line, _sourceId) => {
-    console.log(`[UI Renderer] ${message} (line ${line})`);
+  uiView.webContents.on('console-message', ({ message, lineNumber }) => {
+    console.log(`[UI Renderer] ${message} (line ${lineNumber})`);
   });
 
   const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, () => browserSettings, initialState);

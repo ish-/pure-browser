@@ -1,4 +1,4 @@
-import { Menu, WebContents, MenuItemConstructorOptions } from 'electron';
+import { Menu, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
 
 export interface ContextMenuLinkHandlers {
   openInNewTab?: (url: string) => void;
@@ -23,8 +23,8 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
         {
           label: 'Copy Link Address',
           click: () => {
-            const { clipboard } = require('electron');
-            clipboard.writeText(params.linkURL);
+            // Electron 44+: clipboard.writeText returns a Promise
+            clipboard.writeText(params.linkURL).catch((err) => console.error('[contextMenu] copy failed:', err));
           }
         },
         { type: 'separator' }
