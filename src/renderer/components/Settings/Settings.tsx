@@ -304,11 +304,11 @@ export function Settings() {
     <div class="Settings__section">
       <h3 class="Settings__section-title">Privacy & Security</h3>
 
-      <Row label="Send &quot;Do Not Track&quot; request" desc="Ask websites not to track you">
+      <Row label="Send &quot;Do Not Track&quot; request" desc="Ask websites not to track you. While on, extensions cannot block requests">
         <Toggle value={settings().doNotTrack} onChange={v => update('doNotTrack', v)} />
       </Row>
 
-      <Row label="Block third-party cookies" desc="Prevent cross-site tracking cookies">
+      <Row label="Block third-party cookies" desc="Prevent cross-site tracking cookies. While on, extensions cannot block requests">
         <Toggle
           value={settings().blockThirdPartyCookies}
           onChange={v => update('blockThirdPartyCookies', v)}
@@ -326,7 +326,7 @@ export function Settings() {
           <Toggle value={settings().enableJavascript} onChange={v => update('enableJavascript', v)} />
         </Row>
 
-        <Row label="Load images" desc="Display images on web pages">
+        <Row label="Load images" desc="Display images on web pages. While off, extensions cannot block requests">
           <Toggle value={settings().enableImages} onChange={v => update('enableImages', v)} />
         </Row>
 

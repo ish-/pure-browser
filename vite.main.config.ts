@@ -23,7 +23,12 @@ export default defineConfig({
         'child_process',
         'crypto',
         'os',
-        'better-sqlite3'
+        'better-sqlite3',
+        // Resolved from node_modules at runtime: both locate their own
+        // session preload scripts via require.resolve.
+        'electron-chrome-extensions',
+        'electron-chrome-web-store',
+        /^node:/
       ]
     }
   }

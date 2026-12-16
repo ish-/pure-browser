@@ -2,6 +2,7 @@ import { WebContentsView, BrowserWindow } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
+import { trackTab, markActiveTab } from './extensions';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -21,6 +22,8 @@ export interface TabManagerState {
   activeTabId: string | null;
 }
 
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions';
+
 const isDev = process.env.NODE_ENV !== 'production';
 
 export class TabManager {
@@ -31,7 +34,7 @@ export class TabManager {
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
   private tabCounter = 0;
-  public currentMode: 'hidden' | 'omnibar' | 'tab-switcher' | 'history' = 'hidden';
+  public currentMode: UiMode = 'hidden';
   private onStateChange: () => void;
   private historyManager: HistoryManager;
   private getSettings: () => Record<string, any>;
@@ -222,6 +225,7 @@ export class TabManager {
     tab.view = view;
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
+    trackTab(view.webContents, this.mainWindow);
   }
 
   /**
@@ -229,11 +233,10 @@ export class TabManager {
    * @param afterCurrent If true, insert after the current tab in open order (for links).
    *                     If false, append to end (for Cmd+T / omnibar new-tab).
    */
-  public openTab(url: string, afterCurrent: boolean = false) {
+  public openTab(url: string, afterCurrent: boolean = false): string {
     // Intercept internal browser:// URLs
     if (this.isInternalUrl(url)) {
-      this.openInternalPage(url);
-      return;
+      return this.openInternalPage(url);
     }
 
     const finalUrl = url.includes('://') ? url : `https://${url}`;
@@ -273,6 +276,7 @@ export class TabManager {
     }
     this.broadcastTabsUpdate();
     this.onStateChange();
+    return id;
   }
 
   /**
@@ -280,7 +284,7 @@ export class TabManager {
    * Always inserts after the current tab in open order.
    * Inserts at position 1 in switch history (behind current).
    */
-  public openTabInBackground(url: string) {
+  public openTabInBackground(url: string): string {
     const finalUrl = url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
@@ -322,6 +326,7 @@ export class TabManager {
 
     this.broadcastTabsUpdate();
     this.onStateChange();
+    return id;
   }
 
   public navigateActiveTab(url: string) {
@@ -449,6 +454,7 @@ export class TabManager {
     
     // Focus it
     targetTab.view!.webContents.focus();
+    markActiveTab(targetTab.view!.webContents);
     
     // Hide UI now that we switched
     this.hideUi();
@@ -456,40 +462,46 @@ export class TabManager {
   }
 
   public closeCurrentTab() {
-     if (!this.activeTabId) return;
-     
-     const closingId = this.activeTabId;
-     const currentTab = this.tabs.get(closingId);
-     if (currentTab) {
-         if (currentTab.view) {
-             try {
-                 this.mainWindow.contentView.removeChildView(currentTab.view);
-             } catch(e) {}
-             /* @ts-ignore */
-             currentTab.view.webContents.destroy?.(); 
-         }
-         this.tabs.delete(closingId);
-     }
+    if (this.activeTabId) this.closeTab(this.activeTabId);
+  }
 
-     // Remove from both lists
-     this.openOrder = this.openOrder.filter(id => id !== closingId);
-     this.switchHistory = this.switchHistory.filter(id => id !== closingId);
-     this.activeTabId = null;
-     
-     // Switch to previous tab in MRU history
-     if (this.switchHistory.length > 0) {
-         this.switchToTab(this.switchHistory[0]);
-     } else {
-         // No tabs left
-         const settings = this.getSettings();
-         if (settings.closeWindowWithLastTab) {
-           this.mainWindow.close();
-         } else {
-           this.broadcastTabsUpdate();
-           this.showHome();
-         }
-     }
-     this.onStateChange();
+  /**
+   * Close any tab. State is updated before the view is destroyed, so the
+   * extensions library's 'destroyed' → removeTab echo finds nothing to close.
+   */
+  public closeTab(id: string) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const wasActive = id === this.activeTabId;
+
+    this.tabs.delete(id);
+    this.openOrder = this.openOrder.filter(tid => tid !== id);
+    this.switchHistory = this.switchHistory.filter(tid => tid !== id);
+    if (wasActive) this.activeTabId = null;
+
+    if (tab.view) {
+      try {
+        this.mainWindow.contentView.removeChildView(tab.view);
+      } catch (e) {}
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    }
+
+    if (!wasActive) {
+      this.broadcastTabsUpdate();
+    } else if (this.switchHistory.length > 0) {
+      // Switch to previous tab in MRU history
+      this.switchToTab(this.switchHistory[0]);
+    } else {
+      // No tabs left
+      const settings = this.getSettings();
+      if (settings.closeWindowWithLastTab) {
+        this.mainWindow.close();
+      } else {
+        this.broadcastTabsUpdate();
+        this.showHome();
+      }
+    }
+    this.onStateChange();
   }
 
   public showOmnibar(intent: 'new-tab' | 'current-tab' = 'new-tab') {
@@ -515,13 +527,17 @@ export class TabManager {
       this.setUiMode('history');
   }
 
+  public showExtensions() {
+      this.setUiMode('extensions');
+  }
+
   /** Open an internal browser:// page as a tab (reuse existing if found) */
-  private openInternalPage(url: string) {
+  private openInternalPage(url: string): string {
     // Find existing tab with this URL
     for (const [id, tab] of this.tabs.entries()) {
       if (tab.url === url) {
         this.switchToTab(id);
-        return;
+        return id;
       }
     }
     // Create new tab
@@ -533,6 +549,7 @@ export class TabManager {
     this.switchToTab(id);
     this.broadcastTabsUpdate();
     this.onStateChange();
+    return id;
   }
 
   public showHome() {
@@ -556,7 +573,7 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: 'hidden' | 'omnibar' | 'tab-switcher' | 'history', intent?: string) {
+  private setUiMode(mode: UiMode, intent?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
       
       this.currentMode = mode;
@@ -661,6 +678,31 @@ export class TabManager {
       }
     }
     return { canGoBack: false, canGoForward: false };
+  }
+
+  private findTabIdByWebContentsId(wcId: number): string | undefined {
+    for (const [id, tab] of this.tabs.entries()) {
+      if (tab.view?.webContents.id === wcId) return id;
+    }
+    return undefined;
+  }
+
+  /** chrome.tabs.create: open a tab and return its (already created) webContents. */
+  public openTabForExtension(url: string, active: boolean): Electron.WebContents | undefined {
+    const id = this.isInternalUrl(url) || active ? this.openTab(url, true) : this.openTabInBackground(url);
+    return this.tabs.get(id)?.view?.webContents;
+  }
+
+  /** chrome.tabs.update({ active: true }) */
+  public switchToTabByWebContentsId(wcId: number) {
+    const id = this.findTabIdByWebContentsId(wcId);
+    if (id && id !== this.activeTabId) this.switchToTab(id);
+  }
+
+  /** chrome.tabs.remove, and the library noticing a destroyed tab. */
+  public closeTabByWebContentsId(wcId: number) {
+    const id = this.findTabIdByWebContentsId(wcId);
+    if (id) this.closeTab(id);
   }
 
   /** Send a message to the UI view of this window. */

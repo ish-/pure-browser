@@ -3,6 +3,7 @@ import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import { History } from './components/History/History';
+import { Extensions } from './components/Extensions/Extensions';
 import './App.css';
 
 export function App() {
@@ -78,6 +79,12 @@ export function App() {
       <Show when={mode() === 'tab-switcher'}>
         <div class="fixed inset-0 pointer-events-none">
           <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} />
+        </div>
+      </Show>
+
+      <Show when={mode() === 'extensions'}>
+        <div class="fixed inset-0 pointer-events-none">
+          <Extensions />
         </div>
       </Show>
 

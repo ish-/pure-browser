@@ -1,6 +1,41 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions';
+
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  version: string;
+  hasAction: boolean;
+}
+
+/** One extension action as reported by electron-chrome-extensions (`browserAction.getState`). */
+export interface ExtensionActionState {
+  id: string;
+  title?: string;
+  popup?: string;
+  text?: string;
+  color?: string;
+  iconModified?: number;
+  tabs: Record<string, { title?: string; popup?: string; text?: string; color?: string; iconModified?: number }>;
+}
+
+export interface BrowserActionState {
+  activeTabId?: number;
+  actions: ExtensionActionState[];
+}
+
+export interface BrowserActionActivateDetails {
+  eventType: 'click' | 'contextmenu';
+  extensionId: string;
+  tabId: number;
+  alignment?: string;
+  anchorRect: { x: number; y: number; width: number; height: number };
+}
+
+// Exposes window.browserAction (extension actions, popups, badges) to the main world.
+injectBrowserAction();
 
 export interface HistoryEntry {
   id: string;
@@ -48,6 +83,11 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.on('settings:download-path-chosen', (_event, p) => callback(p));
   },
   getSearchUrlTemplate: (): Promise<string> => ipcRenderer.invoke('settings:search-url-template'),
+
+  // Extensions APIs
+  showExtensions: () => ipcRenderer.send('show-extensions'),
+  extensionsList: (): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:list'),
+  extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
 });
 
 // Add TypeScript definition for window
@@ -77,6 +117,19 @@ declare global {
       settingsChooseDownloadPath: () => void;
       onDownloadPathChosen: (callback: (path: string) => void) => void;
       getSearchUrlTemplate: () => Promise<string>;
+      // Extensions
+      showExtensions: () => void;
+      extensionsList: () => Promise<ExtensionInfo[]>;
+      extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
+    };
+    /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */
+    browserAction?: {
+      getState: (partition: string) => Promise<BrowserActionState>;
+      activate: (partition: string, details: BrowserActionActivateDetails) => Promise<void>;
+      addEventListener: (name: 'update', listener: (state: BrowserActionState) => void) => void;
+      removeEventListener: (name: 'update', listener: (state: BrowserActionState) => void) => void;
+      addObserver: (partition: string) => void;
+      removeObserver: (partition: string) => void;
     };
   }
 }

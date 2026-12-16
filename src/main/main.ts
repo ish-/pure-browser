@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
+import { setupExtensions, listExtensions, removeExtension } from './extensions';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -80,44 +81,51 @@ function getSearchUrlTemplate(): string {
 }
 
 /* ────── Web-request handlers (DNT, third-party cookie blocking, image blocking) ────── */
-function setupWebRequestHandlers() {
-  const ses = session.defaultSession;
+// Any session.webRequest listener makes Electron route requests through its own
+// proxy instead of the extensions one, which silently disables chrome.webRequest
+// and declarativeNetRequest for every extension (electron/electron#55700).
+// So each listener is registered only while the setting that needs it is on.
+const WEB_REQUEST_SETTINGS = ['doNotTrack', 'blockThirdPartyCookies', 'enableImages'];
 
-  // Single onBeforeSendHeaders handler – reads live settings
-  ses.webRequest.onBeforeSendHeaders((details, callback) => {
-    const headers = { ...details.requestHeaders };
-    if (browserSettings.doNotTrack) {
-      headers['DNT'] = '1';
-      headers['Sec-GPC'] = '1';
-    }
-    callback({ requestHeaders: headers });
-  });
+function addPrivacyHeaders(
+  details: Electron.OnBeforeSendHeadersListenerDetails,
+  callback: (response: Electron.BeforeSendResponse) => void
+) {
+  callback({ requestHeaders: { ...details.requestHeaders, DNT: '1', 'Sec-GPC': '1' } });
+}
 
-  // Single onHeadersReceived handler – block third-party cookies
-  ses.webRequest.onHeadersReceived((details, callback) => {
-    const responseHeaders = { ...details.responseHeaders };
-    if (browserSettings.blockThirdPartyCookies && details.referrer) {
-      try {
-        const reqHost = new URL(details.url).hostname;
-        const refHost = new URL(details.referrer).hostname;
-        // Consider same root domain as first-party
-        if (reqHost !== refHost && !reqHost.endsWith(`.${refHost}`) && !refHost.endsWith(`.${reqHost}`)) {
-          delete responseHeaders['set-cookie'];
-          delete responseHeaders['Set-Cookie'];
-        }
-      } catch { /* ignore malformed URLs */ }
-    }
-    callback({ responseHeaders });
-  });
+function stripThirdPartyCookies(
+  details: Electron.OnHeadersReceivedListenerDetails,
+  callback: (response: Electron.HeadersReceivedResponse) => void
+) {
+  const responseHeaders = { ...details.responseHeaders };
+  if (details.referrer) {
+    try {
+      const reqHost = new URL(details.url).hostname;
+      const refHost = new URL(details.referrer).hostname;
+      // Consider same root domain as first-party
+      if (reqHost !== refHost && !reqHost.endsWith(`.${refHost}`) && !refHost.endsWith(`.${reqHost}`)) {
+        delete responseHeaders['set-cookie'];
+        delete responseHeaders['Set-Cookie'];
+      }
+    } catch { /* ignore malformed URLs */ }
+  }
+  callback({ responseHeaders });
+}
 
-  // Image blocking
-  ses.webRequest.onBeforeRequest((details, callback) => {
-    if (browserSettings.enableImages === false && details.resourceType === 'image') {
-      callback({ cancel: true });
-      return;
-    }
-    callback({});
-  });
+function blockImages(
+  details: Electron.OnBeforeRequestListenerDetails,
+  callback: (response: Electron.CallbackResponse) => void
+) {
+  callback({ cancel: details.resourceType === 'image' });
+}
+
+/** (Re)register webRequest listeners to match the current settings. Affects pages loaded afterwards. */
+function syncWebRequestHandlers() {
+  const { webRequest } = session.defaultSession;
+  webRequest.onBeforeSendHeaders(browserSettings.doNotTrack ? addPrivacyHeaders : null);
+  webRequest.onHeadersReceived(browserSettings.blockThirdPartyCookies ? stripThirdPartyCookies : null);
+  webRequest.onBeforeRequest(browserSettings.enableImages === false ? blockImages : null);
 }
 
 /* ────── Download handler ────── */
@@ -334,6 +342,14 @@ function setupMenu() {
             }
           },
           {
+            label: 'Extensions',
+            accelerator: 'CmdOrCtrl+Shift+E',
+            click: () => {
+                const win = BrowserWindow.getFocusedWindow();
+                if (win) windowManagers.get(win.id)?.showExtensions();
+            }
+          },
+          {
             label: 'Settings',
             accelerator: 'CmdOrCtrl+,',
             click: () => {
@@ -515,6 +531,25 @@ function createWindow(initialState?: WindowState) {
   return mainWindow;
 }
 
+/** Open a window with the given URLs as tabs (used by chrome.windows.create). */
+function createWindowWithUrls(urls: string[], bounds: Partial<Electron.Rectangle> = {}) {
+  if (urls.length === 0) return createWindow();
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const tabs = urls.map((url, i) => ({ id: `tab-${i}`, url, title: url }));
+  return createWindow({
+    tabs,
+    openOrder: tabs.map(t => t.id),
+    switchHistory: tabs.map(t => t.id),
+    activeTabId: tabs[0].id,
+    bounds: {
+      x: bounds.x ?? Math.floor(width * 0.1),
+      y: bounds.y ?? Math.floor(height * 0.1),
+      width: bounds.width ?? Math.floor(width * 0.8),
+      height: bounds.height ?? Math.floor(height * 0.8),
+    },
+  });
+}
+
 // Global IPC Handlers
 ipcMain.on('open-url', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -585,12 +620,26 @@ ipcMain.on('settings:set', (_event, key: string, value: any) => {
       manager.setAllTabsZoom(value / 100);
     }
   }
-  // Other settings (DNT, cookies, images) are read live by webRequest handlers
+  if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
 });
 
 ipcMain.on('settings:reset', () => {
   browserSettings = { ...DEFAULT_SETTINGS };
   saveSettings(browserSettings);
+  syncWebRequestHandlers();
+});
+
+// Extensions IPC Handlers
+ipcMain.on('show-extensions', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.showExtensions();
+});
+
+ipcMain.handle('extensions:list', () => listExtensions());
+
+ipcMain.handle('extensions:remove', async (_event, id: string) => {
+  await removeExtension(id);
+  return listExtensions();
 });
 
 ipcMain.on('settings:clear-browsing-data', async () => {
@@ -681,8 +730,18 @@ function loadSession() {
 
 app.whenReady().then(async () => {
   setupMenu();
-  setupWebRequestHandlers();
+  syncWebRequestHandlers();
   setupDownloadHandler();
+
+  // Load extensions before any tab exists, so content scripts reach restored tabs
+  try {
+    await setupExtensions({
+      getManager: (win) => windowManagers.get(win.id),
+      createWindow: createWindowWithUrls,
+    });
+  } catch (err) {
+    console.error('[Main] Extension support failed to start:', err);
+  }
 
   // Restore session cookies saved from the previous run
   await restoreSessionCookies();

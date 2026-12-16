@@ -13,7 +13,8 @@ export default defineConfig({
     lib: {
       entry: {
         'preload-ui': resolve(__dirname, 'src/preload/preload-ui.ts'),
-        'preload-tab': resolve(__dirname, 'src/preload/preload-tab.ts')
+        'preload-tab': resolve(__dirname, 'src/preload/preload-tab.ts'),
+        'preload-extension-compat': resolve(__dirname, 'src/preload/preload-extension-compat.ts')
       },
       formats: ['cjs']
     },

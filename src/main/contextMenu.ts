@@ -1,4 +1,5 @@
-import { Menu, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
+import { Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
+import { getExtensionContextMenuItems } from './extensions';
 
 export interface ContextMenuLinkHandlers {
   openInNewTab?: (url: string) => void;
@@ -7,7 +8,7 @@ export interface ContextMenuLinkHandlers {
 
 export function registerContextMenu(webContents: WebContents, linkHandlers?: ContextMenuLinkHandlers) {
   webContents.on('context-menu', (_event, params) => {
-    const template: MenuItemConstructorOptions[] = [];
+    const template: Array<MenuItemConstructorOptions | MenuItem> = [];
 
     // Link-specific items
     if (params.linkURL && linkHandlers) {
@@ -47,6 +48,15 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
         }
       },
       { type: 'separator' },
+    );
+
+    // chrome.contextMenus items registered by extensions (tabs only)
+    if (linkHandlers) {
+      const extensionItems = getExtensionContextMenuItems(webContents, params);
+      if (extensionItems.length > 0) template.push(...extensionItems, { type: 'separator' });
+    }
+
+    template.push(
       {
         label: 'Inspect Element',
         click: () => {
