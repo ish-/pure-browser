@@ -3,7 +3,7 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
-import { titleBarInset } from './windowControls';
+import { setTitleBarInfo, titleBarInset } from './windowControls';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -101,6 +101,17 @@ export class TabManager {
       const { width, height } = this.mainWindow.getContentBounds();
       const top = titleBarInset(this.mainWindow);
       return { x: 0, y: top, width, height: Math.max(0, height - top) };
+  }
+
+  /** Show the active tab's URL in the title bar strip, with a spinner while it loads. */
+  private updateTitleBar() {
+      const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+      const wc = tab?.view?.webContents;
+      setTitleBarInfo(this.mainWindow, {
+          url: tab?.url ?? '',
+          // browser:// pages get no load listeners (initTabView), so they never spin.
+          loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
+      });
   }
 
   public updateBounds() {
@@ -221,6 +232,13 @@ export class TabManager {
           this.historyManager.addVisit(url, t.title);
         }
       });
+
+      // After the handlers above, which update tab.url first.
+      const refreshTitleBar = () => { if (id === this.activeTabId) this.updateTitleBar(); };
+      view.webContents.on('did-start-loading', refreshTitleBar);
+      view.webContents.on('did-stop-loading', refreshTitleBar);
+      view.webContents.on('did-navigate', refreshTitleBar);
+      view.webContents.on('did-navigate-in-page', refreshTitleBar);
 
       // Apply page zoom setting to new tab
       if (settings.pageZoom && settings.pageZoom !== 100) {
@@ -451,6 +469,7 @@ export class TabManager {
     }
 
     this.activeTabId = id;
+    this.updateTitleBar();
 
     // Update switch history: move to front (MRU)
     this.switchHistory = [id, ...this.switchHistory.filter(tid => tid !== id)];
