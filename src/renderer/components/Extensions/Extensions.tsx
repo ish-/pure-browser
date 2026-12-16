@@ -65,19 +65,23 @@ export function Extensions() {
       window.browserAPI?.openUrl(CHROME_WEB_STORE_URL);
       return;
     }
-    if (!row.ext.hasAction || !window.browserAction) return;
-    // Open the popup where the palette is: its top-left corner, below the anchor.
-    const rect = rootRef?.getBoundingClientRect();
-    window.browserAction.activate(PARTITION, {
+    if (!row.ext.hasAction) return;
+    const popup = tabValue(row.action, 'popup');
+    if (popup) {
+      // A window that opens where the palette is: below its top-left corner.
+      const rect = rootRef?.getBoundingClientRect();
+      const anchorRect = { x: rect?.left ?? 0, y: (rect?.top ?? 0) - 5, width: 0, height: 0 };
+      window.browserAPI?.extensionsOpenPopup(row.ext.id, popup, anchorRect, 'bottom right');
+      return;
+    }
+    // No popup: the click goes to chrome.action.onClicked.
+    window.browserAction?.activate(PARTITION, {
       eventType: 'click',
       extensionId: row.ext.id,
       tabId: actionState().activeTabId ?? -1,
-      alignment: 'bottom right',
-      anchorRect: { x: rect?.left ?? 0, y: (rect?.top ?? 0) - 5, width: 0, height: 0 },
+      anchorRect: { x: 0, y: 0, width: 0, height: 0 },
     });
-    // With a popup, main hides the overlay once it is created. Without one the
-    // click went to chrome.action.onClicked and there is nothing more to show.
-    if (!tabValue(row.action, 'popup')) window.browserAPI?.hideUi();
+    window.browserAPI?.hideUi();
   };
 
   const remove = async (row: Row) => {

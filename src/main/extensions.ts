@@ -2,6 +2,7 @@ import { BaseWindow, BrowserWindow, dialog, session } from 'electron';
 import * as path from 'path';
 import { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import { installChromeWebStore, uninstallExtension } from 'electron-chrome-web-store';
+import { openExtensionPopup, type PopupAnchorRect } from './extensionPopup';
 import type { TabManager } from './TabManager';
 
 /**
@@ -25,6 +26,14 @@ export interface ExtensionInfo {
   version: string;
   /** Has a toolbar action (MV3 `action` / MV2 `browser_action`). */
   hasAction: boolean;
+}
+
+/** The parts of the library's (unexported) PopupView we use. */
+interface LibraryPopup {
+  browserWindow?: BrowserWindow;
+  parent?: BaseWindow;
+  extensionId: string;
+  destroy(): void;
 }
 
 export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/';
@@ -121,9 +130,26 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
     ses.registerPreloadScript({ id: `pure-browser-webext-compat-${type}`, type, filePath: compatPreload });
   }
 
-  // The popup is its own child window; get the overlay out of its way.
-  extensions.on('browser-action-popup-created', (popup: { parent?: BaseWindow }) => {
-    if (popup.parent) host.getManager(popup.parent)?.hideUi();
+  // chrome.action.openPopup() from an extension makes the library create its own
+  // popup: frameless, unmovable, closing on blur. Keep it invisible, take its URL
+  // as soon as the page commits (the library shows it on the first layout, which
+  // comes later) and reopen it as a regular window. The overlay does not go
+  // through here: it calls openPopupWindow directly, so the page loads once.
+  // The library then logs ERR_FAILED for the load we cut short; that is expected.
+  extensions.on('browser-action-popup-created', (popup: LibraryPopup) => {
+    const libraryWindow = popup.browserWindow;
+    const parent = popup.parent ? BrowserWindow.fromId(popup.parent.id) : null;
+    if (!libraryWindow || !parent) return;
+    libraryWindow.setOpacity(0);
+    libraryWindow.webContents.once('did-navigate', (_event, url) => {
+      // Not from inside this webContents' own event.
+      setImmediate(() => {
+        popup.destroy();
+        if (parent.isDestroyed()) return;
+        host.getManager(parent)?.hideUi();
+        openExtensionPopup({ parent, extensionId: popup.extensionId, url });
+      });
+    });
   });
 
   try {
@@ -137,6 +163,33 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
 
   const loaded = ses.extensions.getAllExtensions();
   console.log(`[Extensions] Loaded ${loaded.length}: ${loaded.map((e) => `${e.name} ${e.version}`).join(', ') || '—'}`);
+}
+
+/**
+ * Open an extension's action popup as a window (overlay → Enter).
+ * `popupPath` is the action's popup for the active tab, as browserAction state
+ * reports it; resolved like the library's getPopupUrl, and only ever to a page
+ * of that same extension.
+ */
+export function openPopupWindow(
+  parent: BrowserWindow,
+  extensionId: string,
+  popupPath: string,
+  anchorRect?: PopupAnchorRect,
+  alignment?: string,
+): boolean {
+  if (!session.defaultSession.extensions.getExtension(extensionId)) return false;
+  const origin = `chrome-extension://${extensionId}`;
+  let url: URL;
+  try {
+    url = new URL(popupPath, `${origin}/`);
+  } catch {
+    return false;
+  }
+  // URL.origin is "null" for non-special schemes, so compare the parts.
+  if (url.protocol !== 'chrome-extension:' || url.host !== extensionId) return false;
+  openExtensionPopup({ parent, extensionId, url: url.href, anchorRect, alignment });
+  return true;
 }
 
 /** Make a tab's webContents visible to chrome.tabs / chrome.windows. */

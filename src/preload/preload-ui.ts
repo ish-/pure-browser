@@ -87,6 +87,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   // Extensions APIs
   showExtensions: () => ipcRenderer.send('show-extensions'),
   extensionsList: (): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:list'),
+  extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) =>
+    ipcRenderer.send('extensions:open-popup', extensionId, popupPath, anchorRect, alignment),
   extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
 });
 
@@ -120,6 +122,7 @@ declare global {
       // Extensions
       showExtensions: () => void;
       extensionsList: () => Promise<ExtensionInfo[]>;
+      extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) => void;
       extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
     };
     /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */

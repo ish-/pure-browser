@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
-import { setupExtensions, listExtensions, removeExtension } from './extensions';
+import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -269,7 +269,11 @@ function setupMenu() {
           accelerator: 'CmdOrCtrl+W',
           click: () => {
             const win = BrowserWindow.getFocusedWindow();
-            if (win) windowManagers.get(win.id)?.closeCurrentTab();
+            if (!win) return;
+            const manager = windowManagers.get(win.id);
+            // Browser windows close a tab; other windows (extension popups) close themselves.
+            if (manager) manager.closeCurrentTab();
+            else win.close();
           }
         },
         { type: 'separator' },
@@ -636,6 +640,16 @@ ipcMain.on('show-extensions', (event) => {
 });
 
 ipcMain.handle('extensions:list', () => listExtensions());
+
+ipcMain.on('extensions:open-popup', (event, extensionId: string, popupPath: string, anchorRect?: Electron.Rectangle, alignment?: string) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win) return;
+  // Hide the overlay first: showing the popup then gives it focus.
+  windowManagers.get(win.id)?.hideUi();
+  if (!openPopupWindow(win, extensionId, popupPath, anchorRect, alignment)) {
+    console.error(`[Extensions] refused popup ${popupPath} for ${extensionId}`);
+  }
+});
 
 ipcMain.handle('extensions:remove', async (_event, id: string) => {
   await removeExtension(id);
