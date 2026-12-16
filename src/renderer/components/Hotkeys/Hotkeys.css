@@ -1,0 +1,44 @@
+/* Shortcut cheat sheet on browser://home – muted, so the page stays calm */
+
+.Hotkeys {
+  @apply grid gap-x-12 gap-y-8 w-full max-w-5xl px-8;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+}
+
+.Hotkeys__group {
+  @apply flex flex-col gap-1.5;
+}
+
+.Hotkeys__title {
+  @apply mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400;
+}
+
+.Hotkeys__row {
+  @apply flex items-center justify-between gap-4 text-[13px] leading-6;
+}
+
+.Hotkeys__label {
+  @apply text-slate-600;
+}
+
+.Hotkeys__keys {
+  @apply flex items-center gap-1 shrink-0;
+}
+
+.Hotkeys__combo {
+  @apply inline-flex gap-0.5;
+}
+
+.Hotkeys__key {
+  @apply inline-flex items-center justify-center min-w-[1.375rem] h-[1.375rem] px-1.5 rounded-md border border-slate-300/80 bg-white/70 text-[11px] font-medium text-slate-600;
+  font-family: inherit;
+  box-shadow: 0 1px 0 rgb(15 23 42 / 0.06);
+}
+
+.Hotkeys__sep {
+  @apply px-0.5 text-[11px] text-slate-300;
+}
+
+.Hotkeys__gesture {
+  @apply text-[11px] italic text-slate-400;
+}

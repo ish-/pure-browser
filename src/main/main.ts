@@ -231,6 +231,8 @@ async function restoreSessionCookies() {
   }
 }
 
+// The cheat sheet on browser://home lists these accelerators: keep
+// src/renderer/components/Hotkeys/hotkeyGroups.ts in sync when changing them.
 function setupMenu() {
   const template: MenuItemConstructorOptions[] = [
     ...(process.platform === 'darwin'
