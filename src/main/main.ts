@@ -605,6 +605,17 @@ ipcMain.on('close-current-tab', (event) => {
   if (win) windowManagers.get(win.id)?.closeCurrentTab();
 });
 
+// From the tab switcher: closing the active tab there keeps the switcher open.
+ipcMain.on('close-tab', (event, tabId) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.closeTab(String(tabId), true);
+});
+
+ipcMain.on('toggle-tab-mute', (event, tabId) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.toggleTabMute(String(tabId));
+});
+
 ipcMain.on('hide-ui', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.hideUi();

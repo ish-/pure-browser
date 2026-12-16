@@ -2,8 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 
 import type { FindOptions, FindResult } from '../main/findInPage';
+import type { TabInfo } from '../main/TabManager';
 
-export type { FindOptions, FindResult };
+export type { FindOptions, FindResult, TabInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 export interface ExtensionInfo {
@@ -53,7 +54,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => {
     ipcRenderer.on('update-ui-mode', (_event, mode, payload) => callback(mode, payload));
   },
-  onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => {
+  onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => {
     ipcRenderer.on('update-tabs', (_event, tabs) => callback(tabs));
   },
   onTabSwitcherAction: (callback: (action: 'next' | 'prev' | 'select') => void) => {
@@ -64,6 +65,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   navigateActiveTab: (url: string) => ipcRenderer.send('navigate-active-tab', url),
   switchTab: (tabId: string) => ipcRenderer.send('switch-tab', tabId),
   closeCurrentTab: () => ipcRenderer.send('close-current-tab'),
+  closeTab: (tabId: string) => ipcRenderer.send('close-tab', tabId),
+  toggleTabMute: (tabId: string) => ipcRenderer.send('toggle-tab-mute', tabId),
   hideUi: () => ipcRenderer.send('hide-ui'),
 
   // History APIs
@@ -108,12 +111,15 @@ declare global {
   interface Window {
     browserAPI: {
       onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => void;
-      onTabsUpdated: (callback: (tabs: { id: string, title: string, url: string }[]) => void) => void;
+      onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => void;
       onTabSwitcherAction?: (callback: (action: 'next' | 'prev' | 'select') => void) => void;
       openUrl: (url: string) => void;
       navigateActiveTab: (url: string) => void;
       switchTab: (tabId: string) => void;
       closeCurrentTab: () => void;
+      /** Close any tab; closing the active one keeps the overlay open. */
+      closeTab: (tabId: string) => void;
+      toggleTabMute: (tabId: string) => void;
       hideUi: () => void;
       // History
       historyGetAll: (startTime?: number, endTime?: number) => Promise<HistoryEntry[]>;

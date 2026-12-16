@@ -15,6 +15,17 @@ export interface TabData {
   title: string;
   view?: WebContentsView;
   navHistory: { entries: string[]; currentIndex: number };
+  /** Muted from the tab switcher. Kept here so a tab whose view is not created yet can be muted too. Not saved in the session. */
+  muted?: boolean;
+}
+
+/** What the tab switcher gets for each tab (`update-tabs`). */
+export interface TabInfo {
+  id: string;
+  title: string;
+  url: string;
+  audible: boolean;
+  muted: boolean;
 }
 
 export interface TabManagerState {
@@ -44,6 +55,8 @@ export class TabManager {
   private managedNavTabs: Set<string> = new Set();
   /** Tab whose page holds the current find session's highlights. */
   private findTarget: Electron.WebContents | null = null;
+  /** Order of the last list sent to the switcher, so updates while it is open keep that order. */
+  private tabsOrder: 'mru' | 'open' = 'mru';
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -253,6 +266,10 @@ export class TabManager {
       this.loadInternalPage(view, tab.url);
     }
 
+    if (tab.muted) view.webContents.setAudioMuted(true);
+    // Keeps the switcher's audio icon current while it is open.
+    view.webContents.on('audio-state-changed', () => this.broadcastTabsUpdate());
+
     tab.view = view;
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
@@ -453,12 +470,17 @@ export class TabManager {
     }
   }
 
-  public switchToTab(id: string) {
+  /**
+   * @param keepUi Leave the open overlay on top and focused instead of hiding it
+   *               (closing the active tab from the switcher keeps the switcher open).
+   */
+  public switchToTab(id: string, keepUi: boolean = false) {
     if (!this.tabs.has(id)) return;
+    keepUi = keepUi && this.currentMode !== 'hidden';
 
     // Already on this tab and view is live — just close the UI
     if (id === this.activeTabId && this.tabs.get(id)?.view) {
-      this.hideUi();
+      if (!keepUi) this.hideUi();
       return;
     }
     
@@ -483,12 +505,18 @@ export class TabManager {
     // Ensure bounds are correct after re-adding
     targetTab.view!.setBounds(this.viewBounds());
     
-    // Focus it
-    targetTab.view!.webContents.focus();
     markActiveTab(targetTab.view!.webContents);
-    
-    // Hide UI now that we switched
-    this.hideUi();
+
+    if (keepUi) {
+      // The tab view was just added above the overlay: put the overlay back on top.
+      try { this.mainWindow.contentView.removeChildView(this.uiView); } catch(e) {}
+      this.mainWindow.contentView.addChildView(this.uiView);
+      this.uiView.webContents.focus();
+    } else {
+      // Focus it and hide UI now that we switched
+      targetTab.view!.webContents.focus();
+      this.hideUi();
+    }
     this.onStateChange();
   }
 
@@ -499,8 +527,9 @@ export class TabManager {
   /**
    * Close any tab. State is updated before the view is destroyed, so the
    * extensions library's 'destroyed' → removeTab echo finds nothing to close.
+   * @param keepUi If the active tab is closed, switch to the next one without hiding the overlay.
    */
-  public closeTab(id: string) {
+  public closeTab(id: string, keepUi: boolean = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     const wasActive = id === this.activeTabId;
@@ -521,7 +550,8 @@ export class TabManager {
       this.broadcastTabsUpdate();
     } else if (this.switchHistory.length > 0) {
       // Switch to previous tab in MRU history
-      this.switchToTab(this.switchHistory[0]);
+      this.switchToTab(this.switchHistory[0], keepUi);
+      if (keepUi) this.broadcastTabsUpdate();
     } else {
       // No tabs left
       const settings = this.getSettings();
@@ -542,7 +572,8 @@ export class TabManager {
   public showTabSwitcher(intent: string = 'search') {
       if (this.tabs.size === 0) return;
       // 'search' (Cmd+E) shows tabs in open order; 'navigate' (Ctrl+Tab) shows MRU order
-      this.broadcastTabsUpdate(intent === 'search' ? 'open' : 'mru');
+      this.tabsOrder = intent === 'search' ? 'open' : 'mru';
+      this.broadcastTabsUpdate();
       this.setUiMode('tab-switcher', intent);
   }
 
@@ -689,15 +720,33 @@ export class TabManager {
       }
   }
 
-  public broadcastTabsUpdate(order: 'mru' | 'open' = 'mru') {
-      const ids = order === 'open' ? this.openOrder : this.switchHistory;
-      const simplifiedTabs = ids
+  /** Send the tab list to the switcher, in the order it was last opened with (see showTabSwitcher). */
+  public broadcastTabsUpdate() {
+      if (this.uiView.webContents.isDestroyed()) return;
+      const ids = this.tabsOrder === 'open' ? this.openOrder : this.switchHistory;
+      const simplifiedTabs: TabInfo[] = ids
           .filter(id => this.tabs.has(id))
           .map(id => {
               const t = this.tabs.get(id)!;
-              return { id: t.id, title: t.title, url: t.url };
+              const wc = t.view && !t.view.webContents.isDestroyed() ? t.view.webContents : undefined;
+              return {
+                  id: t.id,
+                  title: t.title,
+                  url: t.url,
+                  audible: wc?.isCurrentlyAudible() ?? false,
+                  muted: t.muted === true,
+              };
           });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
+  }
+
+  /** Mute or unmute a tab (also one whose view is not created yet: applied in initTabView). */
+  public toggleTabMute(id: string) {
+      const tab = this.tabs.get(id);
+      if (!tab) return;
+      tab.muted = !tab.muted;
+      if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.setAudioMuted(tab.muted);
+      this.broadcastTabsUpdate();
   }
 
   public getTabsCount() {

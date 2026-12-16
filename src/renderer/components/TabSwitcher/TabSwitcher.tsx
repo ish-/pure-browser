@@ -1,12 +1,20 @@
-import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
-import { Search, Globe } from 'lucide-solid';
+import { createSignal, onMount, onCleanup, createEffect, on } from 'solid-js';
+import { Search, Globe, X, Volume2, VolumeX } from 'lucide-solid';
 import Fuse from 'fuse.js';
+import type { TabInfo } from '@/preload/preload-ui';
 import './TabSwitcher.css';
 
-export interface Tab {
-  id: string;
-  title: string;
-  url: string;
+export type Tab = TabInfo;
+
+const fuseOptions = {
+  keys: ['title', 'url'],
+  threshold: 0.3, // Fuzzy match
+};
+
+function filterTabs(tabs: Tab[], query: string): Tab[] {
+  const q = query.trim();
+  if (!q) return tabs;
+  return new Fuse(tabs, fuseOptions).search(q).map(result => result.item);
 }
 
 export interface TabSwitcherProps {
@@ -21,8 +29,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
-  createEffect(() => {
-    const intent = props.intent || 'search';
+  // Tracks the intent only: a tab list update must not wipe the query.
+  createEffect(on(() => props.intent || 'search', (intent) => {
     setCurrentIntent(intent);
     // Reset selection and query whenever intent changes (e.g. Cmd+E pressed
     // while navigate mode is already open — tabs list and ordering both change)
@@ -30,7 +38,21 @@ export function TabSwitcher(props: TabSwitcherProps) {
     setSelectedIndex(intent === 'navigate' && props.tabs.length > 1 ? 1 : 0);
     // Focus the search input when switching to search mode
     if (intent === 'search') inputRef?.focus();
-  });
+  }));
+
+  // The list changed while open (a tab closed from here, a title or audio update):
+  // keep the same tab selected, or, if it is gone, the row that took its place.
+  createEffect(on(() => props.tabs, (tabs, prevTabs) => {
+    if (!prevTabs) return;
+    const index = selectedIndex();
+    const selectedId = filterTabs(prevTabs, searchQuery())[index]?.id;
+    const list = filterTabs(tabs, searchQuery());
+    const kept = list.findIndex(t => t.id === selectedId);
+    setSelectedIndex(kept !== -1 ? kept : Math.max(0, Math.min(index, list.length - 1)));
+  }, { defer: true }));
+
+  const closeTab = (tabId: string) => window.browserAPI?.closeTab(tabId);
+  const toggleMute = (tabId: string) => window.browserAPI?.toggleTabMute(tabId);
 
   onMount(() => {
     inputRef?.focus();
@@ -116,17 +138,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
     });
   });
 
-  const fuseOptions = {
-    keys: ['title', 'url'],
-    threshold: 0.3, // Fuzzy match
-  };
-
-  const filteredTabs = () => {
-    const q = searchQuery().trim();
-    if (!q) return props.tabs;
-    const fuse = new Fuse(props.tabs, fuseOptions);
-    return fuse.search(q).map(result => result.item);
-  };
+  const filteredTabs = () => filterTabs(props.tabs, searchQuery());
 
   // Scroll active item into view
   createEffect(() => {
@@ -169,6 +181,13 @@ export function TabSwitcher(props: TabSwitcherProps) {
               e.stopPropagation();
               if (window.browserAPI) window.browserAPI.switchTab(tab.id);
             }}
+            onAuxClick={(e) => {
+              // Middle click closes, as on a tab strip
+              if (e.button !== 1) return;
+              e.preventDefault();
+              e.stopPropagation();
+              closeTab(tab.id);
+            }}
           >
             <div class="TabSwitcher__item-icon">
                 {/* Fallback to Globe if we don't extract favicons yet */}
@@ -177,6 +196,33 @@ export function TabSwitcher(props: TabSwitcherProps) {
             <div class="TabSwitcher__item-content">
               <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
               <span class="TabSwitcher__item-url">{tab.url}</span>
+            </div>
+            <div class="TabSwitcher__item-actions">
+              {/* mousedown default would move focus off the search input */}
+              <button
+                type="button"
+                class={`TabSwitcher__item-action ${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
+                title={tab.muted ? 'Unmute tab' : 'Mute tab'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMute(tab.id);
+                }}
+              >
+                {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+              <button
+                type="button"
+                class="TabSwitcher__item-action"
+                title="Close tab"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
+              >
+                <X size={14} />
+              </button>
             </div>
           </li>
         ))}

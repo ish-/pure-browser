@@ -39,7 +39,29 @@
 }
 
 .TabSwitcher__item-content {
-  @apply flex flex-col overflow-hidden;
+  @apply flex flex-1 flex-col overflow-hidden;
+}
+
+.TabSwitcher__item-actions {
+  @apply flex items-center gap-1 shrink-0;
+}
+
+/* Mute and close: shown on row hover; mute stays visible while the tab plays or is muted */
+.TabSwitcher__item-action {
+  @apply flex items-center justify-center w-7 h-7 rounded-lg text-gray-400 opacity-0 transition-colors;
+}
+
+.TabSwitcher__item:hover .TabSwitcher__item-action,
+.TabSwitcher__item-action.--shown {
+  @apply opacity-100;
+}
+
+.TabSwitcher__item-action:hover {
+  @apply bg-white/10 text-white;
+}
+
+.TabSwitcher__item-action.--muted {
+  @apply text-red-400;
 }
 
 .TabSwitcher__item-title {
