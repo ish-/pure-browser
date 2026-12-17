@@ -46,6 +46,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.new': ({ manager }) => manager?.showOmnibar('new-tab'),
   // Browser windows close a tab; other windows (extension popups) close themselves.
   'tab.close': ({ win, manager }) => (manager ? manager.closeCurrentTab() : win?.close()),
+  'tab.reopenClosed': ({ manager }) => manager?.reopenClosedTab(),
   'tab.switch': ({ manager }) => manager?.showTabSwitcher('search'),
   'tab.search': ({ manager }) => manager?.showTabSwitcher('search'),
   'tab.next': ({ manager }) => manager?.handleTabNavigate('next'),

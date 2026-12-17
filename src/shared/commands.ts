@@ -27,6 +27,7 @@ export interface CommandSpec {
 export const COMMANDS = {
   'tab.new': { title: 'New Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+T' },
   'tab.close': { title: 'Close Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+W' },
+  'tab.reopenClosed': { title: 'Reopen Closed Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+Shift+T' },
   'tab.switch': { title: 'Switch Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+P' },
   'tab.search': { title: 'Search Tabs', category: 'Tabs', accelerator: 'CmdOrCtrl+E' },
   'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },

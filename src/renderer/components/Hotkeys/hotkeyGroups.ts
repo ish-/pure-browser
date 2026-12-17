@@ -50,6 +50,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: keysOf('tab.next', 'tab.previous'), label: 'Cycle recent tabs' },
       { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs' },
       { keys: keysOf('tab.close'), label: 'Close tab' },
+      { keys: keysOf('tab.reopenClosed'), label: 'Reopen closed tab' },
       { keys: keysOf('window.new'), label: 'New window' },
       { keys: keysOf('agent.shareTab'), label: 'Share the tab with AI agents (MCP), or stop' },
     ],

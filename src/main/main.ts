@@ -284,6 +284,7 @@ function setupMenu() {
         cmd('window.new'),
         cmd('tab.new'),
         cmd('tab.close'),
+        cmd('tab.reopenClosed'),
         { type: 'separator' },
         cmd('agent.shareTab'),
         { type: 'separator' },

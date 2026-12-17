@@ -72,6 +72,21 @@ interface TimelineLocation {
 
 const TIMELINE_MAX = 100;
 
+/** A closed tab, as Cmd+Shift+T brings it back (reopenClosedTab). */
+type ClosedTab = TabManagerState['tabs'][number] & {
+  /** Window it was closed in: its opener and position count only there (tab ids are per window). */
+  windowId: number;
+  /** Its place in that window's openOrder. */
+  openIndex: number;
+};
+
+/**
+ * Recently closed tabs of all windows, newest last. App-wide, as in Chrome, so the last tab of a
+ * window that closed with it can come back in another window. In memory only, not in the session.
+ */
+const closedTabs: ClosedTab[] = [];
+const CLOSED_TABS_MAX = 25;
+
 const isDev = process.env.NODE_ENV !== 'production';
 
 export class TabManager {
@@ -715,6 +730,15 @@ export class TabManager {
     if (!tab) return;
     const wasActive = id === this.activeTabId;
 
+    // While the view still lives: its history with page state (scroll, forms), as the session keeps it.
+    closedTabs.push({
+      id, url: tab.url, title: tab.title, openerId: tab.openerId, favicon: tab.favicon,
+      ...this.sessionHistory(tab),
+      windowId: this.mainWindow.id,
+      openIndex: this.openOrder.indexOf(id),
+    });
+    if (closedTabs.length > CLOSED_TABS_MAX) closedTabs.shift();
+
     this.tabs.delete(id);
     // Tabs it opened now count as opened by its opener, as in Chrome.
     let reparented = false;
@@ -751,6 +775,43 @@ export class TabManager {
         this.showHome();
       }
     }
+    this.onStateChange();
+  }
+
+  /**
+   * Bring back the most recently closed tab (Cmd+Shift+T) and switch to it: its back/forward
+   * history and scroll position are restored by initTabView, as for a tab from the session. In the
+   * window it was closed in it returns to its place and keeps its opener, if that is still open.
+   */
+  public reopenClosedTab() {
+    const closed = closedTabs.pop();
+    if (!closed) return;
+    if (this.isInternalUrl(closed.url)) {
+      this.openInternalPage(closed.url);
+      return;
+    }
+
+    const sameWindow = closed.windowId === this.mainWindow.id;
+    const id = `tab-${this.tabCounter++}`;
+    const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
+    const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
+    this.tabs.set(id, {
+      id,
+      url: closed.url,
+      title: closed.title,
+      favicon: closed.favicon,
+      navHistory: { entries, currentIndex },
+      savedEntries: closed.navEntries,
+      openerId: sameWindow && closed.openerId && this.tabs.has(closed.openerId) ? closed.openerId : undefined,
+    });
+
+    if (sameWindow && closed.openIndex >= 0) {
+      this.openOrder.splice(Math.min(closed.openIndex, this.openOrder.length), 0, id);
+    } else {
+      this.openOrder.push(id);
+    }
+    this.switchToTab(id);
+    this.broadcastTabsUpdate();
     this.onStateChange();
   }
 
