@@ -16,9 +16,23 @@ interface SessionData {
   windows: WindowState[];
 }
 
+// One process per profile. Without the lock a second launch restores the same session.json
+// into windows of its own process, which Cmd+` and App Exposé do not cycle with ours (both
+// work per process), and on quit it writes its windows over ours. app.exit stops it right
+// here, before ready and without before-quit; the running process opens a window instead
+// ('second-instance' below). The lock is keyed on userData: --user-data-dir runs alongside.
+if (!app.requestSingleInstanceLock()) {
+  console.log('[Main] Already running with this profile: the running instance opens a new window.');
+  app.exit(0);
+}
+
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
+// Our icon instead of Electron's (source: resources/icon.svg). `electron .` runs inside
+// node_modules' Electron.app, so macOS shows that bundle's icon until whenReady sets the Dock
+// icon, and Finder, the Dock tooltip and the menu bar's app name still come from the bundle.
+const APP_ICON = path.join(app.getAppPath(), 'resources', 'icon.png');
 const windowManagers = new Map<number, TabManager>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
@@ -516,6 +530,7 @@ function createWindow(initialState?: WindowState) {
     frame: false,
     transparent: true,
     backgroundColor: '#333333',
+    icon: APP_ICON, // Windows and Linux; macOS takes the Dock icon (whenReady)
     webPreferences: {
       // The window's own webContents hosts the title bar strip (titleBarPage.ts), which uses
       // browserAPI.titleBar* and window.browserAction. One shared preload: sandboxed preloads
@@ -872,6 +887,15 @@ function loadSession() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'darwin') {
+    app.dock?.setIcon(APP_ICON);
+    // Without these the About panel says "Electron" with Electron's version
+    app.setAboutPanelOptions({
+      applicationName: 'pure-browser',
+      applicationVersion: app.getVersion(),
+      version: `Electron ${process.versions.electron}`,
+    });
+  }
   setupMenu();
   syncWebRequestHandlers();
   setupDownloadHandler();
@@ -906,6 +930,13 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
+  });
+
+  // Another launch with this profile (see requestSingleInstanceLock above). Registered after
+  // the session is restored, so the new window does not race the restored ones.
+  app.on('second-instance', () => {
+    createWindow();
+    if (process.platform === 'darwin') app.focus({ steal: true });
   });
 });
 

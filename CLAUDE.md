@@ -23,6 +23,8 @@ Gotchas:
 - Dev mode is decided by `process.env.NODE_ENV !== 'production'` in `src/main/main.ts` and `src/main/TabManager.ts`. Vite lib mode leaves that expression unreplaced in `dist/main`. Because of this, `npm run build && npm start` still loads the UI from `localhost:5173`. To run the built renderer, use `NODE_ENV=production npm start`.
 - **Never run `killall Electron`** (from `.agents/rules/killall-electron.md`). The editor and agent host is itself an Electron app. Stop only the PID you started.
 - To try the app without touching the real profile, pass `--user-data-dir=<dir>` (Electron honours it for `app.getPath('userData')`). Add `--remote-debugging-port` / `--inspect` to drive it over CDP; `docs/EXTENSIONS.md` §6 has the recipe.
+- One process per profile (`requestSingleInstanceLock` at the top of `main.ts`). If an instance is already running with the same profile, `npm start` / `npm run dev` exits at once with `[Main] Already running with this profile…` and the running instance, with its old code, opens a new window. Quit it first, or use your own `--user-data-dir`, which gets its own lock. Windows of separate processes are not cycled by Cmd+` and not shown together in App Exposé.
+- The app icon is `resources/icon.svg`; `resources/icon.png` (1024 px, `rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png`) is what the app loads: `app.dock.setIcon` on macOS, the window `icon` on Windows/Linux. `electron .` runs inside `node_modules/electron/dist/Electron.app`, so Finder, the Dock tooltip and the bold app name in the menu bar still say Electron; only a packaged bundle changes those. Do not add `productName` to `package.json` for this: `app.name` names the `userData` folder, and the profile would move.
 
 ## Architecture
 
