@@ -1,0 +1,141 @@
+/* browser://downloads, in the style of the Settings page */
+
+.Downloads {
+  @apply w-full h-screen flex flex-col bg-gradient-to-br from-slate-50 via-gray-100 to-zinc-200 text-gray-900 overflow-hidden;
+}
+
+/* ─── Header ─── */
+.Downloads__header {
+  @apply flex items-center gap-4 px-6 py-4 border-b border-gray-200 shrink-0 bg-white/80 backdrop-blur-sm;
+}
+
+.Downloads__title {
+  @apply text-lg font-semibold text-gray-800 whitespace-nowrap;
+}
+
+.Downloads__search {
+  @apply relative flex-1 max-w-md ml-4;
+}
+
+.Downloads__search-icon {
+  @apply absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none;
+}
+
+.Downloads__search-input {
+  @apply w-full bg-white border border-gray-200 rounded-lg pl-8 pr-3 py-1.5 text-sm text-gray-700 outline-none
+         focus:ring-2 focus:ring-blue-200 focus:border-blue-300 transition-all;
+}
+
+.Downloads__clear {
+  @apply ml-auto px-3 py-1.5 text-sm font-medium rounded-lg text-gray-500 hover:bg-gray-100 transition-colors cursor-pointer;
+}
+
+.Downloads__clear:disabled {
+  @apply opacity-40 cursor-default bg-transparent;
+}
+
+.Downloads__close {
+  @apply p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
+}
+
+/* ─── List ─── */
+.Downloads__content {
+  @apply flex-1 overflow-y-auto px-8 py-6;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.Downloads__list {
+  @apply max-w-3xl mx-auto;
+}
+
+.Downloads__day {
+  @apply text-xs font-semibold text-gray-400 uppercase tracking-wider mt-6 mb-3 first:mt-0;
+}
+
+.Downloads__empty {
+  @apply text-center text-sm text-gray-400 py-24;
+}
+
+/* ─── Item ─── */
+.Downloads__item {
+  @apply flex items-center gap-4 px-4 py-3 mb-2 rounded-xl bg-white/70 border border-gray-200/70;
+}
+
+.Downloads__icon {
+  @apply w-10 h-10 shrink-0 rounded-lg bg-gray-100 text-gray-500 flex items-center justify-center;
+}
+
+.Downloads__icon.--link {
+  @apply cursor-pointer hover:bg-gray-200;
+}
+
+.Downloads__main {
+  @apply flex-1 min-w-0;
+}
+
+.Downloads__name {
+  @apply text-sm text-gray-800 truncate;
+}
+
+.Downloads__name.--link {
+  @apply cursor-pointer hover:text-blue-600 hover:underline;
+}
+
+.Downloads__name.--gone {
+  @apply text-gray-400 line-through;
+}
+
+.Downloads__source {
+  @apply text-xs text-gray-400 truncate mt-0.5;
+}
+
+.Downloads__status {
+  @apply text-xs text-gray-500 mt-1 tabular-nums;
+}
+
+.Downloads__bar {
+  @apply h-1 mt-2 rounded-full bg-gray-200 overflow-hidden;
+}
+
+.Downloads__bar-fill {
+  @apply h-full rounded-full bg-blue-500;
+  transition: width 0.25s linear;
+}
+
+.Downloads__bar-fill.--paused {
+  @apply bg-gray-400;
+}
+
+/* No length from the server: a sliding segment instead of a fraction */
+.Downloads__bar-fill.--indeterminate {
+  width: 30%;
+  animation: Downloads-indeterminate 1.2s ease-in-out infinite;
+}
+
+.Downloads__bar-fill.--indeterminate.--paused {
+  animation-play-state: paused;
+}
+
+@keyframes Downloads-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+/* ─── Actions ─── */
+.Downloads__actions {
+  @apply flex items-center gap-1 shrink-0;
+}
+
+.Downloads__btn {
+  @apply px-3 py-1 text-xs font-medium rounded-md text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer;
+}
+
+.Downloads__remove {
+  @apply p-1 ml-1 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer opacity-0;
+}
+
+.Downloads__item:hover .Downloads__remove,
+.Downloads__remove:focus-visible {
+  @apply opacity-100;
+}

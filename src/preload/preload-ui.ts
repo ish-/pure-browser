@@ -6,8 +6,10 @@ import type { TitleBarAction } from '../main/windowControls';
 import type { TabInfo } from '../main/TabManager';
 import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
 import type { OutlineItem, OutlineResult } from '../main/pageOutline';
+import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
+export type { DownloadAction, DownloadEntry, DownloadsDelta };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 export interface ExtensionInfo {
@@ -105,6 +107,14 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.on('permissions:changed', () => callback());
   },
 
+  // Downloads (browser://downloads), see src/main/downloads.ts
+  downloadsList: (): Promise<DownloadEntry[]> => ipcRenderer.invoke('downloads:list'),
+  downloadsAction: (id: string, action: DownloadAction) => ipcRenderer.send('downloads:action', id, action),
+  downloadsClear: () => ipcRenderer.send('downloads:clear'),
+  onDownloadsChanged: (callback: (delta: DownloadsDelta) => void) => {
+    ipcRenderer.on('downloads:changed', (_event, delta) => callback(delta));
+  },
+
   // Extensions APIs
   showExtensions: () => ipcRenderer.send('show-extensions'),
   extensionsList: (): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:list'),
@@ -172,6 +182,14 @@ declare global {
       permissionsClear: () => void;
       /** A site decided in a prompt, or another page changed the list. */
       onPermissionsChanged: (callback: () => void) => void;
+      // Downloads
+      /** Every listed download, newest first. */
+      downloadsList: () => Promise<DownloadEntry[]>;
+      downloadsAction: (id: string, action: DownloadAction) => void;
+      /** Forget every download that is not running; the files stay. */
+      downloadsClear: () => void;
+      /** Entries that were added or changed, and ids that were removed. */
+      onDownloadsChanged: (callback: (delta: DownloadsDelta) => void) => void;
       // Extensions
       showExtensions: () => void;
       extensionsList: () => Promise<ExtensionInfo[]>;

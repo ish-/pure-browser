@@ -75,6 +75,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
 
   'view.commandPalette': ({ manager }) => manager?.showTabSwitcher('search', '>'),
   'view.history': ({ manager }) => manager?.showHistory(),
+  'view.downloads': ({ manager }) => manager?.showDownloads(),
   'view.extensions': ({ manager }) => manager?.showExtensions(),
   'view.settings': ({ manager }) => manager?.showSettings(),
   'view.home': ({ manager }) => manager?.showHome(),

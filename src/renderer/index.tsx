@@ -12,7 +12,7 @@ if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
 
 const hash = window.location.hash;
 
-if (hash.startsWith('#/home') || hash.startsWith('#/settings')) {
+if (hash.startsWith('#/home') || hash.startsWith('#/settings') || hash.startsWith('#/downloads')) {
   // Internal browser:// page – render standalone (not as overlay)
   // Override the transparent/pointer-events-none styles on #root
   root!.style.pointerEvents = 'auto';
@@ -22,6 +22,10 @@ if (hash.startsWith('#/home') || hash.startsWith('#/settings')) {
   if (hash.startsWith('#/home')) {
     import('./components/Home/Home').then(({ Home }) => {
       render(() => <Home />, root!);
+    });
+  } else if (hash.startsWith('#/downloads')) {
+    import('./components/Downloads/Downloads').then(({ Downloads }) => {
+      render(() => <Downloads />, root!);
     });
   } else {
     import('./components/Settings/Settings').then(({ Settings }) => {

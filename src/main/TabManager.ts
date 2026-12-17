@@ -967,6 +967,10 @@ export class TabManager {
       this.openInternalPage(`${BROWSER_SCHEME}://settings`);
   }
 
+  public showDownloads() {
+      this.openInternalPage(`${BROWSER_SCHEME}://downloads`);
+  }
+
   public hideUi() {
       if (this.tabs.size === 0) {
           this.showHome();

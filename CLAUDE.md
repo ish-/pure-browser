@@ -58,7 +58,7 @@ Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them
 
 ### Internal `browser://` pages
 
-`browser://home` and `browser://settings` are real tabs, not overlays. `openInternalPage` reuses an existing tab that has the same URL. The tab's view loads the renderer bundle with a hash (`#/home` or `#/settings`) and uses the **`preload-ui`** preload, so it gets the full `window.browserAPI`. `src/renderer/index.tsx` routes on the hash; anything else renders the overlay `App`. To add a page, add a branch for its hash in `index.tsx`; `TabManager` handles any `browser://<name>` generically. The scheme name is the constant `BROWSER_SCHEME`. History is not an internal page but an overlay mode (`'history'`), as are the extensions list (`'extensions'`, Cmd+Shift+E) and find in page (`'find'`, Cmd+F). Navigating from an internal tab opens a new tab instead of replacing the internal one (see `navigateActiveTab`).
+`browser://home`, `browser://settings` and `browser://downloads` are real tabs, not overlays. `openInternalPage` reuses an existing tab that has the same URL. The tab's view loads the renderer bundle with a hash (`#/home`, `#/settings`, `#/downloads`) and uses the **`preload-ui`** preload, so it gets the full `window.browserAPI`. `src/renderer/index.tsx` routes on the hash; anything else renders the overlay `App`. To add a page, add a branch for its hash in `index.tsx`; `TabManager` handles any `browser://<name>` generically. The scheme name is the constant `BROWSER_SCHEME`. History is not an internal page but an overlay mode (`'history'`), as are the extensions list (`'extensions'`, Cmd+Shift+E) and find in page (`'find'`, Cmd+F). Navigating from an internal tab opens a new tab instead of replacing the internal one (see `navigateActiveTab`).
 
 ### Preloads
 
@@ -101,6 +101,16 @@ Go to Heading (`src/main/pageOutline.ts`) is built like find in page: a serializ
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
 - `site-permissions.json` holds remembered permission decisions, `{ origin: { key: 'allow' | 'block' } }` (see Site permissions).
 - `history.db` is managed by `HistoryManager` on better-sqlite3. It uses WAL mode and a unique index on `url`; an upsert bumps `visit_count`, and the table is trimmed to 50,000 rows. On first run it migrates a legacy `history.json` and then deletes it.
+- `downloads.json` is the list on `browser://downloads` (see Downloads), newest first, at most 500 entries.
+
+### Downloads (`src/main/downloads.ts`)
+
+`setupDownloads` owns `session.defaultSession`'s `will-download`. With "Ask where to save each file" off, it saves into `downloadPath` (or the system Downloads folder) and adds " (1)", " (2)"… when the name is taken by a file or by a running download; with it on, Electron's save dialog opens in that folder. Chromium writes straight to the final name while downloading (there is no `.crdownload`), and deletes the partial file on cancel and on quit.
+- Each download is a `DownloadEntry`; live `DownloadItem`s are kept beside them for pause/resume/cancel. `speed`, `canResume` and `missing` (a completed file that is gone) are worked out when an entry is sent and never saved.
+- Pages get `downloads:changed` deltas (`{ upsert, remove }`) through `sendToInternalPages`: at once on a state change, at most every 250 ms while bytes arrive. The page reads the whole list again on `focus`, so a file deleted meanwhile shows as Deleted.
+- A download running at quit is saved as running and loaded as `interrupted`; Retry downloads the URL again as a new entry (no resume across restarts). A download whose save dialog was cancelled is not listed.
+- While downloads run, `setProgressBar` on every window shows their overall progress (the Dock icon on macOS), indeterminate when no length is known; macOS bounces the Downloads stack when a file finishes.
+- "Clear all browsing data" and `clearDataOnExit` also clear the list; running downloads stay.
 
 ### Settings
 

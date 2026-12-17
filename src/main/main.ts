@@ -11,6 +11,7 @@ import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
+import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
@@ -157,18 +158,6 @@ function syncWebRequestHandlers() {
   webRequest.onBeforeSendHeaders(browserSettings.doNotTrack ? addPrivacyHeaders : null);
   webRequest.onHeadersReceived(browserSettings.blockThirdPartyCookies ? stripThirdPartyCookies : null);
   webRequest.onBeforeRequest(browserSettings.enableImages === false ? blockImages : null);
-}
-
-/* ────── Download handler ────── */
-function setupDownloadHandler() {
-  session.defaultSession.on('will-download', (_event, item, _webContents) => {
-    if (!browserSettings.askBeforeDownload) {
-      const downloadDir = browserSettings.downloadPath || app.getPath('downloads');
-      const filePath = path.join(downloadDir, item.getFilename());
-      item.setSavePath(filePath);
-    }
-    // When askBeforeDownload is true, Electron shows the default save dialog
-  });
 }
 
 function saveSession() {
@@ -339,6 +328,7 @@ function setupMenu() {
           cmd('tab.switch'),
           cmd('tab.search'),
           cmd('view.history'),
+          cmd('view.downloads'),
           cmd('view.extensions'),
           cmd('view.settings'),
           { type: 'separator' },
@@ -727,6 +717,7 @@ ipcMain.on('settings:clear-browsing-data', async () => {
     await session.defaultSession.clearCache();
     await session.defaultSession.clearAuthCache();
     historyManager.clearAll();
+    clearDownloads();
     console.log('[Main] Browsing data cleared.');
   } catch (err) {
     console.error('[Main] Failed to clear browsing data:', err);
@@ -762,6 +753,17 @@ ipcMain.on('permissions:set', (_event, origin: string, key: string, decision: De
 
 ipcMain.on('permissions:clear', () => {
   clearSitePermissions();
+});
+
+// Downloads (browser://downloads), see downloads.ts
+ipcMain.handle('downloads:list', () => listDownloads());
+
+ipcMain.on('downloads:action', (_event, id: string, action: unknown) => {
+  if (isDownloadAction(action)) downloadAction(String(id), action);
+});
+
+ipcMain.on('downloads:clear', () => {
+  clearDownloads();
 });
 
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
@@ -849,7 +851,17 @@ app.whenReady().then(async () => {
   });
   setupMenu();
   syncWebRequestHandlers();
-  setupDownloadHandler();
+  // Save paths and the list on browser://downloads, see downloads.ts
+  setupDownloads({
+    getSettings: () => ({
+      downloadPath: typeof browserSettings.downloadPath === 'string' ? browserSettings.downloadPath : '',
+      askBeforeDownload: browserSettings.askBeforeDownload !== false,
+      clearDataOnExit: browserSettings.clearDataOnExit === true,
+    }),
+    broadcast: (delta) => {
+      for (const manager of windowManagers.values()) manager.sendToInternalPages('downloads:changed', delta);
+    },
+  });
   // Before any tab exists: without these handlers Electron grants every permission silently
   setupSitePermissions({
     windowFor: (wc) => {

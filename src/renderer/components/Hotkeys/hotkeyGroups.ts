@@ -72,6 +72,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
     items: [
       { keys: keysOf('view.commandPalette'), label: 'All commands' },
       { keys: keysOf('view.history'), label: 'History' },
+      { keys: keysOf('view.downloads'), label: 'Downloads' },
       { keys: keysOf('view.extensions'), label: 'Extensions' },
       { keys: keysOf('view.settings'), label: 'Settings' },
       { keys: ['Esc'], label: 'Close the panel' },
