@@ -1,4 +1,4 @@
-import { createSignal, onMount, onCleanup, createEffect, on, Show } from 'solid-js';
+import { createSignal, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
 import { Search, Globe, X, Volume2, VolumeX, Bot } from 'lucide-solid';
 import Fuse from 'fuse.js';
 import type { TabInfo } from '@/preload/preload-ui';
@@ -26,6 +26,34 @@ function Favicon(props: { src?: string }) {
     <Show when={props.src && !failed()} fallback={<Globe size={16} />}>
       <img class="TabSwitcher__item-favicon" src={props.src} alt="" onError={() => setFailed(true)} />
     </Show>
+  );
+}
+
+/**
+ * A row button (mute, close). Ctrl+click runs it too: macOS turns Ctrl+click into a
+ * right click (a `contextmenu`, no `click`), and Ctrl is held down for as long as the
+ * Ctrl+Tab list is open. Without this the row's own contextmenu handler switches to the tab.
+ */
+function RowAction(props: { title: string; class?: string; run: () => void; children: JSX.Element }) {
+  return (
+    <button
+      type="button"
+      class={`TabSwitcher__item-action ${props.class ?? ''}`}
+      title={props.title}
+      // mousedown default would move focus off the search input
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        props.run();
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.ctrlKey) props.run();
+      }}
+    >
+      {props.children}
+    </button>
   );
 }
 
@@ -236,31 +264,16 @@ export function TabSwitcher(props: TabSwitcherProps) {
               <span class="TabSwitcher__item-url">{tab.url}</span>
             </div>
             <div class="TabSwitcher__item-actions">
-              {/* mousedown default would move focus off the search input */}
-              <button
-                type="button"
-                class={`TabSwitcher__item-action ${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
+              <RowAction
+                class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
                 title={tab.muted ? 'Unmute tab' : 'Mute tab'}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleMute(tab.id);
-                }}
+                run={() => toggleMute(tab.id)}
               >
                 {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-              </button>
-              <button
-                type="button"
-                class="TabSwitcher__item-action"
-                title="Close tab"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.id);
-                }}
-              >
+              </RowAction>
+              <RowAction title="Close tab" run={() => closeTab(tab.id)}>
                 <X size={14} />
-              </button>
+              </RowAction>
             </div>
           </li>
         ))}
