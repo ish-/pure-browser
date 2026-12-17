@@ -74,7 +74,7 @@ Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them
   The thresholds are constants at the top of the file and were tuned on synthetic CDP wheel events only; `DEBUG = true` logs every decision to the tab's DevTools console. A swipe over an iframe is not seen, because the preload runs in the main frame only. Keep page injection minimal; this is a core principle of the project (see `docs/1-concept.md`).
 - `preload-ui` also calls `injectBrowserAction()` from `electron-chrome-extensions`, which exposes `window.browserAction` (extension actions, badges, popups) to the overlay and internal pages.
 - `preload-ui` is also the preload of each window's own webContents, which hosts the title-bar strip (`browserAPI.titleBarAction` / `titleBarExtensionPopup`, accepted by `main.ts` only from that webContents). Do not give a second preload its own copy of `injectBrowserAction()`: Vite then splits it into a shared chunk, and a sandboxed preload cannot `require` it.
-- `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages. It aliases Chromium's native `browser` namespace to the library-patched `chrome`, and it forwards `chrome.runtime.lastError` to the native runtime, which the library's copy loses (see `docs/EXTENSIONS.md` §4). It must stay registered after the library's preload.
+- `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages. It aliases Chromium's native `browser` namespace to the library-patched `chrome`, it forwards `chrome.runtime.lastError` to the native runtime, which the library's copy loses, and it replaces `chrome.runtime.onInstalled` with an event of the library's router (see `docs/EXTENSIONS.md` §4). It must stay registered after the library's preload.
 
 ### Extensions (`src/main/extensions.ts`)
 
@@ -88,6 +88,8 @@ Action popups are our own framed child windows (`src/main/extensionPopup.ts`), n
 `browser://extensions` (`src/renderer/components/ExtensionsPage`, backend `src/main/installedExtensions.ts`) lists every installed extension, on or off. Electron has no disabled state: off means unloaded and the folder moved from `userData/Extensions` to `userData/Disabled Extensions`, which electron-chrome-web-store's startup loader does not read. Uninstall through `uninstallInstalledExtension` (the overlay's `removeExtension` does), so the disabled copy and an open popup go too.
 
 Extension keyboard shortcuts (`chrome.commands`, which the library only stubs) are items of an **Extensions** application menu that `setupMenu` gets from `extensionCommandsMenu` in `src/main/extensionCommands.ts`, rebuilt whenever an extension loads or unloads. Our menu items, the default keys of the menu roles and the overlays' own keys (`OVERLAY_KEYS`, kept by hand like `hotkeyGroups.ts`) win over extensions. Commands reach the extension through the library's internal `ctx.router.sendEvent`, not public API.
+
+Electron never fires `chrome.runtime.onInstalled`, where extensions keep their first-run setup (Bitwarden turns its inline autofill menu on only there). `src/main/extensionInstallEvents.ts` fires it through the same `ctx.router.sendEvent`: `install` for an id not in `extension-installs.json`, `update` with `previousVersion` for another version, nothing for off/on. It waits until the extension has subscribed, which `preload-extension-compat.ts` makes it do. The first run without that file records what is installed and fires nothing.
 
 ### Load errors, crashes and HTTP auth (`loadErrors.ts`, `tabCrash.ts`, `httpAuth.ts`)
 
@@ -114,6 +116,7 @@ Go to Heading (`src/main/pageOutline.ts`) is built like find in page: a serializ
 - `session.json` holds windows, bounds, tabs with their `navHistory`, `navEntries` and `favicon`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
+- `extension-installs.json`: id → version of every extension seen, for `runtime.onInstalled` (see Extensions).
 - `site-permissions.json` holds remembered permission decisions, `{ origin: { key: 'allow' | 'block' } }` (see Site permissions).
 - `history.db` is managed by `HistoryManager` on better-sqlite3. It uses WAL mode and a unique index on `url`; an upsert bumps `visit_count`, and the table is trimmed to 50,000 rows. On first run it migrates a legacy `history.json` and then deletes it.
 - `downloads.json` is the list on `browser://downloads` (see Downloads), newest first, at most 500 entries.

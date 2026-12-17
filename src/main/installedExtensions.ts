@@ -203,6 +203,11 @@ export function listInstalledExtensions(): ExtensionDetails[] {
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Installed from the Web Store, on or off: it has a folder in Extensions or Disabled Extensions. */
+export function isExtensionInstalled(id: string): boolean {
+  return fs.existsSync(path.join(extensionsDir(), id)) || fs.existsSync(path.join(disabledDir(), id));
+}
+
 /** Reveal the folder an installed extension runs from (or would, when turned on). */
 export function showExtensionInFolder(id: string) {
   const dir = session.defaultSession.extensions.getExtension(id)?.path ?? newestVersionDir(path.join(disabledDir(), id))?.dir;

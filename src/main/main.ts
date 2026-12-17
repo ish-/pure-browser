@@ -6,6 +6,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
 import { setupExtensionCommands, extensionCommandsMenu } from './extensionCommands';
+import { setupExtensionInstallEvents } from './extensionInstallEvents';
 import {
   watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
   updateInstalledExtensions, extensionOptionsUrl, showExtensionInFolder, isExtensionId,
@@ -934,6 +935,8 @@ app.whenReady().then(async () => {
       library: extensionsLibrary,
       onChange: setupMenu,
     });
+    // chrome.runtime.onInstalled, which Electron never fires
+    setupExtensionInstallEvents(extensionsLibrary);
   } catch (err) {
     console.error('[Main] Extension support failed to start:', err);
   }

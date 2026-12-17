@@ -32,6 +32,7 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 |---|---|
 | `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`, `openPopupWindow`. |
 | `src/main/extensionCommands.ts` | `chrome.commands`: manifest shortcuts as items of the **Extensions** application menu; `_execute_action` opens the popup, other commands go to `commands.onCommand`; fills in `commands.getAll`. See §2 below. |
+| `src/main/extensionInstallEvents.ts` | `chrome.runtime.onInstalled`, which Electron never fires: `install` for an extension id not seen before, `update` with `previousVersion` for a new version. Versions seen are kept in `userData/extension-installs.json`. See §2 below. |
 | `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and command descriptions. |
 | `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), update check, options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
 | `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
@@ -39,7 +40,7 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `update`, `open-options`, `show-in-folder`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
 | `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`; for the page `extensionsInstalled`, `extensionsSetEnabled`, `extensionsUninstall`, `extensionsUpdate`, `extensionsOpenOptions`, `extensionsShowInFolder`, `onExtensionsChanged`. |
-| `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome` (see §4). |
+| `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome`, forwards `runtime.lastError`, and makes `runtime.onInstalled` an event of the library's router (see §4). |
 | `src/renderer/components/Extensions/` | The overlay. |
 | `src/renderer/components/ExtensionsPage/` | The `browser://extensions` page. |
 
@@ -82,6 +83,18 @@ Things to know when changing this code:
   checked when used, and a library update that changes them stops the commands with a logged error.
   Shortcuts are app-local menu accelerators, so `global: true` is ignored, and there is no UI to
   change them.
+- **`runtime.onInstalled`.** Electron adds extensions without Chromium's install step, so the
+  native event never fires (nor does `onStartup`). `extensionInstallEvents.ts` compares each loaded
+  extension with `extension-installs.json` (id → version): an unknown id gets
+  `{ reason: 'install' }`, another version `{ reason: 'update', previousVersion }`; turning an
+  extension off and on gets nothing, as in Chrome. An extension whose folder is gone 5 s after it
+  unloads (uninstalled) is forgotten, so installing it again is an install. The event is sent through
+  the library's internal `ctx.router.sendEvent` once the extension has a listener in the router
+  (`router.listeners`, polled for up to 15 s after the load). `preload-extension-compat.ts` gives it
+  one: on the library's copy of `chrome.runtime` it replaces `onInstalled` with an event that
+  subscribes through `crx-add-listener`, as the library's own events do. The native event gets no
+  listeners, so it cannot be delivered twice if Electron starts firing it. The first run without the
+  file records what is installed and fires nothing (see §4).
 - **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
@@ -107,7 +120,7 @@ follows installs, removals and updates live.
 
 ## 3. Verified behaviour
 
-Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §6).
+Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated profile (see §6).
 
 | Check | Result |
 |---|---|
@@ -140,8 +153,17 @@ Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §
 | uBlock Origin Lite 2026.1214 service worker starts | ✅ after the `browser` alias; ❌ before (crash on `browser.commands.onCommand`) |
 | uBOL static filter lists block ads | ❌ `adsbygoogle.js`, `analytics.js`, `gpt.js` all load, although `testMatchOutcome` matches rule 5229 of `ublock-filters` |
 | DNR session rule added by an extension blocks a request | ✅ while no `session.webRequest` listener exists; ❌ as soon as one is registered (DNT on); ✅ again after it is removed |
+| `runtime.onInstalled` before the fix (probe MV3 extension loaded with `loadExtension`) | ❌ neither `onInstalled` nor `onStartup` fired; its listeners were registered and `storage` worked |
+| Probe loaded fresh / reloaded as 1.1 / reloaded at the same version | ✅ `{reason:'install'}` 19 ms after its worker started / ✅ `{reason:'update', previousVersion:'1.0'}` / ✅ nothing |
+| Probe removed, loaded again 6 s later | ✅ `install` again |
+| Raindrop switched off for 6.5 s, then on | ✅ nothing sent, still in the record |
+| First run without `extension-installs.json` (4 extensions) | ✅ record written, nothing sent (waited past the 15 s limit) |
+| Bitwarden 2026.11.1 as a new install (left out of the record) | ✅ its install handler ran: welcome page opened, `inlineMenuVisibility` = 2 (on field focus), inline menu on the email field of a login form ("Unlock your account to view autofill suggestions", vault locked). Before: the setting absent (= off), no menu on any field |
+| Other workers with the replaced event (uBOL, Dark Reader, Raindrop, Bitwarden) | ✅ all running, no new errors; `browser.runtime.onInstalled === chrome.runtime.onInstalled` |
 
-Not tested: password managers beyond command delivery, `chrome.windows.create` from an extension, `chrome.contextMenus`
+Not tested: Bitwarden with an unlocked vault (its inline menu was seen only locked, where the password
+field shows none: the background asks the page to add the menu and the page's own script does not
+keep it, also with Dark Reader off; *unverified* whether Chrome behaves the same), `chrome.windows.create` from an extension, `chrome.contextMenus`
 items, `npm run dev` mode, Windows/Linux. The popup's `Cmd+W` was checked by calling the menu item's
 `click()` with the popup focused, not by a real keypress, and its frame by window bounds, not by
 looking at it. Extension commands were run by clicking their menu items with
@@ -162,7 +184,7 @@ Two Electron problems. Both have open fixes from the library's author, unmerged 
 1. **Static `declarativeNetRequest` rulesets never load** for extensions added with
    `session.extensions.loadExtension`, because that path skips Chromium's install flow
    ([electron#55729](https://github.com/electron/electron/pull/55729), also fixes
-   `runtime.onInstalled`). Dynamic and session rules work. uBOL's lists hold about 310k static rules.
+   `runtime.onInstalled`, which we fire ourselves meanwhile, see below). Dynamic and session rules work. uBOL's lists hold about 310k static rules.
    The dynamic-rule cap is far lower, so converting them is not an option.
 2. **Any `session.webRequest` listener disables `chrome.webRequest` and DNR for all extensions**
    ([electron#55700](https://github.com/electron/electron/pull/55700), semver-major, backport targets
@@ -205,6 +227,22 @@ forwarding to the native `browser.runtime`, which is the same object as the nati
 it does because `setupExtensions` registers it later. Checked 2026-12-17 on a service worker and on a
 `chrome-extension://` page.
 
+### `runtime.onInstalled` and `onStartup`
+
+Electron never fires either (checked with a probe extension on Electron 45.8). Extensions do their
+first-run setup in `onInstalled`. Bitwarden turns on its inline autofill menu only there: the
+setting's default is off, so in pure-browser its menu never appeared on login fields, while autofill
+by shortcut worked. `extensionInstallEvents.ts` now fires `install` and `update` (§2).
+
+- Extensions installed before this, which were recorded silently on the first run, never get their
+  `install`. A late one could reset an extension's settings or open its welcome page. For Bitwarden,
+  turn on Settings → Autofill → "Show autofill suggestions on form fields", or remove and install it
+  again.
+- `onStartup` is still not fired. Chrome sends it at profile start to extensions that registered a
+  listener; that would mean waking every worker at startup.
+- The event uses the router's internals (`listeners`, `sendEvent`); a library update that changes them
+  logs an error and sends nothing.
+
 ### Extension errors in the terminal
 
 Electron keeps the default `ExtensionsBrowserClient::ReportError`, which writes every extension error
@@ -215,7 +253,10 @@ memory of Chromium's code)*. Bitwarden 2026.11.1 still logs one
 service-worker start. That is its own bug: `MainBackground` constructs
 `InlineMenuFieldQualificationService`, whose constructor sends `getUserPremiumStatus` through
 `browser.runtime.sendMessage` without a `catch`, and nothing can receive a message the worker sends
-to itself. It is harmless.
+to itself. It is harmless. Since an account was logged in, it also logs
+`Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'` on each start: it
+registers its passkey content scripts at every start *(unverified why the previous registration is
+still there; perhaps Electron keeps dynamic scripts across restarts where Chrome would not)*.
 
 ### Smaller gaps
 
