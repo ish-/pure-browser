@@ -356,6 +356,8 @@ function setupMenu() {
       submenu: [
         cmd('nav.back'),
         cmd('nav.forward'),
+        cmd('nav.backAcrossTabs'),
+        cmd('nav.forwardAcrossTabs'),
         { type: 'separator' },
         cmd('tab.next'),
         cmd('tab.previous'),

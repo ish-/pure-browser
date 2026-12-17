@@ -51,6 +51,7 @@ Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them
   - Ask `canGoBack()` / `canGoForward()` rather than comparing indices: Chromium skips entries that a page added without a user gesture. It keeps at most 50 entries per tab, dropping the oldest, so indices shift.
   - This replaced the managed `loadURL` history of commit `5e52702`, which reloaded the page on back, lost its scroll position, and pushed a new entry on every `replaceState`. Electron 45 has no back/forward cache: back still reloads the page, but restores its scroll position.
 - Pressing Ctrl+Tab while the switcher is already open sends `tab-switcher-action` to the renderer instead of reopening the switcher (see `handleTabNavigate`).
+- Back/forward across tabs (Ctrl+- / Ctrl+Shift+- on macOS, VS Code's Go Back / Go Forward) walks a per-window `timeline` of places `(tabId, navHistory index, url)`. `recordLocation` runs when the active tab navigates (`did-navigate`, main-frame `did-navigate-in-page`, after the `navHistory` mirror is updated) and in `switchToTab`; `closeTab` calls `forgetLocations`. `movingInTimeline` keeps the timeline's own tab switches from being recorded. The timeline is not saved in the session.
 
 ### Internal `browser://` pages
 

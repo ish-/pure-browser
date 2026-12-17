@@ -43,6 +43,17 @@ export const COMMANDS = {
 
   'nav.back': { title: 'Back', category: 'Navigation', accelerator: 'CmdOrCtrl+[' },
   'nav.forward': { title: 'Forward', category: 'Navigation', accelerator: 'CmdOrCtrl+]' },
+  // VS Code's Go Back / Go Forward. Ctrl+- is zoom out outside macOS, hence Linux VS Code's Ctrl+Alt+-.
+  'nav.backAcrossTabs': {
+    title: 'Back Across Tabs',
+    category: 'Navigation',
+    accelerator: { mac: 'Ctrl+-', other: 'Ctrl+Alt+-' },
+  },
+  'nav.forwardAcrossTabs': {
+    title: 'Forward Across Tabs',
+    category: 'Navigation',
+    accelerator: { mac: 'Ctrl+Shift+-', other: 'Ctrl+Shift+-' },
+  },
 
   'view.commandPalette': { title: 'Show All Commands', category: 'View', accelerator: 'CmdOrCtrl+Shift+P', hidden: true },
   'view.history': { title: 'History', category: 'View', accelerator: 'CmdOrCtrl+Y' },

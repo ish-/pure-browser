@@ -67,6 +67,8 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
 
   'nav.back': ({ manager }) => manager?.goBack(),
   'nav.forward': ({ manager }) => manager?.goForward(),
+  'nav.backAcrossTabs': ({ manager }) => manager?.moveInTimeline(-1),
+  'nav.forwardAcrossTabs': ({ manager }) => manager?.moveInTimeline(1),
 
   'view.commandPalette': ({ manager }) => manager?.showTabSwitcher('search', '>'),
   'view.history': ({ manager }) => manager?.showHistory(),

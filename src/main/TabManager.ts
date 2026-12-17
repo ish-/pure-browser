@@ -55,6 +55,15 @@ export interface TabManagerState {
 
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
+/** A place the user was at: a tab and an entry of its navHistory (see moveInTimeline). */
+interface TimelineLocation {
+  tabId: string;
+  index: number;
+  url: string;
+}
+
+const TIMELINE_MAX = 100;
+
 const isDev = process.env.NODE_ENV !== 'production';
 
 export class TabManager {
@@ -75,6 +84,14 @@ export class TabManager {
   private tabsOrder: 'mru' | 'open' = 'mru';
   /** Tab whose page has an open Go to Heading session (it scrolls back if the list closes unused). */
   private outlineTarget: Electron.WebContents | null = null;
+  /**
+   * Back/forward across tabs, like VS Code's Go Back / Go Forward: each place the active
+   * tab arrived at, by navigating or by being switched to, in order. Per window, not saved.
+   */
+  private timeline: TimelineLocation[] = [];
+  private timelinePos = -1;
+  /** True while a timeline move switches tabs, so the move is not recorded as a new place. */
+  private movingInTimeline = false;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -266,6 +283,7 @@ export class TabManager {
           }
           t.url = url;
           this.syncNavHistory(t);
+          if (id === this.activeTabId) this.recordLocation();
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(url, t.title);
@@ -278,6 +296,7 @@ export class TabManager {
         if (t && isMainFrame) {
           t.url = url;
           this.syncNavHistory(t);
+          if (isMainFrame && id === this.activeTabId) this.recordLocation();
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(url, t.title);
@@ -519,6 +538,82 @@ export class TabManager {
     if (entries.length) tab.navHistory = { entries, currentIndex: Math.max(history.getActiveIndex(), 0) };
   }
 
+  /* ────── Back/forward across tabs (the timeline) ────── */
+
+  /** Record where the active tab is now. Called when it navigates and when a tab is switched to. */
+  private recordLocation() {
+    if (this.movingInTimeline || !this.activeTabId) return;
+    const tab = this.tabs.get(this.activeTabId);
+    if (!tab) return;
+    const nh = tab.navHistory;
+    const loc: TimelineLocation = { tabId: tab.id, index: nh.currentIndex, url: nh.entries[nh.currentIndex] ?? tab.url };
+    const cur = this.timeline[this.timelinePos];
+    if (cur && cur.tabId === loc.tabId && cur.index === loc.index) {
+      // The same entry rewritten in place: a redirect, or the landing of a managed back/forward.
+      cur.url = loc.url;
+      return;
+    }
+    this.timeline.splice(this.timelinePos + 1);
+    this.timeline.push(loc);
+    if (this.timeline.length > TIMELINE_MAX) this.timeline.shift();
+    this.timelinePos = this.timeline.length - 1;
+  }
+
+  /** Drop a closed tab's places, merging neighbours that become the same place. */
+  private forgetLocations(tabId: string) {
+    const kept: TimelineLocation[] = [];
+    let pos = -1;
+    this.timeline.forEach((loc, i) => {
+      const prev = kept[kept.length - 1];
+      const same = prev && prev.tabId === loc.tabId && prev.index === loc.index;
+      if (loc.tabId !== tabId && !same) kept.push(loc);
+      if (i === this.timelinePos) pos = kept.length - 1;
+    });
+    this.timeline = kept;
+    this.timelinePos = pos;
+  }
+
+  /**
+   * Go back (-1) or forward (1) across tabs: to the previous or next place in the
+   * timeline, switching tabs and moving within a tab's history as needed. Skips
+   * places that no longer exist (tab closed, or its history entry replaced).
+   */
+  public moveInTimeline(direction: -1 | 1) {
+    for (let i = this.timelinePos + direction; i >= 0 && i < this.timeline.length; i += direction) {
+      const loc = this.timeline[i];
+      const tab = this.tabs.get(loc.tabId);
+      if (!tab) continue;
+      const entries = tab.navHistory.entries;
+      const index = entries[loc.index] === loc.url ? loc.index : entries.lastIndexOf(loc.url);
+      if (index < 0) continue;
+      if (tab.id === this.activeTabId && index === tab.navHistory.currentIndex) continue; // already here
+      loc.index = index;
+      this.timelinePos = i;
+      this.goToLocation(tab, index);
+      return;
+    }
+  }
+
+  private goToLocation(tab: TabData, index: number) {
+    const nh = tab.navHistory;
+    this.movingInTimeline = true;
+    try {
+      if (!tab.view) {
+        // A restored tab that never loaded: have its first load be the wanted entry.
+        nh.currentIndex = index;
+        tab.url = nh.entries[index];
+        this.switchToTab(tab.id);
+      } else {
+        if (tab.id !== this.activeTabId) this.switchToTab(tab.id);
+        if (nh.currentIndex !== index) this.goToHistoryIndex(tab.id, index);
+      }
+    } finally {
+      this.movingInTimeline = false;
+    }
+    this.updateTitleBar();
+    this.onStateChange();
+  }
+
   /**
    * @param keepUi Leave the open overlay on top and focused instead of hiding it
    *               (closing the active tab from the switcher keeps the switcher open).
@@ -544,6 +639,7 @@ export class TabManager {
 
     // Update switch history: move to front (MRU)
     this.switchHistory = [id, ...this.switchHistory.filter(tid => tid !== id)];
+    this.recordLocation();
 
     // Push Target Tab to top of stack
     try {
@@ -586,6 +682,7 @@ export class TabManager {
     this.tabs.delete(id);
     this.openOrder = this.openOrder.filter(tid => tid !== id);
     this.switchHistory = this.switchHistory.filter(tid => tid !== id);
+    this.forgetLocations(id);
     if (wasActive) this.activeTabId = null;
 
     if (tab.view) {

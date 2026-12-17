@@ -39,6 +39,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: keysOf('page.openUrl'), label: 'Open URL or search in this tab' },
       { keys: keysOf('nav.back', 'nav.forward'), label: 'Back / forward' },
       ...(isMac ? [{ keys: [], gesture: 'Two-finger swipe', label: 'Back / forward' }] : []),
+      { keys: keysOf('nav.backAcrossTabs', 'nav.forwardAcrossTabs'), label: 'Back / forward across tabs' },
       { keys: keysOf('page.reload'), label: 'Reload' },
       { keys: keysOf('page.hardReload'), label: 'Reload, bypassing the cache' },
     ],
