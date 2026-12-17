@@ -1,4 +1,7 @@
 import { ipcRenderer } from 'electron';
+import { watchProtectedContent } from './drmNotice';
+
+watchProtectedContent();
 
 // Minimal preload for tabs. Currently just testing ground.
 document.addEventListener('DOMContentLoaded', () => {

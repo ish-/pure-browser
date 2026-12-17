@@ -14,6 +14,7 @@ import { setupSitePermissions, listSitePermissions, setSitePermission, clearSite
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
+import { setupDrmNotice } from './drmNotice';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -34,6 +35,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 useChromeUserAgent();
+setupDrmNotice();
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
