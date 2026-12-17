@@ -1,4 +1,4 @@
-import { ipcMain, WebContents } from 'electron';
+import { ipcMain, net, Session, WebContents } from 'electron';
 
 /**
  * Pages that failed to load, and certificate errors the user may step over.
@@ -13,7 +13,8 @@ import { ipcMain, WebContents } from 'electron';
  * Electron refuses every invalid certificate ('certificate-error'). The error page of a refused
  * main-frame certificate offers to proceed: that adds an exception for the host, that certificate
  * and that error, kept in memory until quit, and reloads. Subframes and subresources with an
- * invalid certificate are refused unless their host has such an exception.
+ * invalid certificate are refused unless their host has such an exception. A host under HSTS gets
+ * no way past the error, as in Chrome (hstsApplies).
  */
 
 /** What the error page shows. Sent to preload-tab. */
@@ -41,6 +42,11 @@ export interface CertificateErrorInfo {
   validExpiry: number;
   /** As sha256/<base64>. */
   fingerprint: string;
+  /**
+   * The host is under HSTS (preloaded, or announced by the site earlier in this run): no way past
+   * the error. Unknown (undefined) until hstsApplies answers; proceeding needs `false`.
+   */
+  hsts?: boolean;
 }
 
 /** Chromium's ERR_ABORTED: a stopped load, a download, a navigation replaced by another. No error page. */
@@ -48,6 +54,8 @@ const ERR_ABORTED = -3;
 
 /** The error each tab shows; dropped when the tab starts or commits another page. */
 const errors = new WeakMap<WebContents, LoadErrorInfo>();
+/** Resolves once an error's details are complete (the HSTS check of a certificate error). */
+const complete = new WeakMap<LoadErrorInfo, Promise<LoadErrorInfo>>();
 /** The last refused main-frame certificate of each tab, until its did-fail-load. */
 const refused = new WeakMap<WebContents, CertificateErrorInfo & { url: string }>();
 /** An error page that asked before main saw its did-fail-load. */
@@ -57,6 +65,43 @@ const exceptions = new Set<string>();
 
 /** How long an error page waits for its did-fail-load. */
 const WAIT_MS = 2000;
+/** How long the HSTS check may take; past that the host counts as under HSTS. */
+const HSTS_CHECK_MS = 2000;
+
+/**
+ * Whether Chromium enforces HTTPS for the host (HSTS). Electron lets 'certificate-error' accept a
+ * certificate even then, which Chrome never does, and has no API for the HSTS state, so this asks
+ * the network stack: an http:// request to an HSTS host is redirected to https:// inside Chromium
+ * (307, Non-Authoritative-Reason: HSTS) before any connection. Port 1 is one Chromium refuses to
+ * connect to (ERR_UNSAFE_PORT), checked after HSTS, so the probe never reaches the network. Any
+ * other outcome counts as HSTS: no way past the error is the safe side.
+ */
+function hstsApplies(ses: Session, hostname: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (hsts: boolean, why: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (hsts) console.log(`[LoadErrors] ${hostname}: no proceeding (${why})`);
+      resolve(hsts);
+    };
+    const timer = setTimeout(() => finish(true, 'HSTS check timed out'), HSTS_CHECK_MS);
+    try {
+      const request = net.request({ url: `http://${hostname}:1/`, session: ses, redirect: 'manual', useSessionCookies: false });
+      request.on('redirect', (_status, _method, _url, headers) => {
+        const reason = Object.entries(headers).find(([k]) => k.toLowerCase() === 'non-authoritative-reason')?.[1]?.[0];
+        finish(true, reason === 'HSTS' ? 'HSTS' : `unexpected redirect (${reason ?? 'no reason'})`);
+        request.abort();
+      });
+      request.on('error', (e) => finish(!/ERR_UNSAFE_PORT/.test(e.message), `HSTS check: ${e.message}`));
+      request.on('response', () => finish(true, 'unexpected response to the HSTS check'));
+      request.end();
+    } catch (e) {
+      finish(true, `HSTS check failed: ${e}`);
+    }
+  });
+}
 
 const hostOf = (url: string) => {
   try { return new URL(url).host; } catch { return ''; }
@@ -105,11 +150,19 @@ export function watchLoadErrors(wc: WebContents, onFailed: () => void): void {
     const cert = refused.get(wc);
     refused.delete(wc);
     const info: LoadErrorInfo = { url, code, name };
+    let checked: Promise<LoadErrorInfo> = Promise.resolve(info);
     if (cert && cert.url === url) {
       const { url: _url, ...certificate } = cert;
       info.certificate = certificate;
+      let hostname = '';
+      try { hostname = new URL(url).hostname; } catch {}
+      checked = hstsApplies(wc.session, hostname).then((hsts) => {
+        certificate.hsts = hsts;
+        return info;
+      });
     }
     errors.set(wc, info);
+    complete.set(info, checked);
     waiting.get(wc)?.(info);
     waiting.delete(wc);
     onFailed();
@@ -121,11 +174,12 @@ export function setupLoadErrors(): void {
   // Asked by preload-tab in every chrome-error:// document. Null when main knows of no error.
   ipcMain.handle('load-error:get', (event): LoadErrorInfo | null | Promise<LoadErrorInfo | null> => {
     const wc = event.sender;
+    const whenComplete = (i: LoadErrorInfo) => complete.get(i) ?? Promise.resolve(i);
     const info = errors.get(wc);
-    if (info) return info;
+    if (info) return whenComplete(info);
     return new Promise((resolve) => {
       const timer = setTimeout(() => { waiting.delete(wc); resolve(null); }, WAIT_MS);
-      waiting.set(wc, (i) => { clearTimeout(timer); resolve(i); });
+      waiting.set(wc, (i) => { clearTimeout(timer); resolve(whenComplete(i)); });
     });
   });
 
@@ -134,10 +188,10 @@ export function setupLoadErrors(): void {
   });
 
   // Only the error page's own preload can send this (pages have no ipcRenderer), and only while
-  // the tab shows a refused certificate.
+  // the tab shows a refused certificate of a host known not to be under HSTS.
   ipcMain.on('load-error:proceed', (event) => {
     const cert = errors.get(event.sender)?.certificate;
-    if (!cert) return;
+    if (!cert || cert.hsts !== false) return;
     exceptions.add(exceptionKey(cert.host, cert.fingerprint, cert.error));
     console.log(`[LoadErrors] proceeding to ${cert.host} despite ${cert.error}`);
     event.sender.reload();

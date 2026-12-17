@@ -196,8 +196,13 @@ function render(info: LoadErrorInfo): void {
     row('Issued by', cert.issuer);
     row('Valid', `${formatDate(cert.validStart)} – ${formatDate(cert.validExpiry)}`);
     row('Fingerprint', cert.fingerprint);
-    const proceed = details.appendChild(el('button', { class: 'danger' }, `Proceed to ${label} (unsafe)`));
-    proceed.addEventListener('click', (e) => { if (e.isTrusted) ipcRenderer.send('load-error:proceed'); });
+    if (cert.hsts === false) {
+      const proceed = details.appendChild(el('button', { class: 'danger' }, `Proceed to ${label} (unsafe)`));
+      proceed.addEventListener('click', (e) => { if (e.isTrusted) ipcRenderer.send('load-error:proceed'); });
+    } else {
+      // Chrome's words for a host under HSTS (or one whose check failed): no way past.
+      details.append(el('p', {}, `You cannot visit ${label} right now because the website uses HSTS. Network errors and attacks are usually temporary, so this page will probably work later.`));
+    }
 
     const toggle = button('Advanced', () => {
       details.hidden = !details.hidden;

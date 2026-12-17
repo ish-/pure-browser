@@ -24,7 +24,7 @@ export function AuthPrompt(props: { request: AuthPromptInfo }) {
       <div class="AuthPrompt__title">{props.request.isProxy ? 'Sign in to the proxy' : 'Sign in'}</div>
       <div class="AuthPrompt__origin">{props.request.origin}</div>
       <Show when={props.request.realm}>
-        <div class="AuthPrompt__realm">The site says: “{props.request.realm}”</div>
+        <div class="AuthPrompt__realm">{props.request.isProxy ? 'The proxy says' : 'The site says'}: “{props.request.realm}”</div>
       </Show>
       <Show when={props.request.retry}>
         <div class="AuthPrompt__note --error">The username or password was not accepted.</div>

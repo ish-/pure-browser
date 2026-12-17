@@ -11,7 +11,7 @@ import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
 import { loadFavicon } from './favicon';
 import { fadeOutAndClose } from './tabCloseFade';
 import { watchLoadErrors, showsLoadError } from './loadErrors';
-import { isCrash, askAboutCrash } from './tabCrash';
+import { isCrash, askAboutCrash, askAboutHang, exitHungPage } from './tabCrash';
 import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -442,6 +442,7 @@ export class TabManager {
     // Keeps the switcher's audio icon current while it is open.
     view.webContents.on('audio-state-changed', () => this.broadcastTabsUpdate());
     view.webContents.on('render-process-gone', (_e, details) => void this.tabCrashed(id, details));
+    view.webContents.on('unresponsive', () => void this.tabHung(id));
     // A popup's window.close() destroys its webContents: the tab goes with it, back to the tab in
     // MRU order. Registered before trackTab, whose own echo (removeTab) then finds nothing. Not
     // while the window closes: main.ts has dropped this manager by then.
@@ -608,7 +609,7 @@ export class TabManager {
    */
   private async tabCrashed(id: string, details: Electron.RenderProcessGoneDetails) {
     const tab = this.tabs.get(id);
-    if (!tab || !isCrash(details) || this.mainWindow.isDestroyed()) return;
+    if (!tab || !isCrash(details, tab.view?.webContents) || this.mainWindow.isDestroyed()) return;
     console.log(`[TabManager] Tab ${id} is gone (${details.reason}): ${tab.url}`);
     if (id !== this.activeTabId) return;
     const choice = await askAboutCrash(this.mainWindow, tab, details);
@@ -617,6 +618,24 @@ export class TabManager {
     if (!wc || wc.isDestroyed() || !wc.isCrashed()) return;
     if (choice === 'reload') wc.reload();
     else if (choice === 'close') this.closeTab(id);
+  }
+
+  /**
+   * The active tab's page stopped answering (tabCrash.ts): wait, or end it and reload or close the
+   * tab. A hung tab in the background asks once it is in front and gets input again.
+   */
+  private async tabHung(id: string) {
+    const tab = this.tabs.get(id);
+    const wc = tab?.view?.webContents;
+    if (!tab || !wc || id !== this.activeTabId || this.mainWindow.isDestroyed()) return;
+    console.log(`[TabManager] Tab ${id} is unresponsive: ${tab.url}`);
+    const choice = await askAboutHang(this.mainWindow, tab, wc);
+    const current = () => !wc.isDestroyed() && this.tabs.get(id)?.view?.webContents === wc;
+    if (!current() || choice === 'wait') return;
+    await exitHungPage(wc);
+    if (!current()) return;
+    if (choice === 'reload') wc.reload();
+    else this.closeTab(id);
   }
 
   /**
