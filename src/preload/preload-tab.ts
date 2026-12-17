@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 import { watchProtectedContent } from './drmNotice';
 import { drawLoadErrorPage } from './errorPage';
+import { closedShadow, h } from './shadowDom';
 
 watchProtectedContent();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).
@@ -111,83 +112,66 @@ document.addEventListener('DOMContentLoaded', () => {
   let arrowEl: Element | null = null;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const INDICATOR_CSS = `
+    .overlay {
+      position: fixed;
+      top: 0; bottom: 0;
+      width: 60px;
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+    .overlay--back    { left: 0;  justify-content: flex-start; }
+    .overlay--forward { right: 0; justify-content: flex-end;   }
+    .circle {
+      width: ${CIRCLE_SIZE}px;
+      height: ${CIRCLE_SIZE}px;
+      border-radius: 50%;
+      background: rgba(66, 66, 66, 0.92);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+      transition: background 0.12s ease, box-shadow 0.12s ease;
+      will-change: transform, opacity;
+    }
+    .circle--reached {
+      background: rgba(55, 55, 55, 1);
+      box-shadow: 0 0 0 3px rgba(130,160,255,0.55),
+                  0 2px 10px rgba(0,0,0,0.35);
+    }
+    .circle--leaving {
+      transition: transform ${LEAVE_MS}ms ease-out, opacity ${LEAVE_MS}ms ease-out,
+                  background 0.12s ease, box-shadow 0.12s ease;
+    }
+    .arrow {
+      width: 20px;
+      height: 20px;
+      color: rgba(255,255,255,0.88);
+      transition: color 0.12s ease;
+    }
+    .circle--reached .arrow { color: #fff; }
+    .arrow--forward { transform: scaleX(-1); }
+    .arrow .close, .arrow--close polyline { display: none; }
+    .arrow--close .close { display: inline; }
+  `;
+
   function ensureIndicator(): boolean {
     if (!host) {
-      host = document.createElement('div');
+      // Built whole before it is kept: a half-built indicator must not stay behind.
+      const el = document.createElement('div');
       // Inline !important beats any page rule that matches the host.
-      host.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important;'
+      el.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important;'
         + ' pointer-events: none !important; z-index: 2147483647 !important;';
-      const shadow = host.attachShadow({ mode: 'closed' });
-      shadow.innerHTML = `
-        <style>
-          .overlay {
-            position: fixed;
-            top: 0; bottom: 0;
-            width: 60px;
-            display: flex;
-            align-items: center;
-            pointer-events: none;
-          }
-          .overlay--back    { left: 0;  justify-content: flex-start; }
-          .overlay--forward { right: 0; justify-content: flex-end;   }
-          .circle {
-            width: ${CIRCLE_SIZE}px;
-            height: ${CIRCLE_SIZE}px;
-            border-radius: 50%;
-            background: rgba(66, 66, 66, 0.92);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.28);
-            transition: background 0.12s ease, box-shadow 0.12s ease;
-            will-change: transform, opacity;
-          }
-          .circle--reached {
-            background: rgba(55, 55, 55, 1);
-            box-shadow: 0 0 0 3px rgba(130,160,255,0.55),
-                        0 2px 10px rgba(0,0,0,0.35);
-          }
-          .circle--leaving {
-            transition: transform ${LEAVE_MS}ms ease-out, opacity ${LEAVE_MS}ms ease-out,
-                        background 0.12s ease, box-shadow 0.12s ease;
-          }
-          .arrow {
-            width: 20px;
-            height: 20px;
-            color: rgba(255,255,255,0.88);
-            transition: color 0.12s ease;
-          }
-          .circle--reached .arrow { color: #fff; }
-          .arrow--forward { transform: scaleX(-1); }
-          .arrow .close, .arrow--close polyline { display: none; }
-          .arrow--close .close { display: inline; }
-        </style>
-        <div class="overlay" id="overlay">
-          <div class="circle" id="circle">
-            <svg class="arrow" id="arrow" viewBox="0 0 24 24">
-              <polyline
-                points="15,6 9,12 15,18"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <path
-                class="close"
-                d="M7,7 L17,17 M17,7 L7,17"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.4"
-                stroke-linecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-      `;
-      overlayEl = shadow.getElementById('overlay') as HTMLDivElement;
-      circleEl = shadow.getElementById('circle') as HTMLDivElement;
-      arrowEl = shadow.getElementById('arrow');
+      const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': '2.4', 'stroke-linecap': 'round' };
+      const arrow = h('svg:svg', { class: 'arrow', viewBox: '0 0 24 24' },
+        h('svg:polyline', { ...stroke, points: '15,6 9,12 15,18', 'stroke-linejoin': 'round' }),
+        h('svg:path', { ...stroke, class: 'close', d: 'M7,7 L17,17 M17,7 L7,17' }),
+      );
+      const circle = h('div', { class: 'circle' }, arrow) as HTMLDivElement;
+      const overlay = h('div', { class: 'overlay' }, circle) as HTMLDivElement;
+      closedShadow(el, INDICATOR_CSS).append(overlay);
+      [host, overlayEl, circleEl, arrowEl] = [el, overlay, circle, arrow];
     }
     // A page that rebuilds <html> (document.open, hydrating the whole document) drops the host.
     if (!host.isConnected) {
@@ -411,8 +395,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function finish(g: Gesture, commit: boolean, why: string) {
     log(`${commit ? 'COMMIT' : 'cancel'} ${g.dir} (${why}), shown=${g.shown.toFixed(0)}, speed=${g.decay.startSpeed.toFixed(2)}`);
     g.phase = 'done';
-    releaseIndicator(g.dir, commit);
+    // Navigate first: the arrow is only drawn, and nothing that goes wrong with it may cancel the swipe.
     if (commit) ipcRenderer.send(g.dir === 'back' ? 'nav-gesture-back' : 'nav-gesture-forward');
+    releaseIndicator(g.dir, commit);
   }
 
   function onSilence() {

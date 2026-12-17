@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { closedShadow, h } from './shadowDom';
 
 // ---------------------------------------------------------------------------
 // A notice when a page asks for DRM it cannot get. Stock Electron has no Widevine CDM, so
@@ -12,6 +13,26 @@ import { contextBridge, ipcRenderer } from 'electron';
 // ---------------------------------------------------------------------------
 
 const SHOW_MS = 9000;
+
+const NOTICE_CSS = `
+  .notice {
+    max-width: 460px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: rgba(40, 40, 40, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.92);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+    cursor: default;
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 0.18s ease-out, transform 0.18s ease-out;
+  }
+  .notice--shown { opacity: 1; transform: none; }
+  .title { font-weight: 600; color: #fff; }
+`;
 
 export function watchProtectedContent(): void {
   let reported = false;
@@ -58,33 +79,11 @@ function showNotice(): void {
     + ' left: 0 !important; right: 0 !important; display: flex !important;'
     + ' justify-content: center !important; pointer-events: none !important;'
     + ' z-index: 2147483647 !important;';
-  const shadow = host.attachShadow({ mode: 'closed' });
-  shadow.innerHTML = `
-    <style>
-      .notice {
-        max-width: 460px;
-        padding: 10px 16px;
-        border-radius: 10px;
-        background: rgba(40, 40, 40, 0.94);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        color: rgba(255, 255, 255, 0.92);
-        font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-        pointer-events: auto;
-        cursor: default;
-        opacity: 0;
-        transform: translateY(-6px);
-        transition: opacity 0.18s ease-out, transform 0.18s ease-out;
-      }
-      .notice--shown { opacity: 1; transform: none; }
-      .title { font-weight: 600; color: #fff; }
-    </style>
-    <div class="notice" id="notice" role="alert">
-      <div class="title">Protected content can’t play here</div>
-      This site uses DRM (Widevine), which pure-browser doesn’t have, so its music and video won’t start.
-    </div>
-  `;
-  const notice = shadow.getElementById('notice')!;
+  const notice = h('div', { class: 'notice', role: 'alert' },
+    h('div', { class: 'title' }, 'Protected content can’t play here'),
+    'This site uses DRM (Widevine), which pure-browser doesn’t have, so its music and video won’t start.',
+  );
+  closedShadow(host, NOTICE_CSS).append(notice);
   document.documentElement.appendChild(host);
   requestAnimationFrame(() => notice.classList.add('notice--shown'));
 
