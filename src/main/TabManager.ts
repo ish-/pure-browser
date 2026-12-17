@@ -1,4 +1,4 @@
-import { WebContentsView, BrowserWindow } from 'electron';
+import { WebContentsView, BrowserWindow, clipboard } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -6,6 +6,7 @@ import { trackTab, markActiveTab } from './extensions';
 import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls';
 import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
+import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
 import { loadFavicon } from './favicon';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -72,6 +73,8 @@ export class TabManager {
   private findTarget: Electron.WebContents | null = null;
   /** Order of the last list sent to the switcher, so updates while it is open keep that order. */
   private tabsOrder: 'mru' | 'open' = 'mru';
+  /** Tab whose page has an open Go to Heading session (it scrolls back if the list closes unused). */
+  private outlineTarget: Electron.WebContents | null = null;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -615,12 +618,16 @@ export class TabManager {
       this.setUiMode('omnibar', intent);
   }
 
-  public showTabSwitcher(intent: string = 'search') {
-      if (this.tabs.size === 0) return;
+  /**
+   * @param query Text to open with. A leading `>`, `@`, `#` or `?` turns the switcher's
+   *              box into another list (commands, headings, history, help): see QuickOpen.
+   */
+  public showTabSwitcher(intent: 'search' | 'navigate' = 'search', query: string = '') {
+      if (this.tabs.size === 0 && !query) return;
       // 'search' (Cmd+E) shows tabs in open order; 'navigate' (Ctrl+Tab) shows MRU order
       this.tabsOrder = intent === 'search' ? 'open' : 'mru';
       this.broadcastTabsUpdate();
-      this.setUiMode('tab-switcher', intent);
+      this.setUiMode('tab-switcher', intent, query);
   }
 
   public handleTabNavigate(direction: 'next' | 'prev') {
@@ -682,6 +689,49 @@ export class TabManager {
     void clearFind(wc, keepSelection && wc === this.activeWebContents());
   }
 
+  /* ────── Go to Heading (engine in pageOutline.ts) ────── */
+
+  /** Start a session in the active tab and list its headings. */
+  public async outlineList(): Promise<OutlineResult> {
+    const wc = this.activeWebContents();
+    if (this.currentMode !== 'tab-switcher' || !wc) return EMPTY_OUTLINE;
+    this.outlineTarget = wc;
+    return listOutline(wc);
+  }
+
+  /** The selection moved: scroll the page to that heading. */
+  public outlinePreview(index: number) {
+    const wc = this.outlineTarget;
+    if (wc && !wc.isDestroyed() && wc === this.activeWebContents()) void previewOutline(wc, index);
+  }
+
+  /** Go to the heading and close the list; with `copyLink`, also copy the heading's URL. */
+  public async outlineAccept(index: number, copyLink: boolean) {
+    const wc = this.outlineTarget;
+    this.outlineTarget = null; // ended here, so hiding the list does not scroll back
+    this.hideUi();
+    if (!wc || wc.isDestroyed() || wc !== this.activeWebContents()) return;
+    const link = await commitOutline(wc, index, copyLink);
+    if (link) clipboard.writeText(link).catch((err) => console.error('[outline] copy failed:', err));
+  }
+
+  /** End the session without choosing a heading: the page scrolls back. */
+  public outlineCancel() {
+    const wc = this.outlineTarget;
+    this.outlineTarget = null;
+    if (wc && !wc.isDestroyed()) void cancelOutline(wc);
+  }
+
+  /** URL and title of the active tab, for the copy commands. */
+  public activeTabInfo(): { url: string; title: string } | undefined {
+    const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+    return tab ? { url: tab.url, title: tab.title } : undefined;
+  }
+
+  public toggleActiveTabMute() {
+    if (this.activeTabId) this.toggleTabMute(this.activeTabId);
+  }
+
   /** Open an internal browser:// page as a tab (reuse existing if found) */
   private openInternalPage(url: string): string {
     // Find existing tab with this URL
@@ -724,12 +774,13 @@ export class TabManager {
       }
   }
 
-  private setUiMode(mode: UiMode, intent?: string) {
+  private setUiMode(mode: UiMode, intent?: string, query?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
 
       if (this.currentMode === 'find' && mode !== 'find') this.endFind(mode === 'hidden');
+      if (this.outlineTarget && mode !== 'tab-switcher') this.outlineCancel();
       this.currentMode = mode;
-      
+
       let payload: any = undefined;
       if (mode === 'omnibar') {
           payload = { intent };
@@ -740,7 +791,7 @@ export class TabManager {
               }
           }
       } else if (mode === 'tab-switcher') {
-          payload = { intent };
+          payload = { intent, query: query ?? '' };
       }
 
       this.uiView.webContents.send('update-ui-mode', mode, payload);

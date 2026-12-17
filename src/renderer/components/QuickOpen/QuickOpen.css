@@ -1,0 +1,73 @@
+/* Lives inside the TabSwitcher box (a flex column): takes the rest of its height and scrolls. */
+.QuickOpen {
+  @apply flex flex-col flex-1 min-h-0;
+}
+
+.QuickOpen__list {
+  @apply flex-1 overflow-y-auto p-2 m-0 list-none;
+}
+
+.QuickOpen__list::-webkit-scrollbar {
+  display: none;
+}
+
+.QuickOpen__item {
+  @apply flex items-center gap-3 px-3 py-2 rounded-xl cursor-pointer transition-colors text-white;
+}
+
+.QuickOpen__item.--selected,
+.QuickOpen__item:hover {
+  @apply bg-white/10;
+}
+
+.QuickOpen__item-icon {
+  @apply flex items-center justify-center w-8 h-8 rounded-lg bg-gray-800 text-gray-300 text-xs font-semibold shrink-0;
+}
+
+.QuickOpen__item-content {
+  @apply flex flex-1 flex-col overflow-hidden;
+}
+
+.QuickOpen__item-label {
+  @apply text-sm font-medium truncate;
+}
+
+.QuickOpen__item-label mark {
+  @apply bg-blue-500/30 text-blue-200 rounded-sm;
+}
+
+.QuickOpen__item-detail {
+  @apply text-xs text-gray-400 truncate;
+}
+
+.QuickOpen__item-hint {
+  @apply flex items-center gap-2 shrink-0 text-gray-400;
+}
+
+.QuickOpen__keys {
+  @apply inline-flex gap-0.5;
+}
+
+.QuickOpen__key {
+  @apply inline-flex items-center justify-center min-w-[1.4rem] h-5 px-1 rounded-md bg-white/10 border border-white/10 text-[11px] font-sans text-gray-300;
+}
+
+.QuickOpen__state {
+  @apply text-xs px-1.5 py-0.5 rounded-md bg-white/5 text-gray-400;
+}
+
+.QuickOpen__state.--on {
+  @apply bg-emerald-500/20 text-emerald-300;
+}
+
+.QuickOpen__linkable {
+  @apply inline text-gray-500;
+}
+
+.QuickOpen__empty {
+  @apply p-6 text-center text-gray-400 text-sm;
+}
+
+.QuickOpen__footer {
+  @apply flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 border-t border-white/10 text-xs text-gray-400 shrink-0;
+}

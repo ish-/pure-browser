@@ -6,6 +6,9 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
+import { EMPTY_OUTLINE } from './pageOutline';
+import { setupCommands, runCommand, commandMenuItem } from './commands';
+import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 
@@ -249,9 +252,11 @@ async function restoreSessionCookies() {
   }
 }
 
-// The cheat sheet on browser://home lists these accelerators: keep
-// src/renderer/components/Hotkeys/hotkeyGroups.ts in sync when changing them.
+// Our own items come from the command registry (src/shared/commands.ts), which also
+// feeds the command palette and the cheat sheet on browser://home: change titles and
+// hotkeys there. Role items keep Electron's default accelerators.
 function setupMenu() {
+  const cmd = commandMenuItem;
   const template: MenuItemConstructorOptions[] = [
     ...(process.platform === 'darwin'
       ? [
@@ -274,31 +279,9 @@ function setupMenu() {
     {
       label: 'File',
       submenu: [
-        {
-          label: 'New Window',
-          accelerator: 'CmdOrCtrl+N',
-          click: () => createWindow()
-        },
-        {
-          label: 'New Tab',
-          accelerator: 'CmdOrCtrl+T',
-          click: () => {
-            const win = BrowserWindow.getFocusedWindow();
-            if (win) windowManagers.get(win.id)?.showOmnibar('new-tab');
-          }
-        },
-        {
-          label: 'Close Tab',
-          accelerator: 'CmdOrCtrl+W',
-          click: () => {
-            const win = BrowserWindow.getFocusedWindow();
-            if (!win) return;
-            const manager = windowManagers.get(win.id);
-            // Browser windows close a tab; other windows (extension popups) close themselves.
-            if (manager) manager.closeCurrentTab();
-            else win.close();
-          }
-        },
+        cmd('window.new'),
+        cmd('tab.new'),
+        cmd('tab.close'),
         { type: 'separator' },
         { role: 'quit' }
       ]
@@ -332,157 +315,50 @@ function setupMenu() {
               { role: 'selectAll' }
             ] as MenuItemConstructorOptions[]),
         { type: 'separator' },
-        {
-          // Toggles (Cmd/Ctrl+Alt+R regex, Cmd/Ctrl+Alt+C case) and Cmd/Ctrl+Enter (click)
-          // are handled by the find bar itself, see FindBar.tsx.
-          label: 'Find…',
-          accelerator: 'CmdOrCtrl+F',
-          click: () => {
-            const win = BrowserWindow.getFocusedWindow();
-            if (win) windowManagers.get(win.id)?.showFind();
-          }
-        }
+        // Toggles (Cmd/Ctrl+Alt+R regex, Cmd/Ctrl+Alt+C case) and Cmd/Ctrl+Enter (click)
+        // are handled by the find bar itself, see FindBar.tsx.
+        cmd('page.find'),
+        cmd('page.goToHeading'),
       ]
     },
     {
       label: 'View',
       submenu: [
-          {
-            label: 'Open URL / Search',
-            accelerator: 'CmdOrCtrl+L',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showOmnibar('current-tab');
-            }
-          },
-          {
-            label: 'Switch Tab',
-            accelerator: 'CmdOrCtrl+P',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showTabSwitcher();
-            }
-          },
-          {
-            label: 'Search Tabs',
-            accelerator: 'CmdOrCtrl+E',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showTabSwitcher('search');
-            }
-          },
-          {
-            label: 'History',
-            accelerator: 'CmdOrCtrl+Y',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showHistory();
-            }
-          },
-          {
-            label: 'Extensions',
-            accelerator: 'CmdOrCtrl+Shift+E',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showExtensions();
-            }
-          },
-          {
-            label: 'Settings',
-            accelerator: 'CmdOrCtrl+,',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.showSettings();
-            }
-          },
+          cmd('view.commandPalette'),
+          cmd('page.openUrl'),
+          cmd('tab.switch'),
+          cmd('tab.search'),
+          cmd('view.history'),
+          cmd('view.extensions'),
+          cmd('view.settings'),
           { type: 'separator' },
-          {
-            label: 'Reload',
-            accelerator: 'CmdOrCtrl+R',
-            click: () => {
-              const win = BrowserWindow.getFocusedWindow();
-              if (win) windowManagers.get(win.id)?.reloadActiveTab();
-            }
-          },
-          {
-            label: 'Force Reload',
-            accelerator: 'CmdOrCtrl+Shift+R',
-            click: () => {
-              const win = BrowserWindow.getFocusedWindow();
-              if (win) windowManagers.get(win.id)?.reloadActiveTab(true);
-            }
-          },
-          {
-            label: 'Toggle Developer Tools',
-            accelerator: 'CmdOrCtrl+Alt+I',
-            click: () => {
-              const win = BrowserWindow.getFocusedWindow();
-              if (win) windowManagers.get(win.id)?.toggleDevTools();
-            }
-          },
+          cmd('page.reload'),
+          cmd('page.hardReload'),
+          cmd('view.devTools'),
           { type: 'separator' },
           { role: 'resetZoom' },
           { role: 'zoomIn' },
           { role: 'zoomOut' },
           { type: 'separator' },
           { role: 'togglefullscreen' },
+          // A checkbox: Electron flips `checked` before the click, then applyWindowControls sets it from the setting.
           ...(windowControlsSupported
-            ? [{
+            ? [cmd('view.windowControls', {
                 id: WINDOW_CONTROLS_MENU_ID,
-                label: 'Show Window Controls',
                 type: 'checkbox',
                 checked: browserSettings.showWindowControls === true,
-                accelerator: 'CmdOrCtrl+Shift+B',
-                // A checkbox item has already flipped `checked` when click runs.
-                click: (item) => {
-                  browserSettings.showWindowControls = item.checked;
-                  saveSettings(browserSettings);
-                  applyWindowControls();
-                  // An open browser://settings shows the toggle: keep it in step.
-                  for (const manager of windowManagers.values()) {
-                    manager.sendToInternalPages('settings:changed', 'showWindowControls', item.checked);
-                  }
-                }
-              }] as MenuItemConstructorOptions[]
+              })]
             : [])
       ]
     },
     {
       label: 'Navigation',
       submenu: [
-        {
-            label: 'Back',
-            accelerator: 'CmdOrCtrl+[',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.goBack();
-            }
-        },
-        {
-            label: 'Forward',
-            accelerator: 'CmdOrCtrl+]',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.goForward();
-            }
-        },
+        cmd('nav.back'),
+        cmd('nav.forward'),
         { type: 'separator' },
-        {
-            label: 'Next Tab',
-            accelerator: 'Ctrl+Tab',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.handleTabNavigate('next');
-            }
-        },
-        {
-            label: 'Previous Tab',
-            accelerator: 'Ctrl+Shift+Tab',
-            click: () => {
-                const win = BrowserWindow.getFocusedWindow();
-                if (win) windowManagers.get(win.id)?.handleTabNavigate('prev');
-            }
-        }
+        cmd('tab.next'),
+        cmd('tab.previous'),
       ]
     },
     {
@@ -676,6 +552,15 @@ ipcMain.on('navigate-active-tab', (event, url) => {
   if (win) windowManagers.get(win.id)?.navigateActiveTab(url);
 });
 
+// Command palette (`>` in the Cmd+P box): a command of src/shared/commands.ts
+ipcMain.on('commands:run', (event, id: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !isCommandId(id)) return;
+  // Close the palette first, so that commands acting on the page (reload, DevTools) get the tab.
+  windowManagers.get(win.id)?.hideUi();
+  runCommand(id, win);
+});
+
 // Find-in-page IPC Handlers
 ipcMain.handle('find:query', (event, query: string, opts: FindOptions) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -690,6 +575,27 @@ ipcMain.handle('find:step', (event, direction: 1 | -1) => {
 ipcMain.handle('find:activate', async (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) await windowManagers.get(win.id)?.findActivate();
+});
+
+// Go to Heading (`@` in the Cmd+P box), see pageOutline.ts
+ipcMain.handle('outline:list', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return (win && windowManagers.get(win.id)?.outlineList()) || EMPTY_OUTLINE;
+});
+
+ipcMain.on('outline:preview', (event, index: number) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.outlinePreview(Number(index));
+});
+
+ipcMain.on('outline:accept', (event, index: number, copyLink: boolean) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) void windowManagers.get(win.id)?.outlineAccept(Number(index), copyLink === true);
+});
+
+ipcMain.on('outline:cancel', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.outlineCancel();
 });
 
 // History IPC Handlers
@@ -727,7 +633,8 @@ ipcMain.handle('settings:get', () => {
   };
 });
 
-ipcMain.on('settings:set', (_event, key: string, value: any) => {
+/** Store a setting and apply what needs applying now. */
+function applySetting(key: string, value: any) {
   browserSettings[key] = value;
   saveSettings(browserSettings);
   // Zoom is the only setting that needs immediate application to existing tabs
@@ -741,6 +648,19 @@ ipcMain.on('settings:set', (_event, key: string, value: any) => {
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
+}
+
+/** Flip a boolean setting from the menu or the command palette; an open browser://settings follows. */
+function toggleSetting(key: string) {
+  const value = !browserSettings[key];
+  applySetting(key, value);
+  for (const manager of windowManagers.values()) {
+    manager.sendToInternalPages('settings:changed', key, value);
+  }
+}
+
+ipcMain.on('settings:set', (_event, key: string, value: any) => {
+  applySetting(key, value);
 });
 
 ipcMain.on('settings:reset', () => {
@@ -908,6 +828,11 @@ app.whenReady().then(async () => {
       version: `Electron ${process.versions.electron}`,
     });
   }
+  setupCommands({
+    managerFor: (win) => windowManagers.get(win.id),
+    createWindow: () => createWindow(),
+    toggleSetting,
+  });
   setupMenu();
   syncWebRequestHandlers();
   setupDownloadHandler();

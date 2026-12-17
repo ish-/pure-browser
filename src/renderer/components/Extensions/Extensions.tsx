@@ -1,11 +1,10 @@
 import { createSignal, createMemo, createEffect, onMount, onCleanup, For, Show } from 'solid-js';
 import { Puzzle, Store } from 'lucide-solid';
 import type { BrowserActionState, ExtensionActionState, ExtensionInfo } from '../../../preload/preload-ui';
+import { PARTITION, actionValue, runExtensionAction } from './extensionActions';
 import './Extensions.css';
 
 const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/';
-/** browserAction APIs take a session partition; '_self' is the overlay's own (default) session. */
-const PARTITION = '_self';
 
 type Row =
   | { kind: 'extension'; ext: ExtensionInfo; action?: ExtensionActionState }
@@ -31,12 +30,8 @@ export function Extensions() {
   const actionFor = (id: string) => actionState().actions.find((a) => a.id === id);
 
   /** Per-tab action values (title, badge, popup) override the extension-wide ones. */
-  const tabValue = <K extends 'title' | 'popup' | 'text' | 'color' | 'iconModified'>(action: ExtensionActionState | undefined, key: K) => {
-    if (!action) return undefined;
-    const tabId = actionState().activeTabId;
-    const perTab = tabId !== undefined ? action.tabs?.[tabId]?.[key] : undefined;
-    return perTab ?? action[key];
-  };
+  const tabValue = <K extends 'title' | 'popup' | 'text' | 'color' | 'iconModified'>(action: ExtensionActionState | undefined, key: K) =>
+    actionValue(actionState(), action, key);
 
   const rows = createMemo<Row[]>(() => {
     const q = query().trim().toLowerCase();
@@ -66,22 +61,9 @@ export function Extensions() {
       return;
     }
     if (!row.ext.hasAction) return;
-    const popup = tabValue(row.action, 'popup');
-    if (popup) {
-      // A window that opens where the palette is: below its top-left corner.
-      const rect = rootRef?.getBoundingClientRect();
-      const anchorRect = { x: rect?.left ?? 0, y: (rect?.top ?? 0) - 5, width: 0, height: 0 };
-      window.browserAPI?.extensionsOpenPopup(row.ext.id, popup, anchorRect, 'bottom right');
-      return;
-    }
-    // No popup: the click goes to chrome.action.onClicked.
-    window.browserAction?.activate(PARTITION, {
-      eventType: 'click',
-      extensionId: row.ext.id,
-      tabId: actionState().activeTabId ?? -1,
-      anchorRect: { x: 0, y: 0, width: 0, height: 0 },
-    });
-    window.browserAPI?.hideUi();
+    // A popup window opens where the palette is: below its top-left corner.
+    const rect = rootRef?.getBoundingClientRect();
+    runExtensionAction(row.ext.id, actionState(), { x: rect?.left ?? 0, y: rect?.top ?? 0 });
   };
 
   const remove = async (row: Row) => {

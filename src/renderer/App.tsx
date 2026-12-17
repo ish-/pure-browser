@@ -1,4 +1,4 @@
-import { createSignal, onMount, onCleanup, Show } from 'solid-js';
+import { batch, createSignal, onMount, onCleanup, Show } from 'solid-js';
 import type { UiMode } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
@@ -12,6 +12,10 @@ export function App() {
   const [omnibarInitialUrl, setOmnibarInitialUrl] = createSignal<string>('');
   const [omnibarIntent, setOmnibarIntent] = createSignal<'new-tab' | 'current-tab'>('new-tab');
   const [tabSwitcherIntent, setTabSwitcherIntent] = createSignal<'search' | 'navigate'>('search');
+  /** Text the switcher opens with: '>' (Cmd+Shift+P) or '@' (Cmd+Shift+O) open another list there. */
+  const [tabSwitcherQuery, setTabSwitcherQuery] = createSignal('');
+  /** Bumped on every open of the switcher so an already open one resets to the new query. */
+  const [tabSwitcherOpenCount, setTabSwitcherOpenCount] = createSignal(0);
   const [tabs, setTabs] = createSignal<Tab[]>([]);
   /** Bumped on every Cmd+F so an already open find bar refocuses. */
   const [findOpenCount, setFindOpenCount] = createSignal(0);
@@ -22,6 +26,14 @@ export function App() {
       window.browserAPI.onModeChanged((newMode: UiMode, payload?: any) => {
         // Before setMode, so a freshly mounted FindBar sees the new count once.
         if (newMode === 'find') setFindOpenCount((c) => c + 1);
+        // Same for the switcher: it mounts (or, already open, resets) with this intent and query.
+        if (newMode === 'tab-switcher') {
+          batch(() => {
+            setTabSwitcherIntent(payload?.intent === 'navigate' ? 'navigate' : 'search');
+            setTabSwitcherQuery(typeof payload?.query === 'string' ? payload.query : '');
+            setTabSwitcherOpenCount((c) => c + 1);
+          });
+        }
         setMode(newMode);
         if (newMode === 'omnibar' && payload) {
           if (typeof payload.url === 'string') {
@@ -32,13 +44,7 @@ export function App() {
           if (payload.intent) {
             setOmnibarIntent(payload.intent);
           }
-        } else if (newMode === 'tab-switcher') {
-          if (payload && payload.intent) {
-            setTabSwitcherIntent(payload.intent);
-          } else {
-            setTabSwitcherIntent('search');
-          }
-        } else {
+        } else if (newMode !== 'tab-switcher') {
           setOmnibarInitialUrl(''); // reset
           setOmnibarIntent('new-tab');
         }
@@ -83,7 +89,7 @@ export function App() {
       
       <Show when={mode() === 'tab-switcher'}>
         <div class="fixed inset-0 pointer-events-none">
-          <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} />
+          <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} query={tabSwitcherQuery()} openCount={tabSwitcherOpenCount()} />
         </div>
       </Show>
 

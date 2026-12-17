@@ -5,8 +5,9 @@ import type { FindOptions, FindResult } from '../main/findInPage';
 import type { TitleBarAction } from '../main/windowControls';
 import type { TabInfo } from '../main/TabManager';
 import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
+import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 
-export type { FindOptions, FindResult, TabInfo, SitePermissionEntry };
+export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 export interface ExtensionInfo {
@@ -121,6 +122,15 @@ contextBridge.exposeInMainWorld('browserAPI', {
   findQuery: (query: string, opts: FindOptions): Promise<FindResult> => ipcRenderer.invoke('find:query', query, opts),
   findStep: (direction: 1 | -1): Promise<FindResult> => ipcRenderer.invoke('find:step', direction),
   findActivate: (): Promise<void> => ipcRenderer.invoke('find:activate'),
+
+  // Command palette: ids of src/shared/commands.ts
+  runCommand: (id: string) => ipcRenderer.send('commands:run', id),
+
+  // Go to Heading (the engine runs in the active tab, see pageOutline.ts)
+  outlineList: (): Promise<OutlineResult> => ipcRenderer.invoke('outline:list'),
+  outlinePreview: (index: number) => ipcRenderer.send('outline:preview', index),
+  outlineAccept: (index: number, copyLink: boolean) => ipcRenderer.send('outline:accept', index, copyLink),
+  outlineCancel: () => ipcRenderer.send('outline:cancel'),
 });
 
 // Add TypeScript definition for window
@@ -175,6 +185,18 @@ declare global {
       findQuery: (query: string, opts: FindOptions) => Promise<FindResult>;
       findStep: (direction: 1 | -1) => Promise<FindResult>;
       findActivate: () => Promise<void>;
+      // Command palette
+      /** Close the overlay and run a command of src/shared/commands.ts. */
+      runCommand: (id: string) => void;
+      // Go to Heading
+      /** Start a session in the active tab and list its headings. */
+      outlineList: () => Promise<OutlineResult>;
+      /** Scroll the page to a heading (scrolled back if the session is cancelled). */
+      outlinePreview: (index: number) => void;
+      /** Go to a heading, end the session and close the overlay; optionally copy the heading's URL. */
+      outlineAccept: (index: number, copyLink: boolean) => void;
+      /** End the session without choosing: the page scrolls back. */
+      outlineCancel: () => void;
     };
     /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */
     browserAction?: {

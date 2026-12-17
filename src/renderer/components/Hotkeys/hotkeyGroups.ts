@@ -1,9 +1,11 @@
+import { CommandId, commandAccelerator } from '@/shared/commands';
+
 /**
  * The shortcut cheat sheet shown on browser://home.
  *
- * Keep in sync by hand with:
- * - the menu accelerators in `setupMenu` (src/main/main.ts);
- * - the keydown handlers of the overlays (FindBar, Omnibar, TabSwitcher, Extensions);
+ * Menu hotkeys come from the command registry (src/shared/commands.ts) through
+ * `keysOf`. Keep in sync by hand only:
+ * - the keydown handlers of the overlays (FindBar, Omnibar, TabSwitcher, QuickOpen, Extensions);
  * - Electron's default accelerators for the menu roles we use (zoom, full screen).
  *
  * Keys use Electron's accelerator syntax ('CmdOrCtrl+Shift+E') and are turned into
@@ -11,6 +13,10 @@
  */
 
 export const isMac = navigator.platform.startsWith('Mac');
+
+/** The hotkeys of registry commands on this platform. */
+const keysOf = (...ids: CommandId[]): string[] =>
+  ids.map((id) => commandAccelerator(id, isMac)).filter((k): k is string => k !== undefined);
 
 export interface Hotkey {
   /** Accelerators that do the same thing (or a pair such as back / forward). */
@@ -29,41 +35,53 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
   {
     title: 'Go',
     items: [
-      { keys: ['CmdOrCtrl+T'], label: 'New tab' },
-      { keys: ['CmdOrCtrl+L'], label: 'Open URL or search in this tab' },
-      { keys: ['CmdOrCtrl+[', 'CmdOrCtrl+]'], label: 'Back / forward' },
+      { keys: keysOf('tab.new'), label: 'New tab' },
+      { keys: keysOf('page.openUrl'), label: 'Open URL or search in this tab' },
+      { keys: keysOf('nav.back', 'nav.forward'), label: 'Back / forward' },
       ...(isMac ? [{ keys: [], gesture: 'Two-finger swipe', label: 'Back / forward' }] : []),
-      { keys: ['CmdOrCtrl+R'], label: 'Reload' },
-      { keys: ['CmdOrCtrl+Shift+R'], label: 'Reload, bypassing the cache' },
+      { keys: keysOf('page.reload'), label: 'Reload' },
+      { keys: keysOf('page.hardReload'), label: 'Reload, bypassing the cache' },
     ],
   },
   {
     title: 'Tabs',
     items: [
-      { keys: ['Ctrl+Tab', 'Ctrl+Shift+Tab'], label: 'Cycle recent tabs' },
-      { keys: ['CmdOrCtrl+P', 'CmdOrCtrl+E'], label: 'Search open tabs' },
-      { keys: ['CmdOrCtrl+W'], label: 'Close tab' },
-      { keys: ['CmdOrCtrl+N'], label: 'New window' },
+      { keys: keysOf('tab.next', 'tab.previous'), label: 'Cycle recent tabs' },
+      { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs' },
+      { keys: keysOf('tab.close'), label: 'Close tab' },
+      { keys: keysOf('window.new'), label: 'New window' },
     ],
   },
   {
     title: 'Page',
     items: [
-      { keys: ['CmdOrCtrl+F'], label: 'Find in page' },
+      { keys: keysOf('page.find'), label: 'Find in page' },
+      { keys: keysOf('page.goToHeading'), label: 'Go to heading' },
       { keys: ['CmdOrCtrl+Plus', 'CmdOrCtrl+-'], label: 'Zoom in / out' },
       { keys: ['CmdOrCtrl+0'], label: 'Actual size' },
       { keys: [isMac ? 'Ctrl+Cmd+F' : 'F11'], label: 'Full screen' },
-      ...(isMac ? [{ keys: ['Cmd+Shift+B'], label: 'Window controls' }] : []),
-      { keys: ['CmdOrCtrl+Alt+I'], label: 'Developer tools' },
+      ...(isMac ? [{ keys: keysOf('view.windowControls'), label: 'Window controls' }] : []),
+      { keys: keysOf('view.devTools'), label: 'Developer tools' },
     ],
   },
   {
     title: 'Panels',
     items: [
-      { keys: ['CmdOrCtrl+Y'], label: 'History' },
-      { keys: ['CmdOrCtrl+Shift+E'], label: 'Extensions' },
-      { keys: ['CmdOrCtrl+,'], label: 'Settings' },
+      { keys: keysOf('view.commandPalette'), label: 'All commands' },
+      { keys: keysOf('view.history'), label: 'History' },
+      { keys: keysOf('view.extensions'), label: 'Extensions' },
+      { keys: keysOf('view.settings'), label: 'Settings' },
       { keys: ['Esc'], label: 'Close the panel' },
+    ],
+  },
+  {
+    title: `In the ${isMac ? '⌘P' : 'Ctrl+P'} box, start with`,
+    items: [
+      { keys: ['>'], label: 'Commands' },
+      { keys: ['@'], label: 'Headings in this page' },
+      { keys: ['#'], label: 'History' },
+      { keys: ['?'], label: 'The list of these' },
+      { keys: ['CmdOrCtrl+Enter'], label: 'Heading: go and copy its link' },
     ],
   },
   {

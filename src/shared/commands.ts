@@ -1,0 +1,95 @@
+/**
+ * The browser's commands, defined once for:
+ * - the application menu (`setupMenu` in src/main/main.ts), which binds the hotkeys;
+ * - the command palette (`>` in the Cmd+P box, or Cmd+Shift+P);
+ * - the shortcut cheat sheet on browser://home (src/renderer/components/Hotkeys/hotkeyGroups.ts).
+ *
+ * Pure data, imported by the main process and the renderer alike. What each command
+ * does is in src/main/commands.ts.
+ */
+
+/** Electron accelerator syntax. An object when macOS and other platforms differ. */
+export type Accelerator = string | { mac: string; other: string };
+
+export interface CommandSpec {
+  title: string;
+  /** Palette prefix, as in VS Code: "Tabs: Close Tab". */
+  category: string;
+  accelerator?: Accelerator;
+  /** Not listed in the palette: hold-to-cycle Ctrl+Tab, the palette itself. */
+  hidden?: boolean;
+  /** Only exists on macOS. */
+  macOnly?: boolean;
+  /** The boolean setting this command flips; the palette shows its state. */
+  setting?: string;
+}
+
+export const COMMANDS = {
+  'tab.new': { title: 'New Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+T' },
+  'tab.close': { title: 'Close Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+W' },
+  'tab.switch': { title: 'Switch Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+P' },
+  'tab.search': { title: 'Search Tabs', category: 'Tabs', accelerator: 'CmdOrCtrl+E' },
+  'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },
+  'tab.previous': { title: 'Previous Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Shift+Tab', hidden: true },
+  'tab.toggleMute': { title: 'Mute / Unmute Tab', category: 'Tabs' },
+
+  'page.openUrl': { title: 'Open URL or Search', category: 'Page', accelerator: 'CmdOrCtrl+L' },
+  'page.find': { title: 'Find in Page', category: 'Page', accelerator: 'CmdOrCtrl+F' },
+  'page.goToHeading': { title: 'Go to Heading', category: 'Page', accelerator: 'CmdOrCtrl+Shift+O' },
+  'page.reload': { title: 'Reload', category: 'Page', accelerator: 'CmdOrCtrl+R' },
+  'page.hardReload': { title: 'Reload, Bypassing the Cache', category: 'Page', accelerator: 'CmdOrCtrl+Shift+R' },
+  'page.copyUrl': { title: 'Copy URL', category: 'Page' },
+  'page.copyMarkdownLink': { title: 'Copy as Markdown Link', category: 'Page' },
+
+  'nav.back': { title: 'Back', category: 'Navigation', accelerator: 'CmdOrCtrl+[' },
+  'nav.forward': { title: 'Forward', category: 'Navigation', accelerator: 'CmdOrCtrl+]' },
+
+  'view.commandPalette': { title: 'Show All Commands', category: 'View', accelerator: 'CmdOrCtrl+Shift+P', hidden: true },
+  'view.history': { title: 'History', category: 'View', accelerator: 'CmdOrCtrl+Y' },
+  'view.extensions': { title: 'Extensions', category: 'View', accelerator: 'CmdOrCtrl+Shift+E' },
+  'view.settings': { title: 'Settings', category: 'View', accelerator: 'CmdOrCtrl+,' },
+  'view.home': { title: 'Home', category: 'View' },
+  'view.devTools': { title: 'Toggle Developer Tools', category: 'View', accelerator: 'CmdOrCtrl+Alt+I' },
+  'view.windowControls': {
+    title: 'Show Window Controls',
+    category: 'View',
+    accelerator: 'CmdOrCtrl+Shift+B',
+    macOnly: true,
+    setting: 'showWindowControls',
+  },
+
+  'window.new': { title: 'New Window', category: 'Window', accelerator: 'CmdOrCtrl+N' },
+
+  'settings.images': { title: 'Load Images', category: 'Settings', setting: 'enableImages' },
+  'settings.javascript': { title: 'JavaScript in New Tabs', category: 'Settings', setting: 'enableJavascript' },
+  'settings.doNotTrack': { title: 'Send Do Not Track', category: 'Settings', setting: 'doNotTrack' },
+  'settings.thirdPartyCookies': { title: 'Block Third-Party Cookies', category: 'Settings', setting: 'blockThirdPartyCookies' },
+} satisfies Record<string, CommandSpec>;
+
+export type CommandId = keyof typeof COMMANDS;
+
+/** The table above, typed by its declared shape (the literal type omits optional keys). */
+const SPECS: Record<CommandId, CommandSpec> = COMMANDS;
+
+export function commandSpec(id: CommandId): CommandSpec {
+  return SPECS[id];
+}
+
+export function isCommandId(value: unknown): value is CommandId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(COMMANDS, value);
+}
+
+/** The accelerator on this platform, if the command has one. */
+export function commandAccelerator(id: CommandId, isMac: boolean): string | undefined {
+  const acc = SPECS[id].accelerator;
+  if (acc === undefined || typeof acc === 'string') return acc;
+  return isMac ? acc.mac : acc.other;
+}
+
+/** Commands shown in the palette on this platform, in table order. */
+export function paletteCommands(isMac: boolean): CommandId[] {
+  return (Object.keys(SPECS) as CommandId[]).filter((id) => {
+    const spec = SPECS[id];
+    return !spec.hidden && (!spec.macOnly || isMac);
+  });
+}

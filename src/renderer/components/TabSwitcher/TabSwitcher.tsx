@@ -2,6 +2,7 @@ import { Search, Globe, X, Volume2, VolumeX } from 'lucide-solid';
 import { createSignal, onMount, onCleanup, createEffect, on, Show } from 'solid-js';
 import Fuse from 'fuse.js';
 import type { TabInfo } from '@/preload/preload-ui';
+import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
@@ -31,6 +32,10 @@ function Favicon(props: { src?: string }) {
 export interface TabSwitcherProps {
   tabs: Tab[];
   intent?: 'search' | 'navigate';
+  /** Text the box opens with: `>` for the command palette, `@` for Go to Heading (see QuickOpen). */
+  query?: string;
+  /** Bumped by App on every open, so a hotkey pressed while the box is open resets it. */
+  openCount?: number;
 }
 
 export function TabSwitcher(props: TabSwitcherProps) {
@@ -40,16 +45,26 @@ export function TabSwitcher(props: TabSwitcherProps) {
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
-  // Tracks the intent only: a tab list update must not wipe the query.
-  createEffect(on(() => props.intent || 'search', (intent) => {
+  /** A leading `>`, `@`, `#` or `?` swaps the tab list for another list (QuickOpen). */
+  const prefix = () => (currentIntent() === 'search' ? quickOpenPrefix(searchQuery()) : null);
+
+  // Tracks opening only: a tab list update must not wipe the query.
+  createEffect(on([() => props.intent || 'search', () => props.openCount] as const, ([intent]) => {
     setCurrentIntent(intent);
-    // Reset selection and query whenever intent changes (e.g. Cmd+E pressed
-    // while navigate mode is already open — tabs list and ordering both change)
-    setSearchQuery('');
+    // Reset selection and query on every open, e.g. Cmd+E pressed while navigate
+    // mode is already open (tabs list and ordering both change), or Cmd+Shift+P while Cmd+P is.
+    setSearchQuery(intent === 'search' ? props.query ?? '' : '');
     setSelectedIndex(intent === 'navigate' && props.tabs.length > 1 ? 1 : 0);
     // Focus the search input when switching to search mode
     if (intent === 'search') inputRef?.focus();
   }));
+
+  /** Used by the `?` list to switch to another list. */
+  const setQuery = (query: string) => {
+    setSearchQuery(query);
+    setSelectedIndex(0);
+    inputRef?.focus();
+  };
 
   // The list changed while open (a tab closed from here, a title or audio update):
   // keep the same tab selected, or, if it is gone, the row that took its place.
@@ -69,6 +84,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
     inputRef?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (prefix()) return; // the QuickOpen list handles its own keys
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedIndex((prev) => Math.min(prev + 1, filteredTabs().length - 1));
@@ -122,6 +138,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
     if (window.browserAPI && window.browserAPI.onTabSwitcherAction) {
       window.browserAPI.onTabSwitcherAction((action) => {
+        // Ctrl+Tab over another list goes back to the tabs.
+        if (prefix()) setSearchQuery('');
         if (action === 'next') {
           setCurrentIntent('navigate');
           handleTabSwitchNext();
@@ -170,15 +188,20 @@ export function TabSwitcher(props: TabSwitcherProps) {
           ref={inputRef}
           type="text"
           class="TabSwitcher__input"
-          placeholder="Search open tabs..."
+          placeholder={prefix() ? QUICK_OPEN_PLACEHOLDERS[prefix()!] : 'Search open tabs   > commands   @ headings   # history'}
+          spellcheck={false}
           value={searchQuery()}
           onInput={(e) => {
-             setSearchQuery(e.currentTarget.value);
+             const value = e.currentTarget.value;
+             // Typing a prefix in the Ctrl+Tab list turns it into the search box first.
+             if (currentIntent() === 'navigate' && quickOpenPrefix(value)) setCurrentIntent('search');
+             setSearchQuery(value);
              setSelectedIndex(0); // Reset selection on search change
           }}
         />
       </div>
-      
+
+      <Show when={prefix()} fallback={
       <ul class="TabSwitcher__list" ref={listRef}>
         {filteredTabs().map((tab, index) => (
           <li
@@ -240,6 +263,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
           <div class="TabSwitcher__empty">No tabs found</div>
         )}
       </ul>
+      }>
+        <QuickOpenList query={searchQuery()} setQuery={setQuery} />
+      </Show>
     </div>
   );
 }

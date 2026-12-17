@@ -41,7 +41,7 @@ Z-order is managed with `removeChildView` followed by `addChildView`, because th
 
 `windowManagers` is a `Map<BrowserWindow.id, TabManager>` in `main.ts`. All `ipcMain` handlers are global in `main.ts` and find the right manager through `BrowserWindow.fromWebContents(event.sender)`. The nav-gesture handlers are the exception: they find the tab by `webContents.id` through `hasTabWebContents`.
 
-Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalShortcut`. This keeps them local to the app. `browser://home` shows a cheat sheet of every shortcut, including the overlays' own keys, from the hand-kept list in `src/renderer/components/Hotkeys/hotkeyGroups.ts`. Update it when you add or change a shortcut.
+Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them local to the app. Our menu items come from the command registry `src/shared/commands.ts` (title, category, accelerator), which feeds three places: the menu (`commandMenuItem` in `setupMenu`), the command palette, and the cheat sheet on `browser://home` (`keysOf` in `src/renderer/components/Hotkeys/hotkeyGroups.ts`). What each command does is in `HANDLERS` in `src/main/commands.ts`; the `Record<CommandId, …>` type makes a command without a handler a type error. To add a command: an entry in `COMMANDS`, a handler, and a `cmd('id')` in `setupMenu` if it belongs in the menu (otherwise it is palette-only). `hotkeyGroups.ts` is still hand-kept for the overlays' own keys and for Electron's role accelerators (zoom, full screen).
 
 ### Tab state (`src/main/TabManager.ts`)
 
@@ -83,6 +83,12 @@ Action popups are our own framed child windows (`src/main/extensionPopup.ts`), n
 ### Find in page (`src/main/findInPage.ts`)
 
 Cmd+F opens the `'find'` overlay mode (`FindBar`). Electron's native `findInPage` has no regex, so matching runs in our own engine. The engine is a self-contained function, serialized with `toString()` and run on demand through `executeJavaScriptInIsolatedWorld` (world `1717`). Because of the serialization it must not reference anything outside its own body. The engine never modifies the DOM: matches are `StaticRange`s painted with the CSS Custom Highlight API, and the `::highlight()` CSS goes in through `insertCSS`, which the page's CSP does not block. Cmd+Enter is a trusted click through `sendInputEvent` at the match's centre, with CSS px multiplied by the zoom factor; if another element covers that point, the engine falls back to a synthetic click. Leaving `'find'` mode is handled in `setUiMode` → `endFind`. A plain close keeps the active match selected and focuses its link, as Chrome does. Only the main frame is searched, and text inside shadow roots and form fields is not.
+
+### Quick Open and Go to Heading
+
+The Cmd+P box (`TabSwitcher`, intent `'search'`) works like VS Code's Quick Open: a first character `>`, `@`, `#` or `?` replaces the tab list with a list from `src/renderer/components/QuickOpen/QuickOpen.tsx` (commands, headings of the page, history, help). Cmd+Shift+P and Cmd+Shift+O open the box with `>` or `@` typed: `showTabSwitcher(intent, query)` puts the query in the `update-ui-mode` payload. While a prefix list is shown, `TabSwitcher`'s own keydown handler stands aside and `QuickPick` handles the keys. The palette runs a command with the `commands:run` IPC, which hides the overlay first so that page commands act on the tab.
+
+Go to Heading (`src/main/pageOutline.ts`) is built like find in page: a serialized engine in isolated world `1718`, no DOM changes, the selected heading painted with the Custom Highlight API. Moving the selection scrolls the page (`outline:preview`); leaving the `@` list or closing the overlay without choosing scrolls everything back (`outlineCancel`, also called from `setUiMode`). Enter keeps the position, Cmd+Enter also copies the heading's URL with its fragment.
 
 ### Persistence (all files in `app.getPath('userData')`)
 
