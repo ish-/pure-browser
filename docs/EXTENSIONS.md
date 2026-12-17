@@ -139,6 +139,31 @@ patches only `chrome` and freezes it. Extensions that use `self.browser || self.
 `preload-extension-compat.ts` replaces `browser` with a getter returning the patched `chrome`. Drop it
 once the library handles this.
 
+### `chrome.runtime.lastError`
+
+The library builds the patched `chrome.runtime` as a plain `{ ...nativeRuntime }` copy. Chromium sets
+`lastError` on the native object while a callback runs, so through the copy it always read
+`undefined`: callbacks could not see errors, and every failed callback call (`runtime.sendMessage`,
+`tabs.sendMessage` with no receiver, …) was logged as `Unchecked runtime.lastError` even when the
+extension checked it. Bitwarden produced three of these on every service-worker start. The promise
+form was not affected. `preload-extension-compat.ts` now defines `lastError` on the copy as a getter
+forwarding to the native `browser.runtime`, which is the same object as the native `chrome.runtime`
+(checked in a content-script world). This relies on our preload running after the library's, which
+it does because `setupExtensions` registers it later. Checked 2026-12-17 on a service worker and on a
+`chrome-extension://` page.
+
+### Extension errors in the terminal
+
+Electron keeps the default `ExtensionsBrowserClient::ReportError`, which writes every extension error
+to stderr with `LOG(ERROR)` (`extensions_browser_client.cc:93`), including `console.error` from
+extension contexts. Chrome collects the same errors in chrome://extensions instead *(unverified: from
+memory of Chromium's code)*. Bitwarden 2026.11.1 still logs one
+`Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist.` per
+service-worker start. That is its own bug: `MainBackground` constructs
+`InlineMenuFieldQualificationService`, whose constructor sends `getUserPremiumStatus` through
+`browser.runtime.sendMessage` without a `catch`, and nothing can receive a message the worker sends
+to itself. It is harmless.
+
 ### Smaller gaps
 
 - `chrome.commands` exists but is a stub. Extension keyboard shortcuts do not fire.

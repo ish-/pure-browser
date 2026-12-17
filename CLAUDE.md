@@ -69,7 +69,7 @@ Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalSho
   The thresholds are constants at the top of the file and were tuned on synthetic CDP wheel events only; `DEBUG = true` logs every decision to the tab's DevTools console. A swipe over an iframe is not seen, because the preload runs in the main frame only. Keep page injection minimal; this is a core principle of the project (see `docs/1-concept.md`).
 - `preload-ui` also calls `injectBrowserAction()` from `electron-chrome-extensions`, which exposes `window.browserAction` (extension actions, badges, popups) to the overlay and internal pages.
 - `preload-ui` is also the preload of each window's own webContents, which hosts the title-bar strip (`browserAPI.titleBarAction` / `titleBarExtensionPopup`, accepted by `main.ts` only from that webContents). Do not give a second preload its own copy of `injectBrowserAction()`: Vite then splits it into a shared chunk, and a sandboxed preload cannot `require` it.
-- `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages and aliases Chromium's native `browser` namespace to the library-patched `chrome`.
+- `src/preload/preload-extension-compat.ts` is a session preload, not a view preload. It runs only in extension service workers and `chrome-extension://` pages. It aliases Chromium's native `browser` namespace to the library-patched `chrome`, and it forwards `chrome.runtime.lastError` to the native runtime, which the library's copy loses (see `docs/EXTENSIONS.md` §4). It must stay registered after the library's preload.
 
 ### Extensions (`src/main/extensions.ts`)
 
