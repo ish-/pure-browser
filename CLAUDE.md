@@ -129,6 +129,10 @@ AI agents read and control only the tabs the user shares; setup and the tool lis
 
 `index.html` contains a strict CSP meta tag. `vite.renderer.config.ts` replaces it with a permissive one in dev only, because Vite HMR needs `eval`. Both allow `img-src data:` and nothing remote: tab icons reach the switcher as data URLs that `src/main/favicon.ts` fetches through the tab's session on `page-favicon-updated` and shrinks to 32px (an `.ico` is cut to one image); extension icons come over `crx://`, which the library registers with `bypassCSP`. Header-based CSP was tried and then replaced with the meta tag (commits `c037982` → `06b2525` → `40cd214`). `ELECTRON_DISABLE_SECURITY_WARNINGS` is set on purpose in `main.ts`, because tabs load arbitrary sites.
 
+### User agent
+
+`src/main/userAgent.ts` sets `app.userAgentFallback` to Chrome's own string: no `pure-browser/…` or `Electron/…` token, version reduced to `<major>.0.0.0`. With Electron's default, open.spotify.com serves its "Open App" page, where a click on a track only reloads the page with `?go=1&fallback=getapp`. Stock Electron has no Widevine CDM (`requestMediaKeySystemAccess('com.widevine.alpha')` → `NotSupportedError`), so DRM sites (Spotify, Netflix) still do not play; that needs castLabs' ECS build of Electron.
+
 ## Conventions
 
 These come from `docs/DEVELOPER_GUIDE.md`. That file says `Component.vue`, but the project uses Solid, so read it as `.tsx`.

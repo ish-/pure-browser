@@ -13,6 +13,7 @@ import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarI
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
+import { useChromeUserAgent } from './userAgent';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -31,6 +32,8 @@ if (!app.requestSingleInstanceLock()) {
   console.log('[Main] Already running with this profile: the running instance opens a new window.');
   app.exit(0);
 }
+
+useChromeUserAgent();
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
