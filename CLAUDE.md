@@ -59,7 +59,7 @@ Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them
 
 ### Internal `browser://` pages
 
-`browser://home`, `browser://settings` and `browser://downloads` are real tabs, not overlays. `openInternalPage` reuses an existing tab that has the same URL. The tab's view loads the renderer bundle with a hash (`#/home`, `#/settings`, `#/downloads`) and uses the **`preload-ui`** preload, so it gets the full `window.browserAPI`. `src/renderer/index.tsx` routes on the hash; anything else renders the overlay `App`. To add a page, add a branch for its hash in `index.tsx`; `TabManager` handles any `browser://<name>` generically. The scheme name is the constant `BROWSER_SCHEME`. History is not an internal page but an overlay mode (`'history'`), as are the extensions list (`'extensions'`, Cmd+Shift+E), find in page (`'find'`, Cmd+F) and the HTTP sign-in prompt (`'auth'`, see Load errors, crashes and HTTP auth). Navigating from an internal tab opens a new tab instead of replacing the internal one (see `navigateActiveTab`).
+`browser://home`, `browser://settings`, `browser://downloads` and `browser://extensions` are real tabs, not overlays. `openInternalPage` reuses an existing tab that has the same URL. The tab's view loads the renderer bundle with a hash (`#/home`, `#/settings`, `#/downloads`, `#/extensions`) and uses the **`preload-ui`** preload, so it gets the full `window.browserAPI`. `src/renderer/index.tsx` routes on the hash; anything else renders the overlay `App`. To add a page, add a branch for its hash in `index.tsx`; `TabManager` handles any `browser://<name>` generically. The scheme name is the constant `BROWSER_SCHEME`. History is not an internal page but an overlay mode (`'history'`), as are the extensions list (`'extensions'`, Cmd+Shift+E), find in page (`'find'`, Cmd+F) and the HTTP sign-in prompt (`'auth'`, see Load errors, crashes and HTTP auth). Navigating from an internal tab opens a new tab instead of replacing the internal one (see `navigateActiveTab`).
 
 ### Preloads
 
@@ -84,6 +84,8 @@ Hotkeys are Application Menu accelerators, not `globalShortcut`. This keeps them
 - **do not add always-on `session.webRequest` listeners**: any listener disables `chrome.webRequest` and `declarativeNetRequest` for all extensions (electron/electron#55700).
 
 Action popups are our own framed child windows (`src/main/extensionPopup.ts`), not the library's `PopupView`, which `extensions.ts` swaps out on `browser-action-popup-created`. Such windows have no `TabManager`, and the Close Tab (`CmdOrCtrl+W`) handler in `main.ts` closes them with `win.close()`.
+
+`browser://extensions` (`src/renderer/components/ExtensionsPage`, backend `src/main/installedExtensions.ts`) lists every installed extension, on or off. Electron has no disabled state: off means unloaded and the folder moved from `userData/Extensions` to `userData/Disabled Extensions`, which electron-chrome-web-store's startup loader does not read. Uninstall through `uninstallInstalledExtension` (the overlay's `removeExtension` does), so the disabled copy and an open popup go too.
 
 ### Load errors, crashes and HTTP auth (`loadErrors.ts`, `tabCrash.ts`, `httpAuth.ts`)
 

@@ -7,10 +7,12 @@ import type { TabInfo } from '../main/TabManager';
 import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
 import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
+import type { ExtensionDetails, ExtensionUpdate } from '../main/installedExtensions';
 import type { AuthPromptInfo } from '../main/httpAuth';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
+export type { ExtensionDetails, ExtensionUpdate };
 export type { AuthPromptInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth';
 
@@ -124,6 +126,17 @@ contextBridge.exposeInMainWorld('browserAPI', {
   extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) =>
     ipcRenderer.send('extensions:open-popup', extensionId, popupPath, anchorRect, alignment),
   extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
+  // browser://extensions, see src/main/installedExtensions.ts
+  extensionsInstalled: (): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:installed'),
+  extensionsSetEnabled: (id: string, enabled: boolean): Promise<ExtensionDetails[]> =>
+    ipcRenderer.invoke('extensions:set-enabled', id, enabled),
+  extensionsUninstall: (id: string): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:uninstall', id),
+  extensionsUpdate: (): Promise<ExtensionUpdate[]> => ipcRenderer.invoke('extensions:update'),
+  extensionsOpenOptions: (id: string) => ipcRenderer.send('extensions:open-options', id),
+  extensionsShowInFolder: (id: string) => ipcRenderer.send('extensions:show-in-folder', id),
+  onExtensionsChanged: (callback: () => void) => {
+    ipcRenderer.on('extensions:changed', () => callback());
+  },
 
   // Title bar strip (titleBarPage.ts): this preload also runs in the window's own webContents, which hosts it.
   // Main accepts these from that webContents only.
@@ -200,6 +213,20 @@ declare global {
       extensionsList: () => Promise<ExtensionInfo[]>;
       extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) => void;
       extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
+      // browser://extensions
+      /** Every installed extension, on or off, by name. */
+      extensionsInstalled: () => Promise<ExtensionDetails[]>;
+      /** Turn an extension on or off; resolves with the new list, rejects if its files could not be moved. */
+      extensionsSetEnabled: (id: string, enabled: boolean) => Promise<ExtensionDetails[]>;
+      /** Remove an extension, on or off, with its files. */
+      extensionsUninstall: (id: string) => Promise<ExtensionDetails[]>;
+      /** Check the Web Store now; resolves with what was updated. Skips extensions that are off. */
+      extensionsUpdate: () => Promise<ExtensionUpdate[]>;
+      /** Open the extension's options page in a new tab (only while it is on). */
+      extensionsOpenOptions: (id: string) => void;
+      extensionsShowInFolder: (id: string) => void;
+      /** An extension was installed, removed, updated, turned on or off. */
+      onExtensionsChanged: (callback: () => void) => void;
       // Title bar strip
       titleBarAction: (action: TitleBarAction) => void;
       /** Open an extension's popup below its icon; the rect is in strip coordinates. */

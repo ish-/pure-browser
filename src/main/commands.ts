@@ -77,6 +77,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'view.history': ({ manager }) => manager?.showHistory(),
   'view.downloads': ({ manager }) => manager?.showDownloads(),
   'view.extensions': ({ manager }) => manager?.showExtensions(),
+  'view.extensionsPage': ({ manager }) => manager?.openTab('browser://extensions'),
   'view.settings': ({ manager }) => manager?.showSettings(),
   'view.home': ({ manager }) => manager?.showHome(),
   'view.devTools': ({ manager }) => manager?.toggleDevTools(),

@@ -1,14 +1,21 @@
 import { createSignal, createMemo, createEffect, onMount, onCleanup, For, Show } from 'solid-js';
-import { Puzzle, Store } from 'lucide-solid';
+import { Dynamic } from 'solid-js/web';
+import { Puzzle, SlidersHorizontal, Store } from 'lucide-solid';
 import type { BrowserActionState, ExtensionActionState, ExtensionInfo } from '../../../preload/preload-ui';
 import { PARTITION, actionValue, runExtensionAction } from './extensionActions';
 import './Extensions.css';
 
 const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/';
 
+/** The rows after the extensions: pages to go to. */
+const LINKS = {
+  manage: { title: 'Manage extensions…', meta: 'browser://extensions', url: 'browser://extensions', icon: SlidersHorizontal },
+  store: { title: 'Get extensions…', meta: 'Chrome Web Store', url: CHROME_WEB_STORE_URL, icon: Store },
+};
+
 type Row =
   | { kind: 'extension'; ext: ExtensionInfo; action?: ExtensionActionState }
-  | { kind: 'store' };
+  | { kind: 'link'; link: keyof typeof LINKS };
 
 function iconUrl(id: string, tabId: number | undefined, modified?: number) {
   const params = new URLSearchParams({ tabId: `${tabId ?? -1}`, partition: PARTITION });
@@ -43,7 +50,7 @@ export function Extensions() {
         if (a.ext.hasAction !== b.ext.hasAction) return a.ext.hasAction ? -1 : 1;
         return a.ext.name.localeCompare(b.ext.name);
       });
-    return [...items, { kind: 'store' }];
+    return [...items, { kind: 'link', link: 'manage' }, { kind: 'link', link: 'store' }];
   });
 
   const refreshActions = async () => {
@@ -56,8 +63,8 @@ export function Extensions() {
   };
 
   const activate = (row: Row) => {
-    if (row.kind === 'store') {
-      window.browserAPI?.openUrl(CHROME_WEB_STORE_URL);
+    if (row.kind === 'link') {
+      window.browserAPI?.openUrl(LINKS[row.link].url);
       return;
     }
     if (!row.ext.hasAction) return;
@@ -157,15 +164,19 @@ export function Extensions() {
               <Show
                 when={row.kind === 'extension' ? row : undefined}
                 fallback={
-                  <>
-                    <div class="Extensions__item-icon">
-                      <Store size={16} />
-                    </div>
-                    <div class="Extensions__item-content">
-                      <span class="Extensions__item-title">Get extensions…</span>
-                      <span class="Extensions__item-meta">Chrome Web Store</span>
-                    </div>
-                  </>
+                  <Show when={row.kind === 'link' ? LINKS[row.link] : undefined}>
+                    {(link) => (
+                      <>
+                        <div class="Extensions__item-icon">
+                          <Dynamic component={link().icon} size={16} />
+                        </div>
+                        <div class="Extensions__item-content">
+                          <span class="Extensions__item-title">{link().title}</span>
+                          <span class="Extensions__item-meta">{link().meta}</span>
+                        </div>
+                      </>
+                    )}
+                  </Show>
                 }
               >
                 {(ext) => {

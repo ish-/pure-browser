@@ -1,0 +1,218 @@
+/* browser://extensions, in the style of the Downloads and Settings pages */
+
+.ExtensionsPage {
+  @apply w-full h-screen flex flex-col bg-gradient-to-br from-slate-50 via-gray-100 to-zinc-200 text-gray-900 overflow-hidden;
+}
+
+/* ─── Header ─── */
+.ExtensionsPage__header {
+  @apply flex items-center gap-4 px-6 py-4 border-b border-gray-200 shrink-0 bg-white/80 backdrop-blur-sm;
+}
+
+.ExtensionsPage__title {
+  @apply text-lg font-semibold text-gray-800 whitespace-nowrap;
+}
+
+.ExtensionsPage__search {
+  @apply relative flex-1 max-w-md ml-4;
+}
+
+.ExtensionsPage__search-icon {
+  @apply absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none;
+}
+
+.ExtensionsPage__search-input {
+  @apply w-full bg-white border border-gray-200 rounded-lg pl-8 pr-3 py-1.5 text-sm text-gray-700 outline-none
+         focus:ring-2 focus:ring-blue-200 focus:border-blue-300 transition-all;
+}
+
+.ExtensionsPage__header-btn {
+  @apply flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg text-gray-500 hover:bg-gray-100
+         transition-colors cursor-pointer whitespace-nowrap;
+}
+
+.ExtensionsPage__header-btn:first-of-type {
+  @apply ml-auto;
+}
+
+.ExtensionsPage__header-btn:disabled {
+  @apply opacity-40 cursor-default bg-transparent;
+}
+
+.ExtensionsPage__spin {
+  animation: ExtensionsPage-spin 0.9s linear infinite;
+}
+
+@keyframes ExtensionsPage-spin {
+  to { transform: rotate(360deg); }
+}
+
+.ExtensionsPage__close {
+  @apply p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
+}
+
+/* ─── List ─── */
+.ExtensionsPage__content {
+  @apply flex-1 overflow-y-auto px-8 py-6;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.ExtensionsPage__list {
+  @apply max-w-3xl mx-auto;
+}
+
+.ExtensionsPage__notice {
+  @apply text-xs text-gray-500 mb-3 px-1;
+}
+
+.ExtensionsPage__notice.--error {
+  @apply text-red-600;
+}
+
+.ExtensionsPage__empty {
+  @apply flex flex-col items-center gap-2 text-center text-sm text-gray-400 py-24;
+}
+
+/* ─── Item ─── */
+.ExtensionsPage__item {
+  @apply mb-3 rounded-xl bg-white/70 border border-gray-200/70 overflow-hidden;
+}
+
+.ExtensionsPage__row {
+  @apply flex items-start gap-4 px-4 pt-4 pb-2;
+}
+
+.ExtensionsPage__icon {
+  @apply w-12 h-12 shrink-0 rounded-lg flex items-center justify-center text-gray-400;
+}
+
+.ExtensionsPage__icon img {
+  @apply w-12 h-12 object-contain;
+}
+
+/* Off: greyed like Chrome's disabled cards */
+.ExtensionsPage__item.--off .ExtensionsPage__icon {
+  @apply grayscale opacity-50;
+}
+
+.ExtensionsPage__item.--off .ExtensionsPage__name,
+.ExtensionsPage__item.--off .ExtensionsPage__description {
+  @apply text-gray-400;
+}
+
+.ExtensionsPage__main {
+  @apply flex-1 min-w-0;
+}
+
+.ExtensionsPage__name {
+  @apply text-sm font-medium text-gray-800 truncate;
+}
+
+.ExtensionsPage__version {
+  @apply ml-2 text-xs font-normal text-gray-400 tabular-nums;
+}
+
+.ExtensionsPage__description {
+  @apply text-xs text-gray-500 mt-1 line-clamp-2;
+}
+
+.ExtensionsPage__error {
+  @apply text-xs text-red-600 mt-1;
+}
+
+/* Same switch as Settings__toggle, as a <button role="switch"> */
+.ExtensionsPage__toggle {
+  @apply relative w-10 h-5 mt-1 shrink-0 rounded-full cursor-pointer transition-colors outline-none
+         focus-visible:ring-2 focus-visible:ring-blue-300;
+  background-color: #d1d5db;
+}
+
+.ExtensionsPage__toggle.--on {
+  background-color: #3b82f6;
+}
+
+.ExtensionsPage__toggle.--busy {
+  @apply opacity-60 cursor-wait;
+}
+
+.ExtensionsPage__toggle::after {
+  content: '';
+  @apply absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform;
+}
+
+.ExtensionsPage__toggle.--on::after {
+  transform: translateX(20px);
+}
+
+/* ─── Actions ─── */
+.ExtensionsPage__actions {
+  @apply flex items-center gap-1 px-4 pb-3 pl-[76px];
+}
+
+.ExtensionsPage__btn {
+  @apply flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-md text-blue-600 hover:bg-blue-50
+         transition-colors cursor-pointer whitespace-nowrap;
+}
+
+.ExtensionsPage__btn:disabled {
+  @apply opacity-40 cursor-default bg-transparent;
+}
+
+.ExtensionsPage__btn.--danger {
+  @apply text-gray-500 hover:text-red-600 hover:bg-red-50;
+}
+
+.ExtensionsPage__btn.--armed {
+  @apply text-white bg-red-500 hover:bg-red-600 hover:text-white;
+}
+
+.ExtensionsPage__chevron {
+  @apply transition-transform;
+}
+
+.ExtensionsPage__chevron.--open {
+  @apply rotate-180;
+}
+
+/* ─── Details ─── */
+.ExtensionsPage__details {
+  @apply grid gap-x-4 gap-y-2.5 px-4 py-3 pl-[76px] border-t border-gray-200/70 bg-gray-50/60 text-xs;
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.ExtensionsPage__details dt {
+  @apply text-gray-400 pt-0.5;
+}
+
+.ExtensionsPage__details dd {
+  @apply flex items-center gap-2 min-w-0 text-gray-700;
+}
+
+.ExtensionsPage__code {
+  @apply font-mono text-[11px] text-gray-600 select-all;
+}
+
+.ExtensionsPage__icon-btn {
+  @apply p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-200/70 cursor-pointer;
+}
+
+.ExtensionsPage__chips {
+  @apply flex flex-wrap gap-1;
+}
+
+.ExtensionsPage__chip {
+  @apply px-1.5 py-0.5 rounded bg-gray-200/70 text-gray-600 font-mono text-[11px] break-all;
+}
+
+.ExtensionsPage__none {
+  @apply text-gray-400;
+}
+
+.ExtensionsPage__link {
+  @apply text-blue-600 hover:underline cursor-pointer truncate;
+}
+
+.ExtensionsPage__path {
+  @apply font-mono text-[11px] text-gray-500 truncate;
+}

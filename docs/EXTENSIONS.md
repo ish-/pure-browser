@@ -31,13 +31,16 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | File | What it does |
 |---|---|
 | `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`, `openPopupWindow`. |
+| `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and descriptions. |
+| `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), update check, options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
 | `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
-| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
+| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `update`, `open-options`, `show-in-folder`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
-| `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`. |
+| `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`; for the page `extensionsInstalled`, `extensionsSetEnabled`, `extensionsUninstall`, `extensionsUpdate`, `extensionsOpenOptions`, `extensionsShowInFolder`, `onExtensionsChanged`. |
 | `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome` (see §4). |
 | `src/renderer/components/Extensions/` | The overlay. |
+| `src/renderer/components/ExtensionsPage/` | The `browser://extensions` page. |
 
 Things to know when changing this code:
 
@@ -60,6 +63,12 @@ Things to know when changing this code:
     The `browser-action-popup-created` handler makes it transparent, takes the URL on `did-navigate`,
     destroys it and opens ours (no anchor, so it lands where the OS puts it). The library then logs
     `ERR_FAILED` for the aborted load; that is expected.
+- **Off is a folder.** Electron has no disabled state, only loaded or not. Turning an extension off
+  unloads it and moves `userData/Extensions/<id>` to `userData/Disabled Extensions/<id>`; on moves it
+  back, loads it and starts its MV3 worker, as the Web Store loader does at startup. The loader reads
+  only `Extensions/`, so an extension that is off never runs, not even at startup, and is not
+  auto-updated. If the Web Store installs it again while it is off, the fresh copy wins and the old
+  one is deleted (`extension-loaded` listener).
 - **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
@@ -67,8 +76,19 @@ Things to know when changing this code:
 ### The overlay (`Cmd+Shift+E`)
 
 Type to filter, `↑/↓` to select, `Enter` to activate (opens the popup or fires
-`chrome.action.onClicked`), `⌘⌫` twice to uninstall, `Esc` to close. The last row opens the Chrome
-Web Store in a tab. Extensions without an action are listed but inert.
+`chrome.action.onClicked`), `⌘⌫` twice to uninstall, `Esc` to close. The last two rows open
+`browser://extensions` and the Chrome Web Store in a tab. Extensions without an action are listed
+but inert; extensions that are off are not listed.
+
+### The page (`browser://extensions`)
+
+Opened from the overlay's **Manage extensions…** row, the palette command **Manage Extensions**, or
+by typing the URL. One card per installed extension, on or off: icon, name, version, description,
+an on/off switch, **Details** (ID with a copy button, version and manifest version, site access,
+permissions, homepage, Web Store link, folder with **Show in Finder**), **Options** (the
+`options_ui`/`options_page` in a new tab, only while on) and **Remove** (click twice). The header has
+a search box, **Check for updates** (extensions that are on) and a link to the Web Store. The list
+follows installs, removals and updates live.
 
 ---
 
@@ -89,6 +109,15 @@ Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §
 | `Enter` → action popup at the palette position, overlay hidden | ✅ framed window, title "Dark Reader settings", 28 px native title bar, movable, sized to the page (276 × 580 content) |
 | `chrome.action.openPopup()` from the SW | ✅ library popup replaced by ours, no other window left over |
 | Close Tab menu item with the popup focused | ✅ closes the popup only; main window and its tabs untouched |
+| Overlay → **Manage extensions…** | ✅ opens `browser://extensions` in a tab, overlay hidden; the palette command reuses that tab |
+| Page lists extensions with name, description, icon | ✅ icons as 96 px PNG data URLs; localized name and description |
+| Switch off Dark Reader | ✅ unloaded, folder moved to `Disabled Extensions/`, card greyed, open Details stay open |
+| Restart with Dark Reader off | ✅ `Loaded 1: uBlock Origin Lite`; the page lists Dark Reader as off |
+| Switch it on again | ✅ folder back in `Extensions/`, service worker running |
+| **Options** of Dark Reader | ✅ opens its `options_ui` page (`ui/popup/index.html`) in a tab |
+| **Check for updates** | ✅ "No updates found" in about 1 s (Dark Reader 4.9.135, uBOL 2026.1214.1444) |
+| **Remove** an extension that is off | ✅ second click removes it; both folders gone |
+| Web Store install of an extension that is off | ✅ fresh copy loaded, `Disabled Extensions/<id>` deleted, page updated live |
 | uBlock Origin Lite 2026.1214 service worker starts | ✅ after the `browser` alias; ❌ before (crash on `browser.commands.onCommand`) |
 | uBOL static filter lists block ads | ❌ `adsbygoogle.js`, `analytics.js`, `gpt.js` all load, although `testMatchOutcome` matches rule 5229 of `ublock-filters` |
 | DNR session rule added by an extension blocks a request | ✅ while no `session.webRequest` listener exists; ❌ as soon as one is registered (DNT on); ✅ again after it is removed |
@@ -96,7 +125,9 @@ Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §
 Not tested: password managers, `chrome.windows.create` from an extension, `chrome.contextMenus`
 items, `npm run dev` mode, Windows/Linux. The popup's `Cmd+W` was checked by calling the menu item's
 `click()` with the popup focused, not by a real keypress, and its frame by window bounds, not by
-looking at it.
+looking at it. On the page, **Copy ID** and **Show in Finder** were not clicked (they would touch the
+real clipboard and open Finder), and an update that actually installs a newer version was not seen:
+"No updates found" also shows when the update server answers with an error status.
 
 ---
 

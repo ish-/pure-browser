@@ -5,6 +5,10 @@ import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
+import {
+  watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
+  updateInstalledExtensions, extensionOptionsUrl, showExtensionInFolder, isExtensionId,
+} from './installedExtensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
@@ -718,6 +722,31 @@ ipcMain.handle('extensions:remove', async (_event, id: string) => {
   return listExtensions();
 });
 
+// browser://extensions, see installedExtensions.ts
+ipcMain.handle('extensions:installed', () => listInstalledExtensions());
+
+ipcMain.handle('extensions:set-enabled', async (_event, id: unknown, enabled: unknown) => {
+  if (isExtensionId(id)) await setExtensionEnabled(id, enabled === true);
+  return listInstalledExtensions();
+});
+
+ipcMain.handle('extensions:uninstall', async (_event, id: unknown) => {
+  if (isExtensionId(id)) await uninstallInstalledExtension(id);
+  return listInstalledExtensions();
+});
+
+ipcMain.handle('extensions:update', () => updateInstalledExtensions());
+
+ipcMain.on('extensions:open-options', (event, id: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const url = isExtensionId(id) ? extensionOptionsUrl(id) : undefined;
+  if (win && url) windowManagers.get(win.id)?.openTab(url);
+});
+
+ipcMain.on('extensions:show-in-folder', (_event, id: unknown) => {
+  if (isExtensionId(id)) showExtensionInFolder(id);
+});
+
 ipcMain.on('settings:clear-browsing-data', async () => {
   try {
     await session.defaultSession.clearStorageData();
@@ -890,6 +919,9 @@ app.whenReady().then(async () => {
     await setupExtensions({
       getManager: (win) => windowManagers.get(win.id),
       createWindow: createWindowWithUrls,
+    });
+    watchInstalledExtensions(() => {
+      for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
     });
   } catch (err) {
     console.error('[Main] Extension support failed to start:', err);

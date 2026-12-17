@@ -1,8 +1,9 @@
 import { BaseWindow, BrowserWindow, dialog, session } from 'electron';
 import * as path from 'path';
 import { ElectronChromeExtensions } from 'electron-chrome-extensions';
-import { installChromeWebStore, uninstallExtension } from 'electron-chrome-web-store';
+import { installChromeWebStore } from 'electron-chrome-web-store';
 import { openExtensionPopup, type PopupAnchorRect } from './extensionPopup';
+import { uninstallInstalledExtension } from './installedExtensions';
 import type { TabManager } from './TabManager';
 
 /**
@@ -228,5 +229,5 @@ export function listExtensions(): ExtensionInfo[] {
 }
 
 export async function removeExtension(id: string): Promise<void> {
-  await uninstallExtension(id, { session: session.defaultSession });
+  await uninstallInstalledExtension(id);
 }
