@@ -15,7 +15,14 @@ export interface TabData {
   url: string;
   title: string;
   view?: WebContentsView;
+  /**
+   * Mirror of Chromium's history of the tab (webContents.navigationHistory), refreshed on every
+   * navigation by syncNavHistory; for a tab whose view is not created yet, the history it will be
+   * restored with. Read by the timeline, the title bar and the session.
+   */
   navHistory: { entries: string[]; currentIndex: number };
+  /** Entries with page state (scroll, forms) saved in the session, for a tab not loaded since. */
+  savedEntries?: Electron.NavigationEntry[];
   /** Muted from the tab switcher. Kept here so a tab whose view is not created yet can be muted too. Not saved in the session. */
   muted?: boolean;
 }
@@ -30,7 +37,7 @@ export interface TabInfo {
 }
 
 export interface TabManagerState {
-  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number } }>;
+  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[] }>;
   openOrder: string[];
   switchHistory: string[];
   activeTabId: string | null;
@@ -52,8 +59,6 @@ export class TabManager {
   private onStateChange: () => void;
   private historyManager: HistoryManager;
   private getSettings: () => Record<string, any>;
-  /** Tracks tab IDs currently doing a managed back/forward navigation. */
-  private managedNavTabs: Set<string> = new Set();
   /** Tab whose page holds the current find session's highlights. */
   private findTarget: Electron.WebContents | null = null;
   /** Order of the last list sent to the switcher, so updates while it is open keep that order. */
@@ -67,11 +72,10 @@ export class TabManager {
     this.getSettings = getSettings;
 
     if (initialState && initialState.tabs.length > 0) {
-      initialState.tabs.forEach(tab => {
-        this.tabs.set(tab.id, {
-          ...tab,
-          navHistory: tab.navHistory || { entries: [tab.url], currentIndex: 0 },
-        });
+      initialState.tabs.forEach(({ navHistory, navEntries, ...tab }) => {
+        const entries = navHistory?.entries.length ? navHistory.entries : [tab.url];
+        const currentIndex = Math.min(Math.max(navHistory?.currentIndex ?? 0, 0), entries.length - 1);
+        this.tabs.set(tab.id, { ...tab, navHistory: { entries, currentIndex }, savedEntries: navEntries });
         const numericId = parseInt(tab.id.replace('tab-', ''));
         if (!isNaN(numericId) && numericId >= this.tabCounter) {
           this.tabCounter = numericId + 1;
@@ -122,12 +126,14 @@ export class TabManager {
       const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
       const wc = tab?.view?.webContents;
       const nh = tab?.navHistory;
+      const history = this.liveHistory(tab);
       setTitleBarInfo(this.mainWindow, {
           url: tab?.url ?? '',
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
-          canGoBack: !!nh && nh.currentIndex > 0,
-          canGoForward: !!nh && nh.currentIndex < nh.entries.length - 1,
+          // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.
+          canGoBack: history ? history.canGoBack() : !!nh && nh.currentIndex > 0,
+          canGoForward: history ? history.canGoForward() : !!nh && nh.currentIndex < nh.entries.length - 1,
           pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
       });
   }
@@ -214,8 +220,6 @@ export class TabManager {
         return { action: 'deny' };
       });
 
-      let isInitialLoad = true;
-
       view.webContents.on('page-title-updated', (_e, title) => {
         const t = this.tabs.get(id);
         if (t) {
@@ -230,24 +234,7 @@ export class TabManager {
         const t = this.tabs.get(id);
         if (t) {
           t.url = url;
-          if (isInitialLoad) {
-            isInitialLoad = false;
-            if (t.navHistory.entries[t.navHistory.currentIndex] !== url) {
-              t.navHistory.entries[t.navHistory.currentIndex] = url;
-            }
-          } else if (this.managedNavTabs.has(id)) {
-            this.managedNavTabs.delete(id);
-            if (t.navHistory.entries[t.navHistory.currentIndex] !== url) {
-              t.navHistory.entries[t.navHistory.currentIndex] = url;
-            }
-          } else {
-            const nh = t.navHistory;
-            if (nh.entries[nh.currentIndex] !== url) {
-              nh.entries.splice(nh.currentIndex + 1);
-              nh.entries.push(url);
-              nh.currentIndex = nh.entries.length - 1;
-            }
-          }
+          this.syncNavHistory(t);
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(url, t.title);
@@ -256,16 +243,10 @@ export class TabManager {
 
       view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
         const t = this.tabs.get(id);
-        if (t) {
+        // A subframe's fragment change is not the tab's: only the main frame moves the tab.
+        if (t && isMainFrame) {
           t.url = url;
-          if (isMainFrame && !this.managedNavTabs.has(id)) {
-            const nh = t.navHistory;
-            if (nh.entries[nh.currentIndex] !== url) {
-              nh.entries.splice(nh.currentIndex + 1);
-              nh.entries.push(url);
-              nh.currentIndex = nh.entries.length - 1;
-            }
-          }
+          this.syncNavHistory(t);
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(url, t.title);
@@ -284,7 +265,18 @@ export class TabManager {
         view.webContents.setZoomFactor(settings.pageZoom / 100);
       }
 
-      view.webContents.loadURL(tab.url);
+      const nh = tab.navHistory;
+      if (tab.savedEntries || nh.entries.length > 1) {
+        // A restored tab: rebuild Chromium's own history, with page state (scroll, forms) where saved.
+        const entries = nh.entries.map((url, i) => {
+          const saved = tab.savedEntries?.[i];
+          return saved?.url === url ? saved : { url, title: '' };
+        });
+        view.webContents.navigationHistory.restore({ entries, index: nh.currentIndex }).catch(() => {});
+        tab.savedEntries = undefined;
+      } else {
+        view.webContents.loadURL(tab.url);
+      }
     } else {
       // ── Internal browser:// page ──
       const page = tab.url.replace(`${BROWSER_SCHEME}://`, '');
@@ -465,35 +457,35 @@ export class TabManager {
   }
 
   public goBack() {
-    if (!this.activeTabId) return;
-    const activeTab = this.tabs.get(this.activeTabId);
-    if (!activeTab?.view) return;
-
-    const nh = activeTab.navHistory;
-    if (nh.currentIndex > 0) {
-      nh.currentIndex--;
-      this.managedNavTabs.add(this.activeTabId);
-      console.log(`[TabManager] goBack ${this.activeTabId}: → index=${nh.currentIndex}, url=${nh.entries[nh.currentIndex]}`);
-      activeTab.view.webContents.loadURL(nh.entries[nh.currentIndex]);
-    } else {
-      console.log(`[TabManager] goBack ${this.activeTabId}: SKIPPED – at index 0`);
-    }
+    const history = this.liveHistory(this.activeTabId ? this.tabs.get(this.activeTabId) : undefined);
+    if (history?.canGoBack()) history.goBack();
   }
 
   public goForward() {
-    if (!this.activeTabId) return;
-    const activeTab = this.tabs.get(this.activeTabId);
-    if (!activeTab?.view) return;
+    const history = this.liveHistory(this.activeTabId ? this.tabs.get(this.activeTabId) : undefined);
+    if (history?.canGoForward()) history.goForward();
+  }
 
-    const nh = activeTab.navHistory;
-    if (nh.currentIndex < nh.entries.length - 1) {
-      nh.currentIndex++;
-      this.managedNavTabs.add(this.activeTabId);
-      console.log(`[TabManager] goForward ${this.activeTabId}: → index=${nh.currentIndex}, url=${nh.entries[nh.currentIndex]}`);
-      activeTab.view.webContents.loadURL(nh.entries[nh.currentIndex]);
-    } else {
-      console.log(`[TabManager] goForward ${this.activeTabId}: SKIPPED – at last index`);
+  /** Move a tab to an entry of its history (the timeline does). A no-op for a tab without a view. */
+  public goToHistoryIndex(tabId: string, index: number) {
+    const history = this.liveHistory(this.tabs.get(tabId));
+    if (history && index >= 0 && index < history.length() && index !== history.getActiveIndex()) {
+      history.goToIndex(index);
     }
+  }
+
+  /** Chromium's history of a tab whose view exists. */
+  private liveHistory(tab: TabData | undefined): Electron.NavigationHistory | undefined {
+    const wc = tab?.view?.webContents;
+    return wc && !wc.isDestroyed() ? wc.navigationHistory : undefined;
+  }
+
+  /** Copy Chromium's history of the tab into tab.navHistory. Call it before anything reads the mirror. */
+  private syncNavHistory(tab: TabData) {
+    const history = this.liveHistory(tab);
+    if (!history) return;
+    const entries = history.getAllEntries().map((e) => e.url);
+    if (entries.length) tab.navHistory = { entries, currentIndex: Math.max(history.getActiveIndex(), 0) };
   }
 
   /**
@@ -789,51 +781,29 @@ export class TabManager {
 
   /** Navigate back for the tab identified by its webContents ID. Returns true if navigation was triggered. */
   public goBackByWebContentsId(wcId: number): boolean {
-    for (const [id, tab] of this.tabs.entries()) {
-      if (tab.view?.webContents.id === wcId) {
-        const nh = tab.navHistory;
-        if (nh.currentIndex > 0) {
-          nh.currentIndex--;
-          this.managedNavTabs.add(id);
-          console.log(`[TabManager] goBack (gesture) ${id}: → index=${nh.currentIndex}, url=${nh.entries[nh.currentIndex]}`);
-          tab.view.webContents.loadURL(nh.entries[nh.currentIndex]);
-          return true;
-        }
-        console.log(`[TabManager] goBack (gesture) ${id}: SKIPPED – at index 0, entries=${nh.entries.length}`);
-        return false;
-      }
-    }
-    return false;
+    const history = this.historyByWebContentsId(wcId);
+    if (!history?.canGoBack()) return false;
+    history.goBack();
+    return true;
   }
 
   /** Navigate forward for the tab identified by its webContents ID. Returns true if navigation was triggered. */
   public goForwardByWebContentsId(wcId: number): boolean {
-    for (const [id, tab] of this.tabs.entries()) {
-      if (tab.view?.webContents.id === wcId) {
-        const nh = tab.navHistory;
-        if (nh.currentIndex < nh.entries.length - 1) {
-          nh.currentIndex++;
-          this.managedNavTabs.add(id);
-          console.log(`[TabManager] goForward (gesture) ${id}: → index=${nh.currentIndex}, url=${nh.entries[nh.currentIndex]}`);
-          tab.view.webContents.loadURL(nh.entries[nh.currentIndex]);
-          return true;
-        }
-        console.log(`[TabManager] goForward (gesture) ${id}: SKIPPED – at last index, entries=${nh.entries.length}`);
-        return false;
-      }
-    }
-    return false;
+    const history = this.historyByWebContentsId(wcId);
+    if (!history?.canGoForward()) return false;
+    history.goForward();
+    return true;
   }
 
   /** Check whether the tab identified by its webContents ID can go back / forward. */
   public canNavigateByWebContentsId(wcId: number): { canGoBack: boolean; canGoForward: boolean } {
-    for (const tab of this.tabs.values()) {
-      if (tab.view?.webContents.id === wcId) {
-        const nh = tab.navHistory;
-        return { canGoBack: nh.currentIndex > 0, canGoForward: nh.currentIndex < nh.entries.length - 1 };
-      }
-    }
-    return { canGoBack: false, canGoForward: false };
+    const history = this.historyByWebContentsId(wcId);
+    return { canGoBack: !!history?.canGoBack(), canGoForward: !!history?.canGoForward() };
+  }
+
+  private historyByWebContentsId(wcId: number): Electron.NavigationHistory | undefined {
+    const id = this.findTabIdByWebContentsId(wcId);
+    return this.liveHistory(id ? this.tabs.get(id) : undefined);
   }
 
   private findTabIdByWebContentsId(wcId: number): string | undefined {
@@ -874,11 +844,30 @@ export class TabManager {
         id: t.id,
         url: t.url,
         title: t.title,
-        navHistory: { entries: [...t.navHistory.entries], currentIndex: t.navHistory.currentIndex },
+        ...this.sessionHistory(t),
       })),
       openOrder: [...this.openOrder],
       switchHistory: [...this.switchHistory],
       activeTabId: this.activeTabId
+    };
+  }
+
+  /**
+   * A tab's history for the session: while its view lives, Chromium's entries with page state
+   * (scroll position, form values); otherwise what the tab was restored with.
+   */
+  private sessionHistory(t: TabData): Pick<TabManagerState['tabs'][number], 'navHistory' | 'navEntries'> {
+    const history = this.isInternalUrl(t.url) ? undefined : this.liveHistory(t);
+    const entries = history?.getAllEntries() ?? [];
+    if (history && entries.length) {
+      return {
+        navHistory: { entries: entries.map((e) => e.url), currentIndex: Math.max(history.getActiveIndex(), 0) },
+        navEntries: entries,
+      };
+    }
+    return {
+      navHistory: { entries: [...t.navHistory.entries], currentIndex: t.navHistory.currentIndex },
+      navEntries: t.savedEntries,
     };
   }
 

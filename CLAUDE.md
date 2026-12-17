@@ -44,7 +44,10 @@ Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalSho
 ### Tab state (`src/main/TabManager.ts`)
 
 - There are two orderings: `openOrder` (creation and visual order, used by the switcher's `search` intent from Cmd+P and Cmd+E) and `switchHistory` (MRU, with index 0 as the current tab, used by Ctrl+Tab's `navigate` intent and for choosing the fallback when a tab closes). Every tab add or remove must update both.
-- Back/forward uses a managed per-tab `navHistory` (`entries` plus `currentIndex`) instead of Chromium's history, so it survives session restore (commit `5e52702`). `goBack` and `goForward` call `loadURL` with the stored entry and add the tab ID to `managedNavTabs`. The next `did-navigate` then overwrites that entry in place rather than pushing a new one.
+- Back/forward is Chromium's own history (`webContents.navigationHistory`). `tab.navHistory` (`entries` plus `currentIndex`) mirrors it: `syncNavHistory` refreshes it on every `did-navigate` and main-frame `did-navigate-in-page`, before the timeline and the title bar read it. Move a tab within its history with `goBack`, `goForward` or `goToHistoryIndex`, never with `loadURL`.
+  - The session saves `getAllEntries()` as `navEntries`, with each entry's `pageState` (scroll position, form values). `initTabView` rebuilds a restored tab with `navigationHistory.restore` at `navHistory.currentIndex`; until then the tab keeps those entries in `savedEntries`. A session from before this, with URLs only, restores without page state.
+  - Ask `canGoBack()` / `canGoForward()` rather than comparing indices: Chromium skips entries that a page added without a user gesture. It keeps at most 50 entries per tab, dropping the oldest, so indices shift.
+  - This replaced the managed `loadURL` history of commit `5e52702`, which reloaded the page on back, lost its scroll position, and pushed a new entry on every `replaceState`. Electron 45 has no back/forward cache: back still reloads the page, but restores its scroll position.
 - Pressing Ctrl+Tab while the switcher is already open sends `tab-switcher-action` to the renderer instead of reopening the switcher (see `handleTabNavigate`).
 
 ### Internal `browser://` pages
@@ -81,7 +84,7 @@ Cmd+F opens the `'find'` overlay mode (`FindBar`). Electron's native `findInPage
 
 ### Persistence (all files in `app.getPath('userData')`)
 
-- `session.json` holds windows, bounds, tabs with their `navHistory`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
+- `session.json` holds windows, bounds, tabs with their `navHistory` and `navEntries`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
 - `history.db` is managed by `HistoryManager` on better-sqlite3. It uses WAL mode and a unique index on `url`; an upsert bumps `visit_count`, and the table is trimmed to 50,000 rows. On first run it migrates a legacy `history.json` and then deletes it.

@@ -806,7 +806,7 @@ ipcMain.handle('settings:search-url-template', () => {
 });
 
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
-// Uses managed per-tab navigation history so back/forward survives session restore.
+// Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId).
 
 // When each tab last navigated by swipe. The swipe's inertia keeps arriving at the new
 // page, and the preload must not read it as a new swipe.
