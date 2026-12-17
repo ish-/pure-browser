@@ -67,6 +67,11 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   showWindowControls: false,
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
   titleBarCustomColor: '#2e3440',
+  pageLoadEffect: 'blur', // 'blur' | 'fade' | 'off': the page in front while the next one loads (pageLoadDim.ts)
+  pageLoadBlurPx: 8,      // 1 – 40, for 'blur'
+  pageLoadTintColor: '#000000', // laid over the blurred page
+  pageLoadTintOpacity: 0,  // 0 – 100 %, 0: no tint
+  pageLoadDimMs: 150,     // 0 – 1000, how long the page takes to blur or fade
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -842,6 +847,17 @@ ipcMain.on('nav-gesture-forward', (event) => {
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
       manager.goForwardByWebContentsId(wc.id);
+      break;
+    }
+  }
+});
+
+// A tab's page painted its first content (preload-tab): a new tab waiting under the dimmed tab
+// in front comes to the front (TabManager.pendingShow).
+ipcMain.on('tab:first-paint', (event) => {
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(event.sender.id)) {
+      manager.tabPainted(event.sender);
       break;
     }
   }

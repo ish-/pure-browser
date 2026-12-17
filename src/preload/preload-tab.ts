@@ -7,6 +7,14 @@ watchProtectedContent();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).
 drawLoadErrorPage();
 
+// Tells main when the page first paints content: a new tab waits under the dimmed tab in front
+// until then (TabManager.pendingShow). Nothing reaches the page.
+new PerformanceObserver((list, observer) => {
+  if (!list.getEntriesByName('first-contentful-paint').length) return;
+  observer.disconnect();
+  ipcRenderer.send('tab:first-paint');
+}).observe({ type: 'paint', buffered: true });
+
 // Minimal preload for tabs. Currently just testing ground.
 document.addEventListener('DOMContentLoaded', () => {
     // We can extract title/favicon here later if needed

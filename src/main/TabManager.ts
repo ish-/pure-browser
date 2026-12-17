@@ -10,6 +10,7 @@ import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLIN
 import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
 import { loadFavicon } from './favicon';
 import { fadeOutAndClose } from './tabCloseFade';
+import { dimPage, undimPage, dimWhileNavigating, PageLoadDim } from './pageLoadDim';
 import { watchLoadErrors, showsLoadError } from './loadErrors';
 import { isCrash, askAboutCrash, askAboutHang, exitHungPage } from './tabCrash';
 import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
@@ -98,6 +99,17 @@ const CLOSED_TABS_MAX = 25;
 
 const isDev = process.env.NODE_ENV !== 'production';
 
+/**
+ * A new tab that has not painted by then comes to the front anyway, loading or not (see
+ * TabManager.pendingShow). One whose load fails or stops comes at once.
+ */
+const NEW_TAB_MAX_WAIT_MS = 5000;
+
+/** A number setting, clamped to its range; `def` when unset or not a number. */
+function numberSetting(v: unknown, min: number, max: number, def: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+}
+
 export class TabManager {
   private tabs: Map<string, TabData> = new Map();
   private openOrder: string[] = [];       // Visual/creation order
@@ -124,6 +136,14 @@ export class TabManager {
   private timelinePos = -1;
   /** True while a timeline move switches tabs, so the move is not recorded as a new place. */
   private movingInTimeline = false;
+  /** Tab pages that have painted content (preload-tab's first-contentful-paint) or finished loading. */
+  private painted = new WeakSet<Electron.WebContents>();
+  /**
+   * A new tab whose page has not painted yet. It is already the active tab, but its view waits
+   * under the tab that was in front (`coverId`), which stays dimmed (pageLoadDim.ts) until the new
+   * page paints or NEW_TAB_MAX_WAIT_MS passes.
+   */
+  private pendingShow: { tabId: string; coverId: string; timer: ReturnType<typeof setTimeout> } | null = null;
   /** The page whose sign-in prompt the overlay shows (UiMode 'auth', httpAuth.ts). */
   private authTarget: Electron.WebContents | null = null;
   /** Set on the window's 'close': its tabs' pages are destroyed with it, not closed one by one. */
@@ -412,6 +432,11 @@ export class TabManager {
       view.webContents.on('did-navigate', refreshTitleBar);
       view.webContents.on('did-navigate-in-page', refreshTitleBar);
 
+      // The page dims while it navigates away (pageLoadDim.ts). A finished or failed load counts as
+      // painted, for pages that never paint content (blank, an error, a download).
+      dimWhileNavigating(view.webContents, () => this.pageLoadDim());
+      view.webContents.on('did-stop-loading', () => this.tabPainted(view.webContents));
+
       // Apply page zoom setting to new tab
       if (settings.pageZoom && settings.pageZoom !== 100) {
         view.webContents.setZoomFactor(settings.pageZoom / 100);
@@ -471,7 +496,7 @@ export class TabManager {
 
     const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
-    
+
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
     
     // Add to open list
@@ -492,15 +517,7 @@ export class TabManager {
       // Open in background when setting is off and it's a user-initiated new tab
       this.switchHistory.splice(1, 0, id);
       this.initTabView(id);
-      // Keep current tab on top
-      if (this.activeTabId) {
-        const activeTab = this.tabs.get(this.activeTabId);
-        if (activeTab?.view) {
-          try { this.mainWindow.contentView.removeChildView(activeTab.view); } catch(e) {}
-          this.mainWindow.contentView.addChildView(activeTab.view);
-          activeTab.view.webContents.focus();
-        }
-      }
+      this.keepFrontOnTop();
     } else {
       this.switchToTab(id);
     }
@@ -517,7 +534,7 @@ export class TabManager {
   public openTabInBackground(url: string, openerId?: string, adopt?: Electron.WebContents): string {
     const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
-    
+
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
     
     // Add to open list right after current tab
@@ -541,22 +558,24 @@ export class TabManager {
     }
     
     this.initTabView(id);
-
-    // Keep the current active tab visible on top
-    if (this.activeTabId) {
-      const activeTab = this.tabs.get(this.activeTabId);
-      if (activeTab?.view) {
-        try {
-          this.mainWindow.contentView.removeChildView(activeTab.view);
-        } catch(e) {}
-        this.mainWindow.contentView.addChildView(activeTab.view);
-        activeTab.view.webContents.focus();
-      }
-    }
+    this.keepFrontOnTop();
 
     this.broadcastTabsUpdate();
     this.onStateChange();
     return id;
+  }
+
+  /**
+   * initTabView put a background tab's view on top: put back the view that was in front (the
+   * active tab's, or the one a new tab waits under) and keep the keyboard on the active tab.
+   */
+  private keepFrontOnTop() {
+    const front = this.frontTabId() ? this.tabs.get(this.frontTabId()!)?.view : undefined;
+    if (front) {
+      try { this.mainWindow.contentView.removeChildView(front); } catch(e) {}
+      this.mainWindow.contentView.addChildView(front);
+    }
+    this.activeWebContents()?.focus();
   }
 
   public navigateActiveTab(url: string) {
@@ -841,13 +860,17 @@ export class TabManager {
     }
     
     const targetTab = this.tabs.get(id)!;
-    
+
     if (!targetTab.view) {
       this.initTabView(id);
     } else if (targetTab.view.webContents.isCrashed()) {
       // Its page crashed in the background (tabCrash.ts): it comes back.
       targetTab.view.webContents.reload();
     }
+
+    // A web page that has not painted yet waits under the tab in front, which dims (pendingShow).
+    const cover = this.coverFor(targetTab, this.frontTabId());
+    this.endPendingShow(false, cover?.id);
 
     this.activeTabId = id;
     this.updateTitleBar();
@@ -856,12 +879,19 @@ export class TabManager {
     this.switchHistory = [id, ...this.switchHistory.filter(tid => tid !== id)];
     this.recordLocation();
 
-    // Push Target Tab to top of stack
+    // Push Target Tab to top of stack, or just under the tab it waits under
+    const content = this.mainWindow.contentView;
     try {
-        this.mainWindow.contentView.removeChildView(targetTab.view!);
+        content.removeChildView(targetTab.view!);
     } catch(e) {}
-    this.mainWindow.contentView.addChildView(targetTab.view!);
-    
+    if (cover) {
+      content.addChildView(targetTab.view!, content.children.indexOf(cover.view!));
+      dimPage(cover.view!.webContents, 'cover', this.pageLoadDim());
+      this.pendingShow = { tabId: id, coverId: cover.id, timer: setTimeout(() => this.endPendingShow(true), NEW_TAB_MAX_WAIT_MS) };
+    } else {
+      content.addChildView(targetTab.view!);
+    }
+
     // Ensure bounds are correct after re-adding
     targetTab.view!.setBounds(this.viewBounds());
     
@@ -878,6 +908,68 @@ export class TabManager {
       this.hideUi();
     }
     this.onStateChange();
+  }
+
+  /* ────── A new tab waits under the dimmed tab in front (pageLoadDim.ts) ────── */
+
+  /** Settings `pageLoadEffect`, `pageLoadBlurPx` and `pageLoadDimMs`, with out-of-range values clamped. */
+  private pageLoadDim(): PageLoadDim {
+    const s = this.getSettings();
+    return {
+      effect: s.pageLoadEffect === 'fade' || s.pageLoadEffect === 'off' ? s.pageLoadEffect : 'blur',
+      blurPx: numberSetting(s.pageLoadBlurPx, 1, 40, 8),
+      durationMs: numberSetting(s.pageLoadDimMs, 0, 1000, 150),
+      // Goes into a stylesheet: only a plain #rrggbb.
+      tintColor: /^#[0-9a-f]{6}$/i.test(s.pageLoadTintColor) ? s.pageLoadTintColor : '#000000',
+      tintOpacity: numberSetting(s.pageLoadTintOpacity, 0, 100, 0),
+    };
+  }
+
+  /** The tab whose page is in front: the active one, or the one a new tab waits under. */
+  private frontTabId(): string | null {
+    return this.pendingShow?.coverId ?? this.activeTabId;
+  }
+
+  /**
+   * The tab `target` should wait under: the one in front, while `target` is a web page that has
+   * not painted yet. None when the effect is off.
+   */
+  private coverFor(target: TabData, frontId: string | null): TabData | undefined {
+    if (!frontId || frontId === target.id || this.pageLoadDim().effect === 'off' || this.isInternalUrl(target.url)) return undefined;
+    const wc = target.view?.webContents;
+    if (!wc || wc.isDestroyed() || this.painted.has(wc)) return undefined;
+    const front = this.tabs.get(frontId);
+    const frontWc = front?.view?.webContents;
+    if (!frontWc || frontWc.isDestroyed() || frontWc.isCrashed()) return undefined;
+    return this.mainWindow.contentView.children.includes(front!.view!) ? front : undefined;
+  }
+
+  /** The tab's page painted content (preload-tab) or finished loading: a new tab waiting for that comes to the front. */
+  public tabPainted(wc: Electron.WebContents) {
+    this.painted.add(wc);
+    const pending = this.pendingShow;
+    if (pending && this.tabs.get(pending.tabId)?.view?.webContents === wc) this.endPendingShow(true);
+  }
+
+  /**
+   * Stop waiting: un-dim the tab in front (unless it is `keepDimmedId`, which goes on covering
+   * another new tab) and, with `raise`, bring the new tab's view to the top, under the overlay
+   * if one is open.
+   */
+  private endPendingShow(raise: boolean, keepDimmedId?: string) {
+    const pending = this.pendingShow;
+    if (!pending) return;
+    this.pendingShow = null;
+    clearTimeout(pending.timer);
+    const coverWc = this.tabs.get(pending.coverId)?.view?.webContents;
+    if (coverWc && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');
+    const view = this.tabs.get(pending.tabId)?.view;
+    if (!raise || !view || this.mainWindow.isDestroyed()) return;
+    const content = this.mainWindow.contentView;
+    try { content.removeChildView(view); } catch(e) {}
+    const ui = content.children.indexOf(this.uiView);
+    if (ui >= 0) content.addChildView(view, ui);
+    else content.addChildView(view);
   }
 
   public closeCurrentTab() {
@@ -914,10 +1006,15 @@ export class TabManager {
     this.forgetLocations(id);
     if (wasActive) this.activeTabId = null;
 
+    // A new tab waiting under this one shows now; one still waiting itself goes unseen, without
+    // the fade (pendingShow).
+    const unseen = this.pendingShow?.tabId === id;
+    if (this.pendingShow?.coverId === id) this.endPendingShow(true);
+
     // The active tab fades out over the one that takes its place (tabCloseFade.ts), unless the
     // overlay stays on top; any other tab goes at once.
     // A view whose page is already gone (window.close(), see initTabView) has no webContents left.
-    const fading = wasActive && !keepUi && this.switchHistory.length > 0 && tab.view?.webContents ? tab.view : undefined;
+    const fading = wasActive && !keepUi && !unseen && this.switchHistory.length > 0 && tab.view?.webContents ? tab.view : undefined;
     if (tab.view && !fading) {
       try {
         this.mainWindow.contentView.removeChildView(tab.view);

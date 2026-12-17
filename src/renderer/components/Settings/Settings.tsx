@@ -33,6 +33,11 @@ export interface BrowserSettings {
   showWindowControls: boolean; // macOS: traffic lights + drag strip
   titleBarColor: 'system' | 'page' | 'custom';
   titleBarCustomColor: string; // #rrggbb, for 'custom'
+  pageLoadEffect: 'blur' | 'fade' | 'off'; // the page in front while the next one loads
+  pageLoadBlurPx: number; // 1 – 40, for 'blur'
+  pageLoadTintColor: string; // #rrggbb, laid over the blurred page
+  pageLoadTintOpacity: number; // 0 – 100 %
+  pageLoadDimMs: number; // 0 – 1000
 
   // Privacy
   doNotTrack: boolean;
@@ -64,6 +69,11 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   showWindowControls: false,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
+  pageLoadEffect: 'blur',
+  pageLoadBlurPx: 8,
+  pageLoadTintColor: '#000000',
+  pageLoadTintOpacity: 0,
+  pageLoadDimMs: 150,
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -373,6 +383,73 @@ export function Settings() {
           </select>
         </div>
       </Row>
+
+      <Row label="While a page loads" desc="The page you are leaving for another site, or the tab a new tab opened from, until the next page appears">
+        <select
+          class="Settings__select"
+          value={settings().pageLoadEffect}
+          onChange={e => update('pageLoadEffect', e.currentTarget.value as BrowserSettings['pageLoadEffect'])}
+        >
+          <option value="blur">Blur</option>
+          <option value="fade">Fade to 50%</option>
+          <option value="off">Nothing</option>
+        </select>
+      </Row>
+
+      <Show when={settings().pageLoadEffect === 'blur'}>
+        <Row label="Blur radius" desc="How strongly the page blurs">
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="1"
+              max="40"
+              step="1"
+              value={settings().pageLoadBlurPx}
+              onInput={e => update('pageLoadBlurPx', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().pageLoadBlurPx}px</span>
+          </div>
+        </Row>
+
+        <Row label="Blur tint" desc="A colour laid over the blurred page; 0% for none">
+          <div class="flex items-center gap-2">
+            <input
+              class="Settings__color"
+              type="color"
+              value={settings().pageLoadTintColor}
+              onInput={e => update('pageLoadTintColor', e.currentTarget.value)}
+            />
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={settings().pageLoadTintOpacity}
+              onInput={e => update('pageLoadTintOpacity', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().pageLoadTintOpacity}%</span>
+          </div>
+        </Row>
+      </Show>
+
+      <Show when={settings().pageLoadEffect !== 'off'}>
+        <Row label="Blur and fade duration" desc="How long the page takes to blur or fade">
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="1000"
+              step="50"
+              value={settings().pageLoadDimMs}
+              onInput={e => update('pageLoadDimMs', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().pageLoadDimMs}ms</span>
+          </div>
+        </Row>
+      </Show>
     </div>
   );
 
