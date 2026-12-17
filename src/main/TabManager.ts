@@ -182,6 +182,7 @@ export class TabManager {
       const history = this.liveHistory(tab);
       setTitleBarInfo(this.mainWindow, {
           url: tab?.url ?? '',
+          title: tab?.title ?? '',
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
           // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.
@@ -204,10 +205,19 @@ export class TabManager {
           case 'reload': this.reloadActiveTab(); break;
           case 'hard-reload': this.reloadActiveTab(true); break;
           case 'stop': { const wc = activeWc(); if (wc && !wc.isDestroyed()) wc.stop(); break; }
+          // A click on the URL or the title: ⌘L, the omnibar on the current tab.
+          case 'open-url': togglePanel('omnibar', () => this.showOmnibar('current-tab')); break;
           case 'tabs': togglePanel('tab-switcher', () => this.showTabSwitcher('search')); break;
           case 'history': togglePanel('history', () => this.showHistory()); break;
           case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
           case 'settings': this.showSettings(); break;
+          // Window buttons, drawn by the strip outside macOS (titleBarPage.ts).
+          case 'minimize': this.mainWindow.minimize(); return;
+          case 'maximize':
+              if (this.mainWindow.isMaximized()) this.mainWindow.unmaximize();
+              else this.mainWindow.maximize();
+              break;
+          case 'close': this.mainWindow.close(); return;
       }
       // Settings may have switched tabs: look the target up after the action.
       const focusTarget = this.currentMode !== 'hidden' ? this.uiView.webContents : activeWc();
@@ -279,6 +289,7 @@ export class TabManager {
         const t = this.tabs.get(id);
         if (t) {
           t.title = title;
+          if (id === this.activeTabId) this.updateTitleBar();
           this.broadcastTabsUpdate();
           this.onStateChange();
           this.historyManager.addVisit(t.url, title);

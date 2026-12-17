@@ -9,7 +9,7 @@ import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
+import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
 import { setupAgentAccess } from './agentAccess';
@@ -342,13 +342,11 @@ function setupMenu() {
           { type: 'separator' },
           { role: 'togglefullscreen' },
           // A checkbox: Electron flips `checked` before the click, then applyWindowControls sets it from the setting.
-          ...(windowControlsSupported
-            ? [cmd('view.windowControls', {
-                id: WINDOW_CONTROLS_MENU_ID,
-                type: 'checkbox',
-                checked: browserSettings.showWindowControls === true,
-              })]
-            : [])
+          cmd('view.windowControls', {
+            id: WINDOW_CONTROLS_MENU_ID,
+            type: 'checkbox',
+            checked: browserSettings.showWindowControls === true,
+          })
       ]
     },
     {
@@ -376,7 +374,8 @@ function setupMenu() {
               { role: 'window' }
             ] as MenuItemConstructorOptions[]
           : [
-              { role: 'close' }
+              // The role's default, Ctrl+W, is Close Tab's; Ctrl+Shift+W closes the window, as in Chrome.
+              { role: 'close', accelerator: 'Ctrl+Shift+W' }
             ] as MenuItemConstructorOptions[])
       ]
     },

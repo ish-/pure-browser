@@ -121,8 +121,9 @@ const SHORTCUTS: { action: string; keys: string }[] = [
   { action: 'Zoom out', keys: `${mod} −` },
   { action: 'Reset zoom', keys: `${mod} 0` },
   { action: 'Toggle full screen', keys: isMac ? 'Ctrl ⌘ F' : 'F11' },
-  ...(isMac ? [{ action: 'Show / hide window controls', keys: '⌘ ⇧ B' }] : []),
+  { action: 'Show / hide window controls', keys: `${mod} ⇧ B` },
   { action: 'New window', keys: `${mod} N` },
+  ...(isMac ? [] : [{ action: 'Close window', keys: 'Ctrl ⇧ W' }]),
   { action: 'Developer tools', keys: `${mod} ⌥ I` },
 ];
 
@@ -332,33 +333,31 @@ export function Settings() {
         </div>
       </Row>
 
-      <Show when={isMac}>
-        <Row label="Show window controls" desc="Title bar with the window and navigation buttons, the page URL, extension icons and panel buttons; drag it to move the window. Toggle with ⌘ ⇧ B">
-          <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
-        </Row>
+      <Row label="Show window controls" desc={`Title bar with the window and navigation buttons, the page URL, extension icons and panel buttons; drag it to move the window. Toggle with ${mod} ⇧ B`}>
+        <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
+      </Row>
 
-        <Row label="Title bar color" desc="Text and icons switch to dark or white, whichever reads better on it">
-          <div class="flex items-center gap-2">
-            <Show when={settings().titleBarColor === 'custom'}>
-              <input
-                class="Settings__color"
-                type="color"
-                value={settings().titleBarCustomColor}
-                onInput={e => update('titleBarCustomColor', e.currentTarget.value)}
-              />
-            </Show>
-            <select
-              class="Settings__select"
-              value={settings().titleBarColor}
-              onChange={e => update('titleBarColor', e.currentTarget.value as BrowserSettings['titleBarColor'])}
-            >
-              <option value="system">System</option>
-              <option value="page">Match the page</option>
-              <option value="custom">Custom</option>
-            </select>
-          </div>
-        </Row>
-      </Show>
+      <Row label="Title bar color" desc="Text and icons switch to dark or white, whichever reads better on it">
+        <div class="flex items-center gap-2">
+          <Show when={settings().titleBarColor === 'custom'}>
+            <input
+              class="Settings__color"
+              type="color"
+              value={settings().titleBarCustomColor}
+              onInput={e => update('titleBarCustomColor', e.currentTarget.value)}
+            />
+          </Show>
+          <select
+            class="Settings__select"
+            value={settings().titleBarColor}
+            onChange={e => update('titleBarColor', e.currentTarget.value as BrowserSettings['titleBarColor'])}
+          >
+            <option value="system">System</option>
+            <option value="page">Match the page</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+      </Row>
     </div>
   );
 

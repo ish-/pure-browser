@@ -52,6 +52,8 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: keysOf('tab.close'), label: 'Close tab' },
       { keys: keysOf('tab.reopenClosed'), label: 'Reopen closed tab' },
       { keys: keysOf('window.new'), label: 'New window' },
+      // The Window menu's Close role, re-bound in setupMenu (main.ts) off Close Tab's Ctrl+W.
+      ...(isMac ? [] : [{ keys: ['Ctrl+Shift+W'], label: 'Close window' }]),
       { keys: keysOf('agent.shareTab'), label: 'Share the tab with AI agents (MCP), or stop' },
     ],
   },
@@ -63,7 +65,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: ['CmdOrCtrl+Plus', 'CmdOrCtrl+-'], label: 'Zoom in / out' },
       { keys: ['CmdOrCtrl+0'], label: 'Actual size' },
       { keys: [isMac ? 'Ctrl+Cmd+F' : 'F11'], label: 'Full screen' },
-      ...(isMac ? [{ keys: keysOf('view.windowControls'), label: 'Window controls' }] : []),
+      { keys: keysOf('view.windowControls'), label: 'Window controls' },
       { keys: keysOf('view.devTools'), label: 'Developer tools' },
     ],
   },

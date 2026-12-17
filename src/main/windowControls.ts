@@ -3,11 +3,13 @@ import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
 import type { AgentTabState } from './agentAccess';
 
 /**
- * Optional window controls (setting `showWindowControls`, macOS only).
+ * Optional window controls (setting `showWindowControls`).
  *
- * The window stays frameless: `frame` cannot change on a live window, but
- * traffic lights can be shown on a frameless one with setWindowButtonVisibility.
- * While they are shown, TabManager lays every child view out below a strip of
+ * The window stays frameless: `frame` cannot change on a live window, but on
+ * macOS traffic lights can be shown on a frameless one with
+ * setWindowButtonVisibility. Elsewhere the strip draws its own minimize,
+ * maximize and close buttons (the 'minimize' / 'maximize' / 'close' actions).
+ * While the strip is shown, TabManager lays every child view out below its
  * TITLE_BAR_HEIGHT. The strip is the window's own webContents, which sits under
  * all child views; it loads TITLE_BAR_PAGE_URL (titleBarPage.ts), whose
  * `app-region: drag` makes the strip the handle for moving the window. Nothing
@@ -20,16 +22,20 @@ import type { AgentTabState } from './agentAccess';
  */
 
 export type TitleBarAction =
-  | 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop'
-  | 'tabs' | 'history' | 'extensions' | 'settings';
+  | 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop' | 'open-url'
+  | 'tabs' | 'history' | 'extensions' | 'settings'
+  | 'minimize' | 'maximize' | 'close';
 
 export const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = [
-  'back', 'forward', 'reload', 'hard-reload', 'stop',
+  'back', 'forward', 'reload', 'hard-reload', 'stop', 'open-url',
   'tabs', 'history', 'extensions', 'settings',
+  'minimize', 'maximize', 'close',
 ];
 
 export interface TitleBarInfo {
   url: string;
+  /** The page's title, shown right of the URL. */
+  title: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -53,15 +59,21 @@ const ready = new WeakSet<BrowserWindow>();
 /** Latest info per window as JSON, kept while the strip is hidden so that showing it starts current. */
 const titleBarInfo = new WeakMap<BrowserWindow, string>();
 
-export const windowControlsSupported = process.platform === 'darwin';
+/** Windows whose maximize state the strip follows (its maximize button turns into restore). */
+const watched = new WeakSet<BrowserWindow>();
 
-/** Show or hide the traffic lights and the drag strip. The caller re-lays out the views. */
+/** Show or hide the drag strip, and on macOS the traffic lights. The caller re-lays out the views. */
 export function setWindowControls(win: BrowserWindow, show: boolean) {
-  if (!windowControlsSupported || win.isDestroyed() || shown.has(win) === show) return;
+  if (win.isDestroyed() || shown.has(win) === show) return;
   if (show) shown.add(win);
   else shown.delete(win);
   ready.delete(win);
-  win.setWindowButtonVisibility(show);
+  if (process.platform === 'darwin') win.setWindowButtonVisibility(show);
+  if (show && !watched.has(win)) {
+    watched.add(win);
+    win.on('maximize', () => pushTitleBarInfo(win));
+    win.on('unmaximize', () => pushTitleBarInfo(win));
+  }
   win.webContents
     .loadURL(show ? TITLE_BAR_PAGE_URL : 'about:blank')
     .then(() => {
@@ -99,5 +111,6 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const info: TitleBarInfo = JSON.parse(json);
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
   const color = colorMode === 'custom' ? customColor : colorMode === 'page' ? info.pageColor : null;
-  win.webContents.executeJavaScript(`update(${JSON.stringify({ ...info, color })})`).catch(() => {});
+  const maximized = win.isMaximized();
+  win.webContents.executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized })})`).catch(() => {});
 }

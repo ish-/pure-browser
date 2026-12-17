@@ -70,7 +70,6 @@ export const COMMANDS = {
     title: 'Show Window Controls',
     category: 'View',
     accelerator: 'CmdOrCtrl+Shift+B',
-    macOnly: true,
     setting: 'showWindowControls',
   },
 

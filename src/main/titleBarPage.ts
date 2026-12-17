@@ -1,22 +1,41 @@
 /**
  * The page of the title bar strip (see windowControls.ts), as a data: URL.
  *
- * Left, right of the traffic lights: back, forward, reload (stop while the tab
- * loads; Shift+click ignores the cache). Middle: the active tab's URL, host
- * emphasised, with a braille spinner while it loads. Right: extension action
- * icons with badges, then Search Tabs, History, Extensions and Settings. The
- * URL is kept centred between the two button groups whatever their widths.
+ * Left (on macOS, right of the traffic lights): back, forward, reload (stop while
+ * the tab loads; Shift+click ignores the cache). Middle, split in two halves at
+ * the window's centre whatever the widths of the button groups: the active tab's
+ * URL, host emphasised, with a braille spinner while it loads, then the page's
+ * title, each aligned left in its half. A click on either opens the omnibar on
+ * the current tab, like ⌘L. Right: extension action icons with badges, then
+ * Search Tabs, History, Extensions and Settings, and outside macOS minimize,
+ * maximize (restore while maximized) and close.
  *
- * Main pushes { url, loading, canGoBack, canGoForward, backClosesTab, color } with update(); color
- * (null for the system light/dark grey) sets the background, and text and icons
+ * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, color, maximized }
+ * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
- * window.browserAction API as the Extensions overlay. Page-controlled text (URL,
+ * window.browserAction API as the Extensions overlay. Page-controlled text (URL, title,
  * extension titles and badges) goes in with textContent only.
  */
 
+import { CommandId, commandAccelerator } from '../shared/commands';
+
 /** Height of a standard macOS title bar; the traffic lights are centred in it. */
 export const TITLE_BAR_HEIGHT = 28;
+
+/** macOS draws the window buttons itself (traffic lights); elsewhere the strip does. */
+const IS_MAC = process.platform === 'darwin';
+
+const MAC_MODIFIERS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['CmdOrCtrl', '⌘']];
+
+/** A command's hotkey for a tooltip: ⇧⌘E on macOS, Ctrl+Shift+E elsewhere. */
+function shortcut(id: CommandId): string {
+  const accelerator = commandAccelerator(id, IS_MAC) ?? '';
+  if (!IS_MAC) return accelerator.replace('CmdOrCtrl', 'Ctrl');
+  const parts = accelerator.split('+');
+  const modifiers = MAC_MODIFIERS.filter(([name]) => parts.includes(name)).map(([, symbol]) => symbol);
+  return modifiers.join('') + parts.filter((p) => !MAC_MODIFIERS.some(([name]) => name === p)).join('');
+}
 
 /** Spinner frames, one every SPINNER_MS while the active tab loads. */
 const SPINNER_FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
@@ -28,6 +47,10 @@ const ICONS = {
   forward: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   reload: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   stop: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  minimize: '<path d="M5 12h14"/>',
+  maximize: '<rect width="16" height="16" x="4" y="4" rx="2"/>',
+  restore: '<rect width="13" height="13" x="8" y="8" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   tabs: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
@@ -69,7 +92,7 @@ const HTML = `<!DOCTYPE html>
   #bar {
     position: relative;
     height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
-    /* Overwritten by layout(): symmetric, so the URL stays centred. */
+    /* Overwritten by layout(): symmetric, so the split between URL and title stays centred. */
     padding: 0 170px;
     display: flex; align-items: center; justify-content: center;
     app-region: drag; user-select: none; cursor: default;
@@ -78,11 +101,15 @@ const HTML = `<!DOCTYPE html>
     transition: background-color .2s;
   }
   .group { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
-  /* Right of the traffic lights, which end at about 70px. */
-  #nav { left: 80px; }
-  #tools { right: 8px; }
+  /* On macOS right of the traffic lights, which end at about 70px. */
+  #nav { left: ${IS_MAC ? 80 : 8}px; }
+  #tools { right: ${IS_MAC ? 8 : 4}px; }
   #actions { display: flex; align-items: center; gap: 2px; }
   #actions:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 var(--sep); }
+  #window { display: flex; align-items: center; gap: 2px; margin-left: 4px; padding-left: 6px; box-shadow: inset 1px 0 var(--sep); }
+  #maximize .icon-restore, #maximize.maximized .icon-maximize { display: none; }
+  #maximize.maximized .icon-restore { display: block; }
+  #close:hover { background: #e5484d; color: #fff; }
   .btn {
     app-region: no-drag; position: relative;
     display: flex; align-items: center; justify-content: center;
@@ -99,15 +126,24 @@ const HTML = `<!DOCTYPE html>
     position: absolute; right: 0; bottom: 0; min-width: 6px; padding: 0 2px;
     border-radius: 3px; color: #fff; font: 600 8px/10px -apple-system, system-ui, sans-serif;
   }
-  #title { position: relative; min-width: 0; }
-  #url { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* Between the button groups: two equal halves, URL on the left, page title on the right. */
+  #middle { flex: 1; min-width: 0; height: 100%; display: flex; gap: 8px; }
+  .half { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+  /* URL and title open the omnibar (⌘L). Only the text is no-drag: the rest of each half still moves the window. */
+  .field {
+    app-region: no-drag; min-width: 0; padding: 0 6px; border-radius: 5px; line-height: 20px;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .field:hover { background: var(--hover); color: var(--fg); }
+  .field:empty { display: none; }
   #url b { font-weight: normal; color: var(--fg); }
   #url span { unicode-bidi: isolate; }
+  #page-title { color: var(--fg); }
   /* Hangs left of the URL, so starting and stopping does not move it. */
-  #spin { position: absolute; right: 100%; margin-right: 6px; }
-  /* Shared with agents (agentAccess.ts). Hangs right of the URL, like the spinner on the left. */
+  #spin { position: absolute; right: 100%; }
+  /* Shared with agents (agentAccess.ts). Follows the URL, which gives way first when space runs out. */
   #agent {
-    position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 8px;
+    flex: none; margin-left: 6px;
     padding: 0 6px; border-radius: 4px; white-space: nowrap; app-region: no-drag;
     font: 600 10px/16px -apple-system, system-ui, sans-serif; color: #fff; background: #7c3aed;
   }
@@ -116,17 +152,25 @@ const HTML = `<!DOCTYPE html>
 </style>
 <div id="bar">
   <div id="nav" class="group">
-    ${button('back', 'Back (⌘[)', 'back')}
-    ${button('forward', 'Forward (⌘])', 'forward')}
-    ${button('reload', 'Reload (⌘R)', 'reload', 'stop')}
+    ${button('back', `Back (${shortcut('nav.back')})`, 'back')}
+    ${button('forward', `Forward (${shortcut('nav.forward')})`, 'forward')}
+    ${button('reload', `Reload (${shortcut('page.reload')})`, 'reload', 'stop')}
   </div>
-  <div id="title"><span id="spin"></span><span id="url"></span><span id="agent" hidden></span></div>
+  <div id="middle">
+    <div class="half"><span id="spin"></span><div id="url" class="field"></div><span id="agent" hidden></span></div>
+    <div class="half"><div id="page-title" class="field"></div></div>
+  </div>
   <div id="tools" class="group">
     <div id="actions"></div>
-    ${button('tabs', 'Search tabs (⌘E)', 'tabs')}
-    ${button('history', 'History (⌘Y)', 'history')}
-    ${button('extensions', 'Extensions (⇧⌘E)', 'extensions')}
-    ${button('settings', 'Settings (⌘,)', 'settings')}
+    ${button('tabs', `Search tabs (${shortcut('tab.search')})`, 'tabs')}
+    ${button('history', `History (${shortcut('view.history')})`, 'history')}
+    ${button('extensions', `Extensions (${shortcut('view.extensions')})`, 'extensions')}
+    ${button('settings', `Settings (${shortcut('view.settings')})`, 'settings')}
+    ${IS_MAC ? '' : `<div id="window">
+      ${button('minimize', 'Minimize', 'minimize')}
+      ${button('maximize', 'Maximize', 'maximize', 'restore')}
+      ${button('close', 'Close window (Ctrl+Shift+W)', 'close')}
+    </div>`}
   </div>
 </div>
 <script>
@@ -150,10 +194,18 @@ const HTML = `<!DOCTYPE html>
   $('forward').onclick = () => send('forward');
   $('reload').onclick = (e) => send(info.loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
   for (const id of ['tabs', 'history', 'extensions', 'settings']) $(id).onclick = () => send(id);
+  // Window buttons exist outside macOS only.
+  for (const id of ['minimize', 'maximize', 'close']) if ($(id)) $(id).onclick = () => send(id);
+  $('url').onclick = () => send('open-url');
+  $('page-title').onclick = () => send('open-url');
   // Keep clicks from focusing the buttons; main gives the focus back to the tab.
-  document.addEventListener('mousedown', (e) => { if (e.target.closest('.btn')) e.preventDefault(); });
+  document.addEventListener('mousedown', (e) => { if (e.target.closest('.btn, .field')) e.preventDefault(); });
 
-  /** Centre the URL: pad both sides by the wider of the two button groups. */
+  /** The full text, which may be cut off, above the hint. */
+  const OPEN_URL_HINT = 'Open URL or Search (${shortcut('page.openUrl')})';
+  const tooltip = (text) => (text ? text + '\\n' : '') + OPEN_URL_HINT;
+
+  /** Centre the split between URL and title: pad both sides by the wider of the two button groups. */
   function layout() {
     const bar = $('bar');
     const left = $('nav').getBoundingClientRect().right;
@@ -167,6 +219,7 @@ const HTML = `<!DOCTYPE html>
   layout();
 
   function showUrl(url) {
+    urlEl.title = tooltip(url);
     let host = '';
     try { host = new URL(url).host; } catch {}
     const at = host ? url.indexOf(host) : -1;
@@ -178,6 +231,12 @@ const HTML = `<!DOCTYPE html>
     const restEl = document.createElement('span');
     restEl.textContent = rest;
     urlEl.replaceChildren(url.slice(0, at), hostEl, restEl);
+  }
+
+  function showTitle(title) {
+    const el = $('page-title');
+    el.textContent = title;
+    el.title = tooltip(title);
   }
 
   /** WCAG relative luminance of #rrggbb. */
@@ -207,8 +266,8 @@ const HTML = `<!DOCTYPE html>
     el.classList.toggle('paused', state === 'paused');
     el.textContent = state === 'paused' ? 'Agent paused' : 'Agent';
     el.title = state === 'paused'
-      ? 'Shared with agents, but this site is not allowed: they cannot use the tab here. ⇧⌘A allows it.'
-      : 'Shared with agents: they can read and control this tab. ⇧⌘A stops sharing.';
+      ? 'Shared with agents, but this site is not allowed: they cannot use the tab here. ${shortcut('agent.shareTab')} allows it.'
+      : 'Shared with agents: they can read and control this tab. ${shortcut('agent.shareTab')} stops sharing.';
   }
 
   window.update = (next) => {
@@ -216,13 +275,21 @@ const HTML = `<!DOCTYPE html>
     showAgent(info.agent);
     applyColor(/^#[0-9a-f]{6}$/i.test(info.color || '') ? info.color : null);
     showUrl(info.url);
+    showTitle(info.title || '');
     $('back').disabled = !info.canGoBack;
-    $('back').title = info.backClosesTab ? 'Close Tab and Return to Its Opener (⌘[)' : 'Back (⌘[)';
+    $('back').title = info.backClosesTab
+      ? 'Close Tab and Return to Its Opener (${shortcut('nav.back')})'
+      : 'Back (${shortcut('nav.back')})';
     $('forward').disabled = !info.canGoForward;
     const reload = $('reload');
     reload.disabled = !info.url;
     reload.classList.toggle('loading', info.loading);
-    reload.title = info.loading ? 'Stop' : 'Reload (⌘R, Shift: ignore cache)';
+    reload.title = info.loading ? 'Stop' : 'Reload (${shortcut('page.reload')}, Shift: ignore cache)';
+    const maximize = $('maximize');
+    if (maximize) {
+      maximize.classList.toggle('maximized', !!info.maximized);
+      maximize.title = info.maximized ? 'Restore' : 'Maximize';
+    }
     if (info.loading && !timer) {
       spin.textContent = FRAMES[frame = 0];
       timer = setInterval(() => { spin.textContent = FRAMES[++frame % FRAMES.length]; }, ${SPINNER_MS});
