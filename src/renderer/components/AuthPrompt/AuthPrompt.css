@@ -1,0 +1,52 @@
+.AuthPrompt {
+  @apply w-[420px] bg-gray-900/90 backdrop-blur-md rounded-2xl shadow-2xl border border-white/10 pointer-events-auto;
+  @apply fixed top-[20%] left-1/2 -translate-x-1/2 p-6 flex flex-col gap-3;
+}
+
+.AuthPrompt__title {
+  @apply text-lg font-semibold text-white;
+}
+
+.AuthPrompt__origin {
+  @apply text-sm text-gray-300 break-all -mt-2;
+}
+
+.AuthPrompt__realm {
+  @apply text-sm text-gray-400 break-words;
+}
+
+.AuthPrompt__note {
+  @apply text-xs text-amber-300/90;
+}
+
+.AuthPrompt__note.--error {
+  @apply text-red-400;
+}
+
+.AuthPrompt__input {
+  @apply w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-sm text-white placeholder-gray-500 outline-none;
+}
+
+.AuthPrompt__input:focus {
+  @apply border-blue-400/60 bg-white/10;
+}
+
+.AuthPrompt__actions {
+  @apply flex justify-end gap-2 mt-2;
+}
+
+.AuthPrompt__button {
+  @apply rounded-xl px-4 py-2 text-sm text-gray-200 bg-white/5 border border-white/10 cursor-pointer;
+}
+
+.AuthPrompt__button:hover {
+  @apply bg-white/10;
+}
+
+.AuthPrompt__button.--primary {
+  @apply bg-blue-500 border-blue-500 text-white;
+}
+
+.AuthPrompt__button.--primary:hover {
+  @apply bg-blue-400;
+}

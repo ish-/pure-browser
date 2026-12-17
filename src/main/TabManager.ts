@@ -10,6 +10,9 @@ import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLIN
 import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
 import { loadFavicon } from './favicon';
 import { fadeOutAndClose } from './tabCloseFade';
+import { watchLoadErrors, showsLoadError } from './loadErrors';
+import { isCrash, askAboutCrash } from './tabCrash';
+import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -40,6 +43,11 @@ export interface TabData {
   muted?: boolean;
   /** The page's icon as a small data URL (favicon.ts). Saved in the session, so a tab not loaded since shows it too. */
   favicon?: string;
+  /**
+   * The webContents Chromium already created for this tab's page (window.open, a link to a new
+   * tab): initTabView shows it instead of loading `url`, which keeps `window.opener`. Cleared there.
+   */
+  adopt?: Electron.WebContents;
 }
 
 /** What the tab switcher gets for each tab (`update-tabs`). */
@@ -62,7 +70,7 @@ export interface TabManagerState {
   activeTabId: string | null;
 }
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth';
 
 /** A place the user was at: a tab and an entry of its navHistory (see moveInTimeline). */
 interface TimelineLocation {
@@ -116,6 +124,10 @@ export class TabManager {
   private timelinePos = -1;
   /** True while a timeline move switches tabs, so the move is not recorded as a new place. */
   private movingInTimeline = false;
+  /** The page whose sign-in prompt the overlay shows (UiMode 'auth', httpAuth.ts). */
+  private authTarget: Electron.WebContents | null = null;
+  /** Set on the window's 'close': its tabs' pages are destroyed with it, not closed one by one. */
+  private windowClosing = false;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -165,6 +177,7 @@ export class TabManager {
     // The title bar strip (windowControls.ts) is dropped in full screen.
     this.mainWindow.on('enter-full-screen', () => this.updateBounds());
     this.mainWindow.on('leave-full-screen', () => this.updateBounds());
+    this.mainWindow.on('close', () => { this.windowClosing = true; });
   }
 
   /** Bounds for every child view: the content area below the optional title bar strip. */
@@ -260,7 +273,12 @@ export class TabManager {
 
     console.log(`[TabManager] Initializing view for tab: ${id} (${tab.url})${isInternal ? ' [internal]' : ''}`);
 
+    const adopted = tab.adopt;
+    tab.adopt = undefined;
     const view = new WebContentsView({
+      // A page's popup: Chromium created it with the preferences of setWindowOpenHandler below.
+      // Only when there is one: `webContents: undefined` throws.
+      ...(adopted ? { webContents: adopted } : {}),
       webPreferences: {
         preload: path.join(__dirname, isInternal ? '../preload/preload-ui.js' : '../preload/preload-tab.js'),
         nodeIntegration: false,
@@ -276,13 +294,32 @@ export class TabManager {
         openInNewTabAndSwitch: (url) => this.openTab(url, true, id),
       });
 
+      // window.open and links to a new tab become tabs that show the webContents Chromium created for
+      // them, so `window.opener`, postMessage and the popup's window.close() keep working (sign-in
+      // and payment popups need them). A popup's window.close() destroys its webContents, and the
+      // tab closes with it (the 'destroyed' handler below).
       view.webContents.setWindowOpenHandler(({ url, disposition }) => {
-        if (disposition === 'foreground-tab') {
+        if (this.isInternalUrl(url)) {
           this.openTab(url, true, id);
-        } else {
-          this.openTabInBackground(url, id);
+          return { action: 'deny' };
         }
-        return { action: 'deny' };
+        return {
+          action: 'allow',
+          // Closing the opener tab leaves its popups open, as in Chrome.
+          outlivesOpener: true,
+          overrideBrowserWindowOptions: {
+            webPreferences: { preload: path.join(__dirname, '../preload/preload-tab.js') },
+          },
+          createWindow: (options) => {
+            // Electron passes the new webContents in `options`, though its types leave it out.
+            const adopt = (options as { webContents?: Electron.WebContents }).webContents;
+            if (!adopt) throw new Error('pure-browser: window.open without a webContents');
+            const newId = disposition === 'background-tab'
+              ? this.openTabInBackground(url, id, adopt)
+              : this.openTab(url, true, id, adopt);
+            return this.tabs.get(newId)?.view?.webContents ?? adopt;
+          },
+        };
       });
 
       view.webContents.on('page-title-updated', (_e, title) => {
@@ -292,7 +329,8 @@ export class TabManager {
           if (id === this.activeTabId) this.updateTitleBar();
           this.broadcastTabsUpdate();
           this.onStateChange();
-          this.historyManager.addVisit(t.url, title);
+          // An error page's title (the host) is no visit.
+          if (!showsLoadError(view.webContents)) this.historyManager.addVisit(t.url, title);
         }
       });
 
@@ -340,6 +378,33 @@ export class TabManager {
         }
       });
 
+      // A failed load commits an error page under the failed URL, with no did-navigate
+      // (loadErrors.ts): the tab moves there all the same, and preload-tab draws the page.
+      watchLoadErrors(view.webContents, () => {
+        const t = this.tabs.get(id);
+        if (!t || view.webContents.isDestroyed()) return;
+        const url = view.webContents.getURL();
+        if (originOf(url) !== originOf(t.url)) {
+          t.favicon = undefined;
+          iconRequest++;
+        }
+        t.url = url;
+        this.syncNavHistory(t);
+        if (id === this.activeTabId) {
+          this.recordLocation();
+          this.updateTitleBar();
+        }
+        this.broadcastTabsUpdate();
+        this.onStateChange();
+      });
+
+      // HTTP authentication: the overlay's sign-in prompt (httpAuth.ts), once this tab is in front.
+      view.webContents.on('login', (event, details, authInfo, callback) => {
+        event.preventDefault();
+        queueAuthRequest(view.webContents, details, authInfo, callback);
+        if (id === this.activeTabId && this.currentMode === 'hidden') this.setUiMode('auth');
+      });
+
       // After the handlers above, which update tab.url first.
       const refreshTitleBar = () => { if (id === this.activeTabId) this.updateTitleBar(); };
       view.webContents.on('did-start-loading', refreshTitleBar);
@@ -353,7 +418,9 @@ export class TabManager {
       }
 
       const nh = tab.navHistory;
-      if (tab.savedEntries || nh.entries.length > 1) {
+      if (adopted) {
+        // Chromium loads a popup itself (window.open's URL, or nothing until its opener writes it).
+      } else if (tab.savedEntries || nh.entries.length > 1) {
         // A restored tab: rebuild Chromium's own history, with page state (scroll, forms) where saved.
         const entries = nh.entries.map((url, i) => {
           const saved = tab.savedEntries?.[i];
@@ -374,6 +441,13 @@ export class TabManager {
     if (tab.muted) view.webContents.setAudioMuted(true);
     // Keeps the switcher's audio icon current while it is open.
     view.webContents.on('audio-state-changed', () => this.broadcastTabsUpdate());
+    view.webContents.on('render-process-gone', (_e, details) => void this.tabCrashed(id, details));
+    // A popup's window.close() destroys its webContents: the tab goes with it, back to the tab in
+    // MRU order. Registered before trackTab, whose own echo (removeTab) then finds nothing. Not
+    // while the window closes: main.ts has dropped this manager by then.
+    view.webContents.once('destroyed', () => {
+      if (!this.windowClosing && this.tabs.get(id)?.view === view) this.closeTab(id);
+    });
 
     tab.view = view;
     this.mainWindow.contentView.addChildView(view);
@@ -386,17 +460,18 @@ export class TabManager {
    * @param afterCurrent If true, insert after the current tab in open order (for links).
    *                     If false, append to end (for Cmd+T / omnibar new-tab).
    * @param openerId The tab whose page opened this one (see TabData.openerId).
+   * @param adopt The webContents Chromium created for a page's popup (see TabData.adopt).
    */
-  public openTab(url: string, afterCurrent: boolean = false, openerId?: string): string {
+  public openTab(url: string, afterCurrent: boolean = false, openerId?: string, adopt?: Electron.WebContents): string {
     // Intercept internal browser:// URLs
     if (this.isInternalUrl(url)) {
       return this.openInternalPage(url);
     }
 
-    const finalUrl = url.includes('://') ? url : `https://${url}`;
+    const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId });
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
     
     // Add to open list
     if (afterCurrent && this.activeTabId) {
@@ -438,11 +513,11 @@ export class TabManager {
    * Always inserts after the current tab in open order.
    * Inserts at position 1 in switch history (behind current).
    */
-  public openTabInBackground(url: string, openerId?: string): string {
-    const finalUrl = url.includes('://') ? url : `https://${url}`;
+  public openTabInBackground(url: string, openerId?: string, adopt?: Electron.WebContents): string {
+    const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId });
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
     
     // Add to open list right after current tab
     if (this.activeTabId) {
@@ -525,6 +600,23 @@ export class TabManager {
         activeTab.view.webContents.reload();
       }
     }
+  }
+
+  /**
+   * A tab's page crashed (tabCrash.ts): the active tab asks whether to reload or close it; any
+   * other tab reloads when it is switched to (switchToTab).
+   */
+  private async tabCrashed(id: string, details: Electron.RenderProcessGoneDetails) {
+    const tab = this.tabs.get(id);
+    if (!tab || !isCrash(details) || this.mainWindow.isDestroyed()) return;
+    console.log(`[TabManager] Tab ${id} is gone (${details.reason}): ${tab.url}`);
+    if (id !== this.activeTabId) return;
+    const choice = await askAboutCrash(this.mainWindow, tab, details);
+    const wc = this.tabs.get(id)?.view?.webContents;
+    // Reloaded (Cmd+R) or closed while the sheet was open: nothing left to do.
+    if (!wc || wc.isDestroyed() || !wc.isCrashed()) return;
+    if (choice === 'reload') wc.reload();
+    else if (choice === 'close') this.closeTab(id);
   }
 
   /**
@@ -695,6 +787,9 @@ export class TabManager {
     
     if (!targetTab.view) {
       this.initTabView(id);
+    } else if (targetTab.view.webContents.isCrashed()) {
+      // Its page crashed in the background (tabCrash.ts): it comes back.
+      targetTab.view.webContents.reload();
     }
 
     this.activeTabId = id;
@@ -764,12 +859,14 @@ export class TabManager {
 
     // The active tab fades out over the one that takes its place (tabCloseFade.ts), unless the
     // overlay stays on top; any other tab goes at once.
-    const fading = wasActive && !keepUi && this.switchHistory.length > 0 ? tab.view : undefined;
+    // A view whose page is already gone (window.close(), see initTabView) has no webContents left.
+    const fading = wasActive && !keepUi && this.switchHistory.length > 0 && tab.view?.webContents ? tab.view : undefined;
     if (tab.view && !fading) {
       try {
         this.mainWindow.contentView.removeChildView(tab.view);
       } catch (e) {}
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+      const wc = tab.view.webContents;
+      if (wc && !wc.isDestroyed()) wc.close();
     }
 
     if (!wasActive) {
@@ -988,6 +1085,8 @@ export class TabManager {
           return;
       }
       this.setUiMode('hidden');
+      // The sign-in prompt of the page in front took the overlay's place (authMode).
+      if (this.currentMode !== 'hidden') return;
       if (this.activeTabId) {
           this.tabs.get(this.activeTabId)?.view?.webContents.focus();
       } else {
@@ -995,9 +1094,33 @@ export class TabManager {
       }
   }
 
+  /**
+   * The sign-in prompt in setUiMode: leaving it any way but Sign In cancels the page's requests
+   * (httpAuth.ts), and the overlay closing shows the prompt the active tab's page has waiting.
+   */
+  private authMode(mode: UiMode): UiMode {
+      if (this.currentMode === 'auth' && mode !== 'auth' && this.authTarget) cancelAuth(this.authTarget);
+      const wc = this.activeWebContents();
+      const waiting = !!wc && !!nextAuthRequest(wc);
+      if (mode === 'hidden' && waiting) mode = 'auth';
+      if (mode === 'auth' && !waiting) mode = 'hidden';
+      this.authTarget = mode === 'auth' ? wc! : null;
+      return mode;
+  }
+
+  /** Sign In in the prompt: answers the page, then shows its next request or closes the overlay. */
+  public authSubmit(username: string, password: string) {
+      const wc = this.authTarget;
+      if (this.currentMode !== 'auth' || !wc || wc.isDestroyed()) return;
+      answerAuth(wc, username, password);
+      if (nextAuthRequest(wc)) this.setUiMode('auth');
+      else this.hideUi();
+  }
+
   private setUiMode(mode: UiMode, intent?: string, query?: string) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
 
+      mode = this.authMode(mode);
       if (this.currentMode === 'find' && mode !== 'find') this.endFind(mode === 'hidden');
       if (this.outlineTarget && mode !== 'tab-switcher') this.outlineCancel();
       this.currentMode = mode;
@@ -1013,6 +1136,8 @@ export class TabManager {
           }
       } else if (mode === 'tab-switcher') {
           payload = { intent, query: query ?? '' };
+      } else if (mode === 'auth') {
+          payload = this.authTarget ? nextAuthRequest(this.authTarget) : undefined;
       }
 
       this.uiView.webContents.send('update-ui-mode', mode, payload);
@@ -1076,7 +1201,7 @@ export class TabManager {
   /** Returns true if the given webContents ID belongs to one of this manager's tab views. */
   public hasTabWebContents(webContentsId: number): boolean {
     for (const tab of this.tabs.values()) {
-      if (tab.view?.webContents.id === webContentsId) return true;
+      if (tab.view?.webContents?.id === webContentsId) return true;
     }
     return false;
   }
@@ -1119,7 +1244,7 @@ export class TabManager {
 
   private findTabIdByWebContentsId(wcId: number): string | undefined {
     for (const [id, tab] of this.tabs.entries()) {
-      if (tab.view?.webContents.id === wcId) return id;
+      if (tab.view?.webContents?.id === wcId) return id;
     }
     return undefined;
   }

@@ -7,10 +7,12 @@ import type { TabInfo } from '../main/TabManager';
 import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
 import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
+import type { AuthPromptInfo } from '../main/httpAuth';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
+export type { AuthPromptInfo };
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth';
 
 export interface ExtensionInfo {
   id: string;
@@ -73,6 +75,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   closeTab: (tabId: string) => ipcRenderer.send('close-tab', tabId),
   toggleTabMute: (tabId: string) => ipcRenderer.send('toggle-tab-mute', tabId),
   hideUi: () => ipcRenderer.send('hide-ui'),
+  authSubmit: (username: string, password: string) => ipcRenderer.send('auth:submit', username, password),
 
   // History APIs
   historyGetAll: (startTime?: number, endTime?: number): Promise<HistoryEntry[]> =>
@@ -158,6 +161,8 @@ declare global {
       closeTab: (tabId: string) => void;
       toggleTabMute: (tabId: string) => void;
       hideUi: () => void;
+      /** Sign In in the HTTP authentication prompt (UiMode 'auth'). */
+      authSubmit: (username: string, password: string) => void;
       // History
       historyGetAll: (startTime?: number, endTime?: number) => Promise<HistoryEntry[]>;
       historySearch: (query: string, limit?: number) => Promise<HistoryEntry[]>;

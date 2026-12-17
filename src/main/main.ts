@@ -16,6 +16,7 @@ import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
 import { setupDrmNotice } from './drmNotice';
+import { setupLoadErrors } from './loadErrors';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -37,6 +38,7 @@ if (!app.requestSingleInstanceLock()) {
 
 useChromeUserAgent();
 setupDrmNotice();
+setupLoadErrors();
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
@@ -546,6 +548,12 @@ ipcMain.on('titlebar:extension-popup', (event, extensionId: string, popupPath: s
 ipcMain.on('hide-ui', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.hideUi();
+});
+
+// Sign In in the overlay's HTTP authentication prompt (httpAuth.ts)
+ipcMain.on('auth:submit', (event, username: unknown, password: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.authSubmit(String(username ?? ''), String(password ?? ''));
 });
 
 ipcMain.on('navigate-active-tab', (event, url) => {

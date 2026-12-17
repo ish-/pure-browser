@@ -1,7 +1,10 @@
 import { ipcRenderer } from 'electron';
 import { watchProtectedContent } from './drmNotice';
+import { drawLoadErrorPage } from './errorPage';
 
 watchProtectedContent();
+// Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).
+drawLoadErrorPage();
 
 // Minimal preload for tabs. Currently just testing ground.
 document.addEventListener('DOMContentLoaded', () => {
