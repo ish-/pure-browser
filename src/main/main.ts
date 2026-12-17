@@ -72,6 +72,11 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   pageLoadTintColor: '#000000', // laid over the blurred page
   pageLoadTintOpacity: 0,  // 0 – 100 %, 0: no tint
   pageLoadDimMs: 150,     // 0 – 1000, how long the page takes to blur or fade
+  overlayBackdropType: 'shade',    // 'shade' | 'blur' | 'both' | 'off': behind the overlay's dialogs (omnibar, Cmd+E, history…), not the find bar
+  overlayBackdropColor: '#000000', // the shade's colour
+  overlayBackdropBlurPx: 8,        // 1 – 40, the page's blur
+  overlayBackdropOpacity: 30,      // 0 – 100 %
+  overlayBackdropMs: 150,          // 0 – 1000, fade-in when a dialog opens
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -673,6 +678,10 @@ function applySetting(key: string, value: any) {
   if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+  }
+  // The overlay draws the backdrop behind its dialogs itself (App.tsx).
+  if (key.startsWith('overlayBackdrop')) {
+    for (const manager of windowManagers.values()) manager.sendToUi('settings:changed', key, value);
   }
   // Hidden on browser://home, shown again from browser://settings: each page follows the other
   if (key === 'hiddenRecommendations') {

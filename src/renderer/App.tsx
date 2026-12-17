@@ -20,6 +20,8 @@ export function App() {
   const [tabs, setTabs] = createSignal<Tab[]>([]);
   /** Bumped on every Cmd+F so an already open find bar refocuses. */
   const [findOpenCount, setFindOpenCount] = createSignal(0);
+  /** Settings overlayBackdropType / Color / Opacity / Ms: the shade behind the dialogs (the blur is main's, TabManager.syncOverlayBlur). */
+  const [backdrop, setBackdrop] = createSignal({ type: 'shade', color: '#000000', opacity: 30, ms: 150 });
   /** The HTTP authentication request the sign-in prompt shows; a new object for each request, so the form starts empty. */
   const [authRequest, setAuthRequest] = createSignal<AuthPromptInfo | null>(null);
 
@@ -56,6 +58,16 @@ export function App() {
       window.browserAPI.onTabsUpdated((newTabs: Tab[]) => {
         setTabs(newTabs);
       });
+      const applyBackdrop = (key: string, value: any) => {
+        if (key === 'overlayBackdropType' && typeof value === 'string') setBackdrop((b) => ({ ...b, type: value }));
+        if (key === 'overlayBackdropColor' && typeof value === 'string') setBackdrop((b) => ({ ...b, color: value }));
+        if (key === 'overlayBackdropOpacity' && typeof value === 'number') setBackdrop((b) => ({ ...b, opacity: value }));
+        if (key === 'overlayBackdropMs' && typeof value === 'number') setBackdrop((b) => ({ ...b, ms: value }));
+      };
+      window.browserAPI.settingsGet().then((s) => {
+        for (const key of ['overlayBackdropType', 'overlayBackdropColor', 'overlayBackdropOpacity', 'overlayBackdropMs']) applyBackdrop(key, s[key]);
+      });
+      window.browserAPI.onSettingChanged(applyBackdrop);
     }
 
     // Global escape to hide UI
@@ -85,6 +97,19 @@ export function App() {
 
   return (
     <div class="App" onClick={handleBackdropClick}>
+      {/* Behind every dialog but the find bar, which must leave the page readable. It fades in
+          when the overlay opens and stays while it moves from one dialog to another. Clicks go
+          through it to .App, which hides the overlay. */}
+      <Show when={mode() !== 'hidden' && mode() !== 'find' && (backdrop().type === 'shade' || backdrop().type === 'both')}>
+        <div
+          class="App__backdrop"
+          style={{
+            'background-color': backdrop().color,
+            opacity: Math.min(100, Math.max(0, backdrop().opacity)) / 100,
+            'animation-duration': `${Math.max(0, backdrop().ms)}ms`,
+          }}
+        />
+      </Show>
       <Show when={mode() === 'omnibar'}>
         <div class="fixed inset-0 pointer-events-none">
           <Omnibar initialUrl={omnibarInitialUrl()} intent={omnibarIntent()} />

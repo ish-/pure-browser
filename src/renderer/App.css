@@ -2,3 +2,15 @@
 .App {
   @apply pointer-events-auto w-full h-full flex flex-col items-center justify-center absolute top-0 left-0;
 }
+
+/* The shade behind the dialogs; colour, opacity and fade-in length come from settings (App.tsx). */
+.App__backdrop {
+  @apply fixed inset-0 pointer-events-none;
+  animation-name: App__backdrop-in;
+  animation-timing-function: ease-out;
+  animation-fill-mode: both;
+}
+
+@keyframes App__backdrop-in {
+  from { opacity: 0; }
+}

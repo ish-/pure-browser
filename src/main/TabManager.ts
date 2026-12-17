@@ -144,6 +144,8 @@ export class TabManager {
    * page paints or NEW_TAB_MAX_WAIT_MS passes.
    */
   private pendingShow: { tabId: string; coverId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The page blurred behind the open overlay (syncOverlayBlur). */
+  private overlayBlurred: Electron.WebContents | null = null;
   /** The page whose sign-in prompt the overlay shows (UiMode 'auth', httpAuth.ts). */
   private authTarget: Electron.WebContents | null = null;
   /** Set on the window's 'close': its tabs' pages are destroyed with it, not closed one by one. */
@@ -907,6 +909,7 @@ export class TabManager {
       targetTab.view!.webContents.focus();
       this.hideUi();
     }
+    this.syncOverlayBlur();
     this.onStateChange();
   }
 
@@ -923,6 +926,33 @@ export class TabManager {
       tintColor: /^#[0-9a-f]{6}$/i.test(s.pageLoadTintColor) ? s.pageLoadTintColor : '#000000',
       tintOpacity: numberSetting(s.pageLoadTintOpacity, 0, 100, 0),
     };
+  }
+
+  /**
+   * While a dialog of the overlay is open (not the find bar), blur the tab in front when the
+   * backdrop type asks for it (setting `overlayBackdropType`: 'blur' or 'both'). The overlay is a
+   * view of its own and cannot see the page under it, so the page blurs itself (pageLoadDim.ts).
+   * The shade is drawn by the overlay (App.tsx). Called whenever the mode or the tab in front changes.
+   */
+  private syncOverlayBlur() {
+    const s = this.getSettings();
+    const blur = s.overlayBackdropType === 'blur' || s.overlayBackdropType === 'both';
+    const frontId = blur && this.currentMode !== 'hidden' && this.currentMode !== 'find' ? this.frontTabId() : null;
+    const wc = frontId ? this.tabs.get(frontId)?.view?.webContents : undefined;
+    const target = wc && !wc.isDestroyed() ? wc : null;
+    if (target === this.overlayBlurred) return;
+    if (this.overlayBlurred && !this.overlayBlurred.isDestroyed()) undimPage(this.overlayBlurred, 'overlay');
+    this.overlayBlurred = target;
+    if (target) {
+      dimPage(target, 'overlay', {
+        effect: 'blur',
+        blurPx: numberSetting(s.overlayBackdropBlurPx, 1, 40, 8),
+        durationMs: numberSetting(s.overlayBackdropMs, 0, 1000, 150),
+        // The overlay draws its own shade over the blur ('both').
+        tintColor: '#000000',
+        tintOpacity: 0,
+      });
+    }
   }
 
   /** The tab whose page is in front: the active one, or the one a new tab waits under. */
@@ -970,6 +1000,7 @@ export class TabManager {
     const ui = content.children.indexOf(this.uiView);
     if (ui >= 0) content.addChildView(view, ui);
     else content.addChildView(view);
+    this.syncOverlayBlur();
   }
 
   public closeCurrentTab() {
@@ -1278,6 +1309,7 @@ export class TabManager {
       if (this.currentMode === 'find' && mode !== 'find') this.endFind(mode === 'hidden');
       if (this.outlineTarget && mode !== 'tab-switcher') this.outlineCancel();
       this.currentMode = mode;
+      this.syncOverlayBlur();
 
       let payload: any = undefined;
       if (mode === 'omnibar') {

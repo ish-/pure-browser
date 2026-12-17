@@ -38,6 +38,11 @@ export interface BrowserSettings {
   pageLoadTintColor: string; // #rrggbb, laid over the blurred page
   pageLoadTintOpacity: number; // 0 – 100 %
   pageLoadDimMs: number; // 0 – 1000
+  overlayBackdropType: 'shade' | 'blur' | 'both' | 'off'; // behind the overlay's dialogs
+  overlayBackdropColor: string; // #rrggbb, the shade
+  overlayBackdropBlurPx: number; // 1 – 40, the page's blur
+  overlayBackdropOpacity: number; // 0 – 100 %
+  overlayBackdropMs: number; // 0 – 1000, fade-in
 
   // Privacy
   doNotTrack: boolean;
@@ -74,6 +79,11 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   pageLoadTintColor: '#000000',
   pageLoadTintOpacity: 0,
   pageLoadDimMs: 150,
+  overlayBackdropType: 'shade',
+  overlayBackdropColor: '#000000',
+  overlayBackdropBlurPx: 8,
+  overlayBackdropOpacity: 30,
+  overlayBackdropMs: 150,
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -447,6 +457,76 @@ export function Settings() {
               onInput={e => update('pageLoadDimMs', parseInt(e.currentTarget.value))}
             />
             <span class="Settings__range-value">{settings().pageLoadDimMs}ms</span>
+          </div>
+        </Row>
+      </Show>
+
+      <Row label="Dialog backdrop" desc="Behind the address bar, tab switcher, history and other dialogs (not the find bar)">
+        <select
+          class="Settings__select"
+          value={settings().overlayBackdropType}
+          onChange={e => update('overlayBackdropType', e.currentTarget.value as BrowserSettings['overlayBackdropType'])}
+        >
+          <option value="shade">Shade</option>
+          <option value="blur">Blur the page</option>
+          <option value="both">Blur and shade</option>
+          <option value="off">Nothing</option>
+        </select>
+      </Row>
+
+      <Show when={settings().overlayBackdropType === 'shade' || settings().overlayBackdropType === 'both'}>
+        <Row label="Backdrop shade" desc="Colour and opacity of the shade">
+          <div class="flex items-center gap-2">
+            <input
+              class="Settings__color"
+              type="color"
+              value={settings().overlayBackdropColor}
+              onInput={e => update('overlayBackdropColor', e.currentTarget.value)}
+            />
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={settings().overlayBackdropOpacity}
+              onInput={e => update('overlayBackdropOpacity', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().overlayBackdropOpacity}%</span>
+          </div>
+        </Row>
+      </Show>
+
+      <Show when={settings().overlayBackdropType === 'blur' || settings().overlayBackdropType === 'both'}>
+        <Row label="Backdrop blur radius" desc="How strongly the page behind a dialog blurs">
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="1"
+              max="40"
+              step="1"
+              value={settings().overlayBackdropBlurPx}
+              onInput={e => update('overlayBackdropBlurPx', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().overlayBackdropBlurPx}px</span>
+          </div>
+        </Row>
+      </Show>
+
+      <Show when={settings().overlayBackdropType !== 'off'}>
+        <Row label="Backdrop fade-in" desc="How long the backdrop takes to appear when a dialog opens">
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="1000"
+              step="50"
+              value={settings().overlayBackdropMs}
+              onInput={e => update('overlayBackdropMs', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().overlayBackdropMs}ms</span>
           </div>
         </Row>
       </Show>
