@@ -31,7 +31,8 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | File | What it does |
 |---|---|
 | `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`, `openPopupWindow`. |
-| `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and descriptions. |
+| `src/main/extensionCommands.ts` | `chrome.commands`: manifest shortcuts as items of the **Extensions** application menu; `_execute_action` opens the popup, other commands go to `commands.onCommand`; fills in `commands.getAll`. See §2 below. |
+| `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and command descriptions. |
 | `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), update check, options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
 | `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
@@ -69,6 +70,18 @@ Things to know when changing this code:
   only `Extensions/`, so an extension that is off never runs, not even at startup, and is not
   auto-updated. If the Web Store installs it again while it is off, the fresh copy wins and the old
   one is deleted (`extension-loaded` listener).
+- **Keyboard shortcuts (`chrome.commands`).** The library only lists them (`getAll`, with an empty
+  shortcut) and never fires `onCommand`. `extensionCommands.ts` reads `commands.*.suggested_key`
+  (per platform, `Ctrl` = ⌘ on macOS, `MacCtrl` = Control), and `setupMenu` adds an **Extensions**
+  menu with every command, rebuilt on each load/unload. A shortcut is bound only if no menu item of
+  ours, no default key of a menu role and no overlay key has it, then first extension wins; the page
+  shows who has it otherwise. `_execute_action` opens the popup below the window's top-right corner
+  (or fires `action.onClicked`), and the same keys on that popup close it. Other commands are sent as
+  `commands.onCommand(name, tab)` through the library's internal `ctx.router.sendEvent`, which wakes a
+  stopped worker. That and `api.commands.commandMap` (for `getAll`) are not public API; they are
+  checked when used, and a library update that changes them stops the commands with a logged error.
+  Shortcuts are app-local menu accelerators, so `global: true` is ignored, and there is no UI to
+  change them.
 - **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
@@ -118,14 +131,23 @@ Tested 2026-12-16 on Electron 45.8.0, macOS, built app, isolated profile (see §
 | **Check for updates** | ✅ "No updates found" in about 1 s (Dark Reader 4.9.135, uBOL 2026.1214.1444) |
 | **Remove** an extension that is off | ✅ second click removes it; both folders gone |
 | Web Store install of an extension that is off | ✅ fresh copy loaded, `Disabled Extensions/<id>` deleted, page updated live |
+| Extensions menu with Bitwarden 2026.11.1, Raindrop 6.8.7, Dark Reader, uBOL | ✅ every command listed with its localized description; ⇧⌘Y, ⇧⌘L, ⇧⌘9 (Bitwarden), ⇧⌘S, ⌘. (Raindrop), ⌥⇧D, ⌥⇧A (Dark Reader) bound |
+| `commands.getAll()` in Bitwarden's worker | ✅ `_execute_action` = "⇧⌘Y", `autofill_login` = "⇧⌘L", `generate_password` = "⇧⌘9", the rest "" |
+| Dark Reader "Toggle extension" | ✅ `onCommand('toggle', tab)` with the active tab (example.com) |
+| Raindrop "Open Raindrop.io website" with its worker stopped | ✅ worker woken, Raindrop opened app.raindrop.io in a new tab |
+| Bitwarden "Open vault popup" | ✅ popup window at the window's top-right corner; the same command on the popup closes it |
+| Bitwarden "Autofill the last used login" | ✅ `onCommand('autofill_login', tab)` arrives; the autofill itself not tried (no vault) |
 | uBlock Origin Lite 2026.1214 service worker starts | ✅ after the `browser` alias; ❌ before (crash on `browser.commands.onCommand`) |
 | uBOL static filter lists block ads | ❌ `adsbygoogle.js`, `analytics.js`, `gpt.js` all load, although `testMatchOutcome` matches rule 5229 of `ublock-filters` |
 | DNR session rule added by an extension blocks a request | ✅ while no `session.webRequest` listener exists; ❌ as soon as one is registered (DNT on); ✅ again after it is removed |
 
-Not tested: password managers, `chrome.windows.create` from an extension, `chrome.contextMenus`
+Not tested: password managers beyond command delivery, `chrome.windows.create` from an extension, `chrome.contextMenus`
 items, `npm run dev` mode, Windows/Linux. The popup's `Cmd+W` was checked by calling the menu item's
 `click()` with the popup focused, not by a real keypress, and its frame by window bounds, not by
-looking at it. On the page, **Copy ID** and **Show in Finder** were not clicked (they would touch the
+looking at it. Extension commands were run by clicking their menu items with
+`BrowserWindow.getFocusedWindow` stubbed to the browser window (a background app cannot take focus
+without stealing it), not by real keypresses; a shortcut lost to a taken key was not seen, since none
+of these four collide with ours. On the page, **Copy ID** and **Show in Finder** were not clicked (they would touch the
 real clipboard and open Finder), and an update that actually installs a newer version was not seen:
 "No updates found" also shows when the update server answers with an error status.
 
@@ -197,7 +219,8 @@ to itself. It is harmless.
 
 ### Smaller gaps
 
-- `chrome.commands` exists but is a stub. Extension keyboard shortcuts do not fire.
+- `chrome.sidePanel` does not exist (neither the library nor Electron has it): Raindrop's ⌘. ("Open
+  sidebar") reaches the extension but cannot open anything.
 - `chrome.permissions.request`: the `requestPermissions` hook is not implemented
   *(unverified what the library returns then)*.
 - Unknown-permission warnings at load (e.g. `fontSettings`, `contextMenus` for Dark Reader) are
@@ -257,6 +280,7 @@ Extension IDs used above: Dark Reader `eimadpbcbfnmbkopoojfekhnkhdbieeh`, uBlock
 
 1. Ad blocking: wait for electron#55729 / #55700, or decide on a built-in blocker (§4).
 2. Implement `requestPermissions` with a dialog, like the install confirmation.
-3. Map `chrome.commands` to Application Menu accelerators, so extension shortcuts work.
+3. A way to change extension shortcuts (Chrome's chrome://extensions/shortcuts), and list them in the
+   command palette.
 4. Packaging: make sure both libraries' preload files ship.
 5. Try password managers (Bitwarden, 1Password) and record the results in §3.

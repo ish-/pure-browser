@@ -189,6 +189,26 @@
   @apply flex items-center gap-2 min-w-0 text-gray-700;
 }
 
+.ExtensionsPage__details dd.--stack {
+  @apply flex-col items-start gap-1;
+}
+
+.ExtensionsPage__shortcut {
+  @apply flex items-center gap-2;
+}
+
+.ExtensionsPage__kbd {
+  @apply inline-block min-w-[3.5rem] px-1.5 py-0.5 rounded border border-gray-200 bg-white text-center font-mono text-[11px] text-gray-700;
+}
+
+.ExtensionsPage__kbd.--taken {
+  @apply text-gray-400 line-through;
+}
+
+.ExtensionsPage__kbd.--none {
+  @apply text-gray-300;
+}
+
 .ExtensionsPage__code {
   @apply font-mono text-[11px] text-gray-600 select-all;
 }

@@ -3,7 +3,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { uninstallExtension, updateExtensions } from 'electron-chrome-web-store';
 import { closeExtensionPopup } from './extensionPopup';
+import { extensionShortcuts, type ExtensionShortcut } from './extensionCommands';
 import { localizer, readJson } from './extensionLocale';
+
+export type { ExtensionShortcut };
 
 /**
  * Installed extensions as browser://extensions shows them (the page is
@@ -34,6 +37,8 @@ export interface ExtensionDetails {
   /** Has an options page (`options_ui` / `options_page`). */
   hasOptions: boolean;
   homepageUrl?: string;
+  /** Its chrome.commands and their keys (extensionCommands.ts). */
+  shortcuts: ExtensionShortcut[];
   /** The folder it runs from. */
   path: string;
 }
@@ -62,6 +67,7 @@ interface Manifest {
   options_page?: string;
   homepage_url?: string;
   background?: { service_worker?: string };
+  commands?: unknown;
 }
 
 const EXTENSION_ID = /^[a-p]{32}$/;
@@ -172,6 +178,7 @@ function describe(id: string, dir: string, manifest: Manifest, enabled: boolean,
     sites: [...sites],
     hasOptions: Boolean(manifest.options_ui?.page || manifest.options_page),
     homepageUrl: typeof manifest.homepage_url === 'string' ? manifest.homepage_url : undefined,
+    shortcuts: extensionShortcuts(id, loadedName || manifest.name || id, dir, manifest, enabled),
     path: dir,
   };
 }

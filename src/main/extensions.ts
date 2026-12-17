@@ -193,6 +193,11 @@ export function openPopupWindow(
   return true;
 }
 
+/** The library instance, for what its public API does not cover (see extensionCommands.ts). */
+export function extensionsLibrary(): unknown {
+  return extensions;
+}
+
 /** Make a tab's webContents visible to chrome.tabs / chrome.windows. */
 export function trackTab(wc: Electron.WebContents, win: BaseWindow) {
   if (!extensions || wc.isDestroyed()) return;

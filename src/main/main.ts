@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
-import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
+import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
+import { setupExtensionCommands, extensionCommandsMenu } from './extensionCommands';
 import {
   watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
   updateInstalledExtensions, extensionOptionsUrl, showExtensionInFolder, isExtensionId,
@@ -398,6 +399,10 @@ function setupMenu() {
       ]
     }
   ];
+
+  // Extension shortcuts (chrome.commands) get the keys the menus above leave free; see extensionCommands.ts.
+  const windowMenu = template.findIndex((m) => m.label === 'Window');
+  template.splice(windowMenu < 0 ? template.length : windowMenu, 0, extensionCommandsMenu(template, [cmd('view.extensionsPage')]));
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
@@ -922,6 +927,12 @@ app.whenReady().then(async () => {
     });
     watchInstalledExtensions(() => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
+    });
+    // Rebuilds the menu now and whenever extensions load or unload
+    setupExtensionCommands({
+      getManager: (win) => windowManagers.get(win.id),
+      library: extensionsLibrary,
+      onChange: setupMenu,
     });
   } catch (err) {
     console.error('[Main] Extension support failed to start:', err);

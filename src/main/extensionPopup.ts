@@ -30,6 +30,12 @@ const openPopups = new Map<string, BrowserWindow>();
 
 const clamp = (value: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, value)));
 
+/** The extension's open popup window, if any. */
+export function extensionPopupWindow(extensionId: string): BrowserWindow | undefined {
+  const win = openPopups.get(extensionId);
+  return win && !win.isDestroyed() ? win : undefined;
+}
+
 /** Close an extension's popup window, if open: before the extension is unloaded, its page would die in it. */
 export function closeExtensionPopup(extensionId: string) {
   const win = openPopups.get(extensionId);

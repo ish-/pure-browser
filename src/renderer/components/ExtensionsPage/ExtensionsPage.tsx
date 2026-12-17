@@ -315,6 +315,34 @@ function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionD
             </Show>
           </dd>
 
+          <Show when={e().shortcuts.length > 0}>
+            <dt>Shortcuts</dt>
+            <dd class="--stack">
+              <For each={e().shortcuts}>
+                {(s) => (
+                  <div class="ExtensionsPage__shortcut">
+                    <Show
+                      when={s.shortcut}
+                      fallback={
+                        <Show when={s.takenBy} fallback={<span class="ExtensionsPage__kbd --none">—</span>}>
+                          <span class="ExtensionsPage__kbd --taken" title={`Already used by ${s.takenBy}`}>
+                            {s.suggested}
+                          </span>
+                        </Show>
+                      }
+                    >
+                      <span class="ExtensionsPage__kbd">{s.shortcut}</span>
+                    </Show>
+                    <span>{s.description}</span>
+                    <Show when={s.takenBy}>
+                      <span class="ExtensionsPage__none">taken by {s.takenBy}</span>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </dd>
+          </Show>
+
           <Show when={e().homepageUrl}>
             {(url) => (
               <>
