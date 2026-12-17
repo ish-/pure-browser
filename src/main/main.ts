@@ -18,6 +18,7 @@ import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
+import { sampleTasks, endTaskProcess } from './tasks';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
@@ -349,6 +350,7 @@ function setupMenu() {
           cmd('view.history'),
           cmd('view.downloads'),
           cmd('view.extensions'),
+          cmd('view.taskManager'),
           cmd('view.settings'),
           { type: 'separator' },
           cmd('page.reload'),
@@ -726,6 +728,22 @@ function applyWindowControls() {
 }
 
 // Extensions IPC Handlers
+// Task manager (overlay mode 'tasks'), see tasks.ts
+ipcMain.handle('tasks:sample', () => sampleTasks(windowManagers));
+
+ipcMain.handle('tasks:end', (_event, pid: unknown, created: unknown) =>
+  endTaskProcess(Number(pid), Number(created), windowManagers));
+
+ipcMain.on('tasks:open', (event, windowId: unknown, tabId: unknown) => {
+  const from = BrowserWindow.fromWebContents(event.sender);
+  const target = BrowserWindow.fromId(Number(windowId));
+  const manager = windowManagers.get(Number(windowId));
+  if (!target || !manager) return;
+  if (from && from !== target) windowManagers.get(from.id)?.hideUi();
+  target.focus();
+  manager.switchToTab(String(tabId));
+});
+
 ipcMain.on('show-extensions', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.showExtensions();

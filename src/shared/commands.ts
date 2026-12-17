@@ -64,6 +64,8 @@ export const COMMANDS = {
   'view.downloads': { title: 'Downloads', category: 'View', accelerator: { mac: 'Cmd+Shift+J', other: 'Ctrl+J' } },
   'view.extensions': { title: 'Extensions', category: 'View', accelerator: 'CmdOrCtrl+Shift+E' },
   'view.extensionsPage': { title: 'Manage Extensions', category: 'View' },
+  // Chrome's key on Windows and Linux (its macOS menu item has none)
+  'view.taskManager': { title: 'Task Manager', category: 'View', accelerator: 'Shift+Escape' },
   'view.settings': { title: 'Settings', category: 'View', accelerator: 'CmdOrCtrl+,' },
   'view.home': { title: 'Home', category: 'View' },
   'view.devTools': { title: 'Toggle Developer Tools', category: 'View', accelerator: 'CmdOrCtrl+Alt+I' },

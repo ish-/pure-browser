@@ -1,0 +1,143 @@
+.TaskManager {
+  @apply w-[880px] max-w-[94vw] max-h-[76vh] flex flex-col bg-gray-900/80 backdrop-blur-md rounded-2xl shadow-2xl border border-white/10 overflow-hidden text-white;
+  @apply fixed top-[10%] left-1/2 -translate-x-1/2 pointer-events-auto;
+}
+
+.TaskManager__header {
+  @apply flex items-center p-4 gap-4 border-b border-white/10 shrink-0;
+}
+
+.TaskManager__icon {
+  @apply text-gray-400 shrink-0;
+}
+
+.TaskManager__input {
+  @apply flex-1 min-w-0 bg-transparent border-none outline-none text-white text-lg font-medium placeholder-gray-500;
+}
+
+.TaskManager__count {
+  @apply text-xs text-gray-500 whitespace-nowrap shrink-0;
+}
+
+/* The column heads and the rows share one grid */
+.TaskManager__columns,
+.TaskManager__row {
+  @apply grid items-center gap-x-4;
+  grid-template-columns: minmax(0, 1fr) 96px 56px 128px 56px;
+}
+
+.TaskManager__columns {
+  @apply px-5 py-2 border-b border-white/10 shrink-0;
+}
+
+.TaskManager__column {
+  @apply flex items-center justify-end gap-1 text-[11px] font-medium uppercase tracking-wider text-gray-500 cursor-pointer select-none;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.TaskManager__column:hover {
+  @apply text-gray-300;
+}
+
+.TaskManager__column.--task {
+  @apply justify-start;
+}
+
+.TaskManager__column.--active {
+  @apply text-gray-200;
+}
+
+.TaskManager__list {
+  @apply flex-1 overflow-y-auto p-2;
+}
+
+.TaskManager__list::-webkit-scrollbar {
+  display: none;
+}
+
+/* One process: its first row carries the numbers */
+.TaskManager__group {
+  @apply rounded-xl;
+}
+
+.TaskManager__group.--current {
+  @apply bg-white/5;
+}
+
+.TaskManager__group.--ending {
+  @apply bg-red-500/15;
+}
+
+.TaskManager__row {
+  @apply px-3 py-1.5 rounded-xl cursor-default;
+}
+
+.TaskManager__row.--selected {
+  @apply bg-white/10;
+}
+
+.TaskManager__task {
+  @apply flex items-center gap-2.5 min-w-0;
+}
+
+.TaskManager__task-icon {
+  @apply flex items-center justify-center w-6 h-6 rounded-md bg-gray-800 text-gray-300 shrink-0;
+}
+
+.TaskManager__task-icon img {
+  @apply w-4 h-4 object-contain;
+}
+
+/* As in the tab switcher: the tile under a page icon follows the system theme */
+@media (prefers-color-scheme: light) {
+  .TaskManager__task-icon:has(> .TaskManager__favicon) {
+    @apply bg-white/90;
+  }
+}
+
+.TaskManager__kind {
+  @apply text-xs text-gray-500 shrink-0;
+}
+
+.TaskManager__title {
+  @apply text-sm truncate;
+}
+
+.TaskManager__value {
+  @apply text-sm text-right tabular-nums text-gray-200 whitespace-nowrap;
+}
+
+/* Resident memory of a process that cannot report its footprint */
+.TaskManager__value.--resident {
+  @apply text-gray-500;
+}
+
+.TaskManager__value.--pid {
+  @apply text-xs text-gray-500;
+}
+
+.TaskManager__dim {
+  @apply text-gray-600;
+}
+
+.TaskManager__empty {
+  @apply p-6 text-center text-sm text-gray-500;
+}
+
+.TaskManager__footer {
+  @apply flex items-center gap-4 px-4 py-2 border-t border-white/10 text-xs text-gray-500 shrink-0;
+}
+
+.TaskManager__footer kbd {
+  @apply font-sans text-gray-300;
+}
+
+.TaskManager__confirm {
+  @apply text-red-400;
+}
+
+.TaskManager__notice {
+  @apply ml-auto text-amber-400;
+}

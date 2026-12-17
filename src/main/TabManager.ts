@@ -14,6 +14,7 @@ import { dimPage, undimPage, dimWhileNavigating, PageLoadDim } from './pageLoadD
 import { watchLoadErrors, showsLoadError } from './loadErrors';
 import { isCrash, askAboutCrash, askAboutHang, exitHungPage } from './tabCrash';
 import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
+import type { TaskPages } from './tasks';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -71,7 +72,7 @@ export interface TabManagerState {
   activeTabId: string | null;
 }
 
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth';
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 /** A place the user was at: a tab and an entry of its navHistory (see moveInTimeline). */
 interface TimelineLocation {
@@ -1145,6 +1146,10 @@ export class TabManager {
       this.setUiMode('extensions');
   }
 
+  public showTaskManager() {
+      this.setUiMode('tasks');
+  }
+
   /* ────── Find in page (engine in findInPage.ts) ────── */
 
   private activeWebContents(): Electron.WebContents | undefined {
@@ -1442,6 +1447,17 @@ export class TabManager {
   }
 
   /* ────── Agents (agentAccess.ts) ────── */
+
+  /** For the task manager (tasks.ts): the window's own pages, and every tab with a view, in open order. */
+  public taskPages(): TaskPages {
+    const tabs: TaskPages['tabs'] = [];
+    for (const id of this.openOrder) {
+      const t = this.tabs.get(id);
+      const wc = t?.view?.webContents;
+      if (t && wc && !wc.isDestroyed()) tabs.push({ id, title: t.title, url: t.url, favicon: t.favicon, webContents: wc });
+    }
+    return { overlay: this.uiView.webContents, titleBar: this.mainWindow.webContents, tabs };
+  }
 
   /** Web tabs with a live view, in open order. browser:// pages are never offered to agents. */
   public agentTabs(): AgentTab[] {

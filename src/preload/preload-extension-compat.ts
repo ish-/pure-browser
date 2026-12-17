@@ -99,4 +99,13 @@ const subscribe: Subscribe = (extensionId, eventName, dispatch) => {
 
 if (process.type === 'service-worker' || location.href.startsWith('chrome-extension://')) {
   contextBridge.executeInMainWorld({ func: patchExtensionGlobals, args: [subscribe] });
+
+  // Task manager (src/main/tasks.ts): a service worker's process has no webContents, so only the
+  // worker can name its pid. Its footprint stays unknown: getProcessMemoryInfo resolves empty there.
+  // Same handler in preload-ui and preload-tab: preloads cannot share a chunk.
+  ipcRenderer.on('tasks:measure', async (_event, id: number) => {
+    const memory = await process.getProcessMemoryInfo().catch(() => undefined);
+    const heap = process.getHeapStatistics();
+    ipcRenderer.send('tasks:measured', id, { pid: process.pid, footprintKb: memory?.private, jsAllocatedKb: heap.totalHeapSize, jsUsedKb: heap.usedHeapSize });
+  });
 }

@@ -15,6 +15,14 @@ new PerformanceObserver((list, observer) => {
   ipcRenderer.send('tab:first-paint');
 }).observe({ type: 'paint', buffered: true });
 
+// Task manager (src/main/tasks.ts): this process's footprint and V8 heap, which only it can ask for.
+// Nothing reaches the page. Same handler in preload-ui and preload-extension-compat: preloads cannot share a chunk.
+ipcRenderer.on('tasks:measure', async (_event, id: number) => {
+  const memory = await process.getProcessMemoryInfo().catch(() => undefined);
+  const heap = process.getHeapStatistics();
+  ipcRenderer.send('tasks:measured', id, { pid: process.pid, footprintKb: memory?.private, jsAllocatedKb: heap.totalHeapSize, jsUsedKb: heap.usedHeapSize });
+});
+
 // Minimal preload for tabs. Currently just testing ground.
 document.addEventListener('DOMContentLoaded', () => {
     // We can extract title/favicon here later if needed

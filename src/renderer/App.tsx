@@ -6,6 +6,7 @@ import { History } from './components/History/History';
 import { Extensions } from './components/Extensions/Extensions';
 import { FindBar } from './components/FindBar/FindBar';
 import { AuthPrompt } from './components/AuthPrompt/AuthPrompt';
+import { TaskManager } from './components/TaskManager/TaskManager';
 import './App.css';
 
 export function App() {
@@ -131,6 +132,12 @@ export function App() {
       <Show when={mode() === 'find'}>
         <div class="fixed inset-0 pointer-events-none">
           <FindBar openCount={findOpenCount()} />
+        </div>
+      </Show>
+
+      <Show when={mode() === 'tasks'}>
+        <div class="fixed inset-0 pointer-events-none">
+          <TaskManager />
         </div>
       </Show>
 

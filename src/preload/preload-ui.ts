@@ -9,12 +9,14 @@ import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
 import type { ExtensionDetails, ExtensionUpdate } from '../main/installedExtensions';
 import type { AuthPromptInfo } from '../main/httpAuth';
+import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
 export type { ExtensionDetails, ExtensionUpdate };
 export type { AuthPromptInfo };
-export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth';
+export type { TaskEntry, TaskKind, TaskProcess };
+export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 export interface ExtensionInfo {
   id: string;
@@ -157,6 +159,19 @@ contextBridge.exposeInMainWorld('browserAPI', {
   outlinePreview: (index: number) => ipcRenderer.send('outline:preview', index),
   outlineAccept: (index: number, copyLink: boolean) => ipcRenderer.send('outline:accept', index, copyLink),
   outlineCancel: () => ipcRenderer.send('outline:cancel'),
+
+  // Task manager (overlay mode 'tasks'), see src/main/tasks.ts
+  tasksSample: (): Promise<TaskProcess[]> => ipcRenderer.invoke('tasks:sample'),
+  tasksOpen: (windowId: number, tabId: string) => ipcRenderer.send('tasks:open', windowId, tabId),
+  tasksEnd: (pid: number, created: number): Promise<boolean> => ipcRenderer.invoke('tasks:end', pid, created),
+});
+
+// Task manager (src/main/tasks.ts): this process's footprint and V8 heap, which only it can ask for.
+// Same handler in preload-tab and preload-extension-compat: preloads cannot share a chunk.
+ipcRenderer.on('tasks:measure', async (_event, id: number) => {
+  const memory = await process.getProcessMemoryInfo().catch(() => undefined);
+  const heap = process.getHeapStatistics();
+  ipcRenderer.send('tasks:measured', id, { pid: process.pid, footprintKb: memory?.private, jsAllocatedKb: heap.totalHeapSize, jsUsedKb: heap.usedHeapSize });
 });
 
 // Add TypeScript definition for window
@@ -247,6 +262,13 @@ declare global {
       outlineAccept: (index: number, copyLink: boolean) => void;
       /** End the session without choosing: the page scrolls back. */
       outlineCancel: () => void;
+      // Task manager
+      /** Every process of the app with its tasks, memory and CPU (CPU since the previous call). */
+      tasksSample: () => Promise<TaskProcess[]>;
+      /** Close the overlay and switch to a tab, in whichever window it is. */
+      tasksOpen: (windowId: number, tabId: string) => void;
+      /** End a process of the last sample; false if it cannot be ended or has changed. */
+      tasksEnd: (pid: number, created: number) => Promise<boolean>;
     };
     /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */
     browserAction?: {

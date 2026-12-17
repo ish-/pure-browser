@@ -77,6 +77,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: keysOf('view.history'), label: 'History' },
       { keys: keysOf('view.downloads'), label: 'Downloads' },
       { keys: keysOf('view.extensions'), label: 'Extensions' },
+      { keys: keysOf('view.taskManager'), label: 'Task manager' },
       { keys: keysOf('view.settings'), label: 'Settings' },
       { keys: ['Esc'], label: 'Close the panel' },
     ],
@@ -118,11 +119,11 @@ const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Cmd'];
 
 const MAC_SYMBOLS: Record<string, string> = {
   Cmd: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧',
-  Enter: '⏎', Backspace: '⌫', Up: '↑', Down: '↓', Plus: '+', '-': '−',
+  Enter: '⏎', Backspace: '⌫', Escape: 'Esc', Up: '↑', Down: '↓', Plus: '+', '-': '−',
 };
 
 const OTHER_SYMBOLS: Record<string, string> = {
-  Up: '↑', Down: '↓', Plus: '+', '-': '−',
+  Escape: 'Esc', Up: '↑', Down: '↓', Plus: '+', '-': '−',
 };
 
 /** 'CmdOrCtrl+Shift+E' → ['⇧', '⌘', 'E'] on macOS, ['Ctrl', 'Shift', 'E'] elsewhere. */
