@@ -46,8 +46,10 @@ Shared tabs are marked in two places:
 | `type {tabId, ref, text, append?, submit?}` | Replaces the field's text (or appends to it), optionally presses Enter |
 | `press_key {tabId, key}` | `Enter`, `Shift+Tab`, `Escape`, a character, … |
 | `screenshot {tabId}` | The visible part of the tab, JPEG, longest side at most 1568 px |
-| `evaluate {tabId, expression}` | JavaScript in the page; promises are awaited, the value is returned as JSON |
+| `evaluate {tabId, expression, timeoutMs?}` | JavaScript in the page; promises are awaited (30 s, or `timeoutMs` up to 120 s), the value is returned as JSON. The page goes on running the expression after the wait ends, so longer work can keep its progress in a global for later calls |
 | `close_tab {tabId}` | Closes a shared tab |
+
+The output of `snapshot` and `evaluate` is read by a model, so past 60,000 characters it is cut. The marker at the cut gives the full length (`… [cut at 60,000 of 91,234 characters: …]`), so the agent knows how much is left to read.
 
 ## Security model
 

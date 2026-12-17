@@ -9,7 +9,10 @@ import {
   AgentError, agentTabState, closeSharedTab, onAgentAccessRevoked, requestNavigate, requestOpenTab,
   requestSiteAccess, sharedTab, sharedTabs, siteLabel, siteOf, type SharedTab,
 } from './agentAccess';
-import { click, detachAgent, evaluate, pressKey, screenshot, snapshot, typeText, waitForLoad } from './agentTools';
+import {
+  click, detachAgent, evaluate, EVALUATE_TIMEOUT_MAX_MS, EVALUATE_TIMEOUT_MS, pressKey, screenshot, snapshot, TEXT_LIMIT,
+  typeText, waitForLoad,
+} from './agentTools';
 
 /*
  * The MCP server agents use to work in shared tabs (agentAccess.ts decides which).
@@ -253,10 +256,32 @@ const TOOLS: Tool[] = [
   {
     name: 'evaluate',
     description:
-      'Run a JavaScript expression in the page of a shared tab and get its value as JSON. Promises are awaited. ' +
+      'Run a JavaScript expression in the page of a shared tab and get its value as JSON. ' +
+      `Promises are awaited, for ${EVALUATE_TIMEOUT_MS / 1000} s unless timeoutMs says otherwise; the expression is not stopped when the wait ends. ` +
+      'For longer work, start it without awaiting it, keep its progress in a global, and read that in later calls. ' +
+      `A value longer than ${TEXT_LIMIT.toLocaleString('en-US')} characters is cut: return it in slices. ` +
       'For statements, wrap them: (() => { …; return x; })().',
-    inputSchema: { type: 'object', properties: { tabId: TAB_ID, expression: { type: 'string' } }, required: ['tabId', 'expression'] },
-    run: (args) => readTab(args.tabId, (wc) => evaluate(wc, text(args.expression, 'expression'))),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: TAB_ID,
+        expression: { type: 'string' },
+        timeoutMs: {
+          type: 'integer',
+          minimum: 1000,
+          maximum: EVALUATE_TIMEOUT_MAX_MS,
+          description: `How long to wait for the value, in ms. Default ${EVALUATE_TIMEOUT_MS}.`,
+        },
+      },
+      required: ['tabId', 'expression'],
+    },
+    run: async (args) => {
+      const timeoutMs = args.timeoutMs === undefined ? EVALUATE_TIMEOUT_MS : num(args.timeoutMs, 'timeoutMs');
+      if (timeoutMs < 1000 || timeoutMs > EVALUATE_TIMEOUT_MAX_MS) {
+        throw new AgentError(`timeoutMs must be from 1000 to ${EVALUATE_TIMEOUT_MAX_MS}.`);
+      }
+      return readTab(args.tabId, (wc) => evaluate(wc, text(args.expression, 'expression'), timeoutMs));
+    },
   },
   {
     name: 'close_tab',

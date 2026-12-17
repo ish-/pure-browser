@@ -13,7 +13,10 @@ const PROTOCOL_VERSION = '1.3';
 /** Objects resolved for one call, released after it. */
 const OBJECT_GROUP = 'pure-browser-agent';
 /** Tool output is read by a model: past this many characters it is cut. */
-const TEXT_LIMIT = 60_000;
+export const TEXT_LIMIT = 60_000;
+/** How long evaluate waits for its value, unless the agent asks for another wait up to the maximum. */
+export const EVALUATE_TIMEOUT_MS = 30_000;
+export const EVALUATE_TIMEOUT_MAX_MS = 120_000;
 /** Longest side of a screenshot, in pixels; larger images only cost the agent tokens. */
 const SCREENSHOT_MAX = 1568;
 
@@ -74,8 +77,14 @@ async function settle(wc: WebContents) {
   if (!wc.isDestroyed() && wc.isLoadingMainFrame()) await waitForLoad(wc, 15_000);
 }
 
-function clip(text: string, limit = TEXT_LIMIT): string {
-  return text.length > limit ? `${text.slice(0, limit)}\n… [cut at ${limit} characters]` : text;
+/** The marker after cut output: with the full length, so the agent knows how much is left. */
+function cutNote(total: number, hint: string): string {
+  const n = (x: number) => x.toLocaleString('en-US');
+  return `… [cut at ${n(TEXT_LIMIT)} of ${n(total)} characters: ${hint}]`;
+}
+
+function clip(text: string, hint: string): string {
+  return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}\n${cutNote(text.length, hint)}` : text;
 }
 
 /* ────── Refs: backend DOM node ids, as `e123` ────── */
@@ -170,22 +179,18 @@ export async function snapshot(wc: WebContents): Promise<string> {
     return squash(text);
   };
 
+  // Past the limit the tree is still walked, only to count its full length for the marker.
   const lines: string[] = [];
   let size = 0;
   let cut = false;
   const push = (line: string) => {
-    if (cut) return;
     size += line.length + 1;
-    if (size > TEXT_LIMIT) {
-      cut = true;
-      lines.push(`… [cut at ${TEXT_LIMIT} characters: use evaluate to read the rest]`);
-      return;
-    }
-    lines.push(line);
+    if (cut) return;
+    if (size > TEXT_LIMIT) cut = true;
+    else lines.push(line);
   };
 
   const visit = (n: AXNode, depth: number) => {
-    if (cut) return;
     const role = str(n.role?.value);
     if (SKIP_ROLES.has(role)) return;
     const name = squash(str(n.name?.value));
@@ -225,6 +230,7 @@ export async function snapshot(wc: WebContents): Promise<string> {
   };
 
   if (root) for (const c of children(root)) visit(c, 0);
+  if (cut) lines.push(cutNote(size, 'use evaluate to read the rest'));
   const loading = wc.isLoading() ? ' (still loading)' : '';
   return `Tab ${wc.id}: ${wc.getTitle()}\nURL: ${wc.getURL()}${loading}\n\n${lines.join('\n') || '(the page has no accessible content)'}`;
 }
@@ -404,12 +410,18 @@ export async function screenshot(wc: WebContents): Promise<string> {
   return image.toJPEG(80).toString('base64');
 }
 
-/** Run an expression in the page (its own JavaScript world) and return the result as text. */
-export async function evaluate(wc: WebContents, expression: string, timeoutMs = 30_000): Promise<string> {
+/**
+ * Run an expression in the page (its own JavaScript world) and return the result as text.
+ * Nothing stops the expression when the wait ends: a promise goes on in the page, so state it keeps can be read later.
+ */
+export async function evaluate(wc: WebContents, expression: string, timeoutMs = EVALUATE_TIMEOUT_MS): Promise<string> {
   const cdp = session(wc);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new AgentError(`The expression did not finish within ${timeoutMs / 1000} s.`)), timeoutMs);
+    const message =
+      `The expression did not finish within ${timeoutMs / 1000} s. It goes on running in the page. ` +
+      'For longer work, start it without awaiting it, keep its progress in a global, and read that in later calls.';
+    timer = setTimeout(() => reject(new AgentError(message)), timeoutMs);
   });
   const r = await Promise.race([
     cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }),
@@ -420,5 +432,5 @@ export async function evaluate(wc: WebContents, expression: string, timeoutMs = 
   if (unserializableValue !== undefined) return String(unserializableValue);
   if (type === 'undefined') return 'undefined';
   if (value === undefined) return description ?? String(type); // e.g. a DOM node, which does not serialize
-  return clip(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+  return clip(typeof value === 'string' ? value : JSON.stringify(value, null, 2), 'return the value in slices to read the rest');
 }
