@@ -842,7 +842,8 @@ ipcMain.handle('nav-can-navigate', (event) => {
   const wc = event.sender;
   const swipeEnabled = process.platform !== 'darwin' || systemPreferences.isSwipeTrackingFromScrollEventsEnabled();
   const navAt = lastGestureNavAt.get(wc);
-  const sinceGestureNavMs = navAt === undefined ? Infinity : Date.now() - navAt;
+  // null, not Infinity: IPC turns Infinity into null, and null < n is true in the preload.
+  const sinceGestureNavMs = navAt === undefined ? null : Date.now() - navAt;
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
       return { ...manager.canNavigateByWebContentsId(wc.id), swipeEnabled, sinceGestureNavMs };

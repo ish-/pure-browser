@@ -55,7 +55,7 @@ Hotkeys are Application Menu accelerators defined in `setupMenu`, not `globalSho
 
 - `src/preload/preload-ui.ts` holds the only `contextBridge` surface (`window.browserAPI`) and its `declare global` type. Adding an IPC call means changing three places: the `ipcMain` handler in `main.ts`, the bridge object, and the `Window.browserAPI` type in the same file.
 - `src/preload/preload-tab.ts` runs in every web page and exposes nothing to the page. It implements the macOS two-finger swipe for back/forward. DOM wheel events carry no phase, and Electron's `input-event` gives only the event type, so the gesture is rebuilt from timing and from the shape of the deltas:
-  - a gesture ends after 150 ms without wheel events, or when the deltas rise again after inertia;
+  - a gesture ends after 150 ms without wheel events (checked in the next frame, since a busy main thread holds wheel events back), or when the deltas rise again or turn back after inertia;
   - its owner is decided once, from the first pixels: a vertical start, a cancelled wheel, a box on the scroll chain that can still scroll that way, or `overscroll-behavior-x` give the whole gesture to the page;
   - inertia, a run of smoothly decaying deltas, does not move the arrow. Its start counts as the release, and navigation is decided then, so pulling back before lifting cancels;
   - it asks `nav-can-navigate` for back/forward availability, the macOS "Swipe between pages" setting, and the time since the tab last navigated by swipe, so the leftover inertia of that swipe is ignored on the new page;

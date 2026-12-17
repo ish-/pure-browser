@@ -35,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const SHOW_AFTER_PX = 20;        // travel before the arrow starts to slide in
   const COMMIT_PX = 180;           // travel that commits on release
   const FLICK_MIN_PX = 70;         // shorter travel that still commits when released fast
-  const FLICK_SPEED = 1.2;         // px/ms at release that counts as a flick
+  const FLICK_SPEED = 0.8;         // px/ms at release that counts as a flick
   const DECAY_MIN_RATIO = 0.7;     // a decaying step keeps at least this share of the last delta
   const SUSPECT_STEPS = 3;         // decaying steps that freeze the arrow (maybe released)
   const SUSPECT_DROP = 0.08;       //   ...with at least this total drop
@@ -58,14 +58,14 @@ document.addEventListener('DOMContentLoaded', () => {
     canGoBack: boolean;
     canGoForward: boolean;
     swipeEnabled: boolean;      // macOS "Swipe between pages" with two fingers
-    sinceGestureNavMs: number;  // since this tab last navigated by swipe
+    sinceGestureNavMs: number | null;  // since this tab last navigated by swipe; null: never
   }
-  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, swipeEnabled: false, sinceGestureNavMs: Infinity };
+  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, swipeEnabled: false, sinceGestureNavMs: null };
 
   /** Tracks whether the deltas decay like inertia. `mag` is the delta size on the gesture's axis. */
   interface Decay {
     prev: number;
-    prevDt: number;
+    speed: number;       // px/ms, smoothed: a single interval jitters by a few ms
     steps: number;       // consecutive decaying steps
     startMag: number;    // delta size when the decay began
     startSpeed: number;  // px/ms when the decay began: the release speed
@@ -84,6 +84,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sumY: number;
     nav: NavInfo | null;
     navAsked: boolean;
+    horizontal: boolean;    // decided on the x axis
     dir: Dir;
     travel: number;         // toward `dir`, fingers and all
     shown: number;          // what the arrow shows; frozen while inertia is suspected
@@ -223,18 +224,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ─── Inertia detection ─────────────────────────────────────────────
   function newDecay(mag: number): Decay {
-    return { prev: mag, prevDt: 16, steps: 0, startMag: mag, startSpeed: 0, rises: 0, suspect: false, inertia: false };
+    return { prev: mag, speed: mag / 16, steps: 0, startMag: mag, startSpeed: 0, rises: 0, suspect: false, inertia: false };
   }
 
   /** `reversed`: the fingers moved against the gesture. Inertia never does that. */
   function trackDecay(d: Decay, mag: number, dt: number, reversed: boolean) {
+    const speedBefore = d.speed;
+    d.speed = (d.speed + mag / Math.min(Math.max(dt, 8), 50)) / 2;
     if (reversed) {
       d.steps = 0;
       d.rises = 0;
     } else if (mag < d.prev && mag >= d.prev * DECAY_MIN_RATIO) {
       if (d.steps === 0) {
         d.startMag = d.prev;
-        d.startSpeed = d.prev / Math.min(Math.max(d.prevDt, 8), 50);
+        d.startSpeed = speedBefore;
       }
       d.steps++;
       d.rises = 0;
@@ -249,7 +252,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // A plateau (equal deltas) neither breaks nor extends a run.
     d.prev = mag;
-    d.prevDt = dt;
     const drop = d.steps > 0 ? 1 - mag / d.startMag : 0;
     d.suspect = d.steps >= SUSPECT_STEPS && drop >= SUSPECT_DROP;
     if (d.steps >= INERTIA_STEPS && drop >= INERTIA_DROP) d.inertia = true;
@@ -325,6 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
       sumY: e.deltaY,
       nav: null,
       navAsked: false,
+      horizontal: false,
       dir: 'back',
       travel: 0,
       shown: 0,
@@ -354,6 +357,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const ay = Math.abs(g.sumY);
     if (ax + ay < AXIS_DECIDE_PX) return;
     if (ax < ay * AXIS_RATIO) return toPage(g, 'vertical');
+    g.horizontal = true;
     if (!g.nav) {
       if (!g.navAsked) askNav(g);
       return;
@@ -361,7 +365,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const dir: Dir = g.sumX < 0 ? 'back' : 'forward';
     if (!g.nav.swipeEnabled) return toPage(g, 'swipe between pages is off in macOS settings');
     if (!(dir === 'back' ? g.nav.canGoBack : g.nav.canGoForward)) return toPage(g, `no ${dir} history`);
-    if (g.nav.sinceGestureNavMs < RESIDUAL_WINDOW_MS && g.decay.steps >= 2) {
+    const since = g.nav.sinceGestureNavMs;
+    if (since !== null && since < RESIDUAL_WINDOW_MS && g.decay.steps >= 2) {
+      g.decay.inertia = true; // so fingers touching down again start a new gesture
       return toPage(g, 'inertia left over from the previous swipe');
     }
     // The last event may still be in dispatch; the others are done.
@@ -387,8 +393,17 @@ document.addEventListener('DOMContentLoaded', () => {
   function onSilence() {
     silenceTimer = null;
     const g = gesture;
-    // Fingers held still or lifted without inertia: decide on distance alone.
-    if (g?.phase === 'swipe') finish(g, shouldCommit(g.shown, 0), 'silence');
+    if (g?.phase !== 'swipe') return;
+    // A busy main thread holds wheel events back past this timer. Blink dispatches the queued
+    // ones at the start of the next frame, before rAF callbacks, so decide there if none came.
+    // The timeout covers a page that stops rendering (hidden) mid-swipe.
+    const seen = g.lastTs;
+    const decide = () => {
+      // Fingers held still or lifted without inertia: decide on distance alone.
+      if (gesture === g && g.phase === 'swipe' && g.lastTs === seen) finish(g, shouldCommit(g.shown, 0), 'silence');
+    };
+    requestAnimationFrame(decide);
+    setTimeout(decide, 1000);
   }
 
   function onWheel(e: WheelEvent) {
@@ -406,8 +421,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const mag = g0.phase === 'swipe' ? Math.abs(e.deltaX) : Math.abs(e.deltaX) + Math.abs(e.deltaY);
       trackDecay(g0.decay, mag, dt, toward < 0);
 
-      if ((g0.phase === 'page' || g0.phase === 'done') && g0.decay.inertia && g0.decay.rises >= 2) {
-        log('fingers back on the pad during inertia: new gesture');
+      const settled = g0.phase === 'page' || g0.phase === 'done';
+      // Inertia never speeds up and never turns back: either means the fingers are on the pad again.
+      const turnedBack = g0.horizontal && Math.abs(e.deltaX) >= 2 && Math.sign(e.deltaX) === -Math.sign(g0.sumX);
+      if (settled && ((g0.decay.inertia && g0.decay.rises >= 2) || turnedBack)) {
+        log('fingers back on the pad: new gesture');
         startGesture(e);
       } else if (g0.phase === 'pending') {
         g0.sumX += e.deltaX;
