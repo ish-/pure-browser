@@ -9,6 +9,7 @@ import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIN
 import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
 import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
 import { loadFavicon } from './favicon';
+import { fadeOutAndClose } from './tabCloseFade';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -750,7 +751,10 @@ export class TabManager {
     this.forgetLocations(id);
     if (wasActive) this.activeTabId = null;
 
-    if (tab.view) {
+    // The active tab fades out over the one that takes its place (tabCloseFade.ts), unless the
+    // overlay stays on top; any other tab goes at once.
+    const fading = wasActive && !keepUi && this.switchHistory.length > 0 ? tab.view : undefined;
+    if (tab.view && !fading) {
       try {
         this.mainWindow.contentView.removeChildView(tab.view);
       } catch (e) {}
@@ -764,6 +768,7 @@ export class TabManager {
     } else if (this.switchHistory.length > 0) {
       // Switch to previous tab in MRU history
       this.switchToTab(this.switchHistory[0], keepUi);
+      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading);
       if (keepUi) this.broadcastTabsUpdate();
     } else {
       // No tabs left
