@@ -67,6 +67,8 @@ export const COMMANDS = {
   'view.settings': { title: 'Settings', category: 'View', accelerator: 'CmdOrCtrl+,' },
   'view.home': { title: 'Home', category: 'View' },
   'view.devTools': { title: 'Toggle Developer Tools', category: 'View', accelerator: 'CmdOrCtrl+Alt+I' },
+  // Chrome's keys: ⌥⌘J on macOS, Ctrl+Shift+J elsewhere
+  'view.console': { title: 'JavaScript Console', category: 'View', accelerator: { mac: 'Cmd+Alt+J', other: 'Ctrl+Shift+J' } },
   'view.windowControls': {
     title: 'Show Window Controls',
     category: 'View',

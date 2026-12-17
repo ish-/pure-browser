@@ -640,19 +640,57 @@ export class TabManager {
 
   /**
    * Toggle DevTools for whatever the user is looking at: the overlay when it is
-   * visible, otherwise the active tab. Views fill the whole window, so DevTools
-   * always open detached.
+   * visible, otherwise the active tab (see openDevTools).
    */
   public toggleDevTools() {
-    const target = this.currentMode !== 'hidden'
-      ? this.uiView.webContents
-      : (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
-    if (!target || target.isDestroyed()) return;
+    const target = this.devToolsTarget();
+    if (!target) return;
     if (target.isDevToolsOpened()) {
       target.closeDevTools();
     } else {
-      target.openDevTools({ mode: 'detach' });
+      this.openDevTools(target);
     }
+  }
+
+  /**
+   * Chrome's ⌥⌘J / Ctrl+Shift+J: DevTools on the Console panel, for the same target as
+   * toggleDevTools. Open DevTools switch to the Console and take focus instead of closing.
+   * `DevToolsAPI.showPanel` is what Chrome's own DevToolsWindow calls; Electron emits
+   * `devtools-opened` once the frontend has loaded.
+   */
+  public showConsole() {
+    const target = this.devToolsTarget();
+    if (!target) return;
+    const showPanel = () => {
+      const devTools = target.devToolsWebContents;
+      if (devTools && !devTools.isDestroyed()) {
+        devTools.executeJavaScript("DevToolsAPI.showPanel('console')").catch(() => {});
+      }
+    };
+    if (target.isDevToolsOpened()) showPanel();
+    else target.once('devtools-opened', showPanel);
+    // Opens DevTools, or focuses open ones; for the overlay's this brings their window to the
+    // front, which `devToolsWebContents.focus()` does not.
+    this.openDevTools(target);
+  }
+
+  /**
+   * A tab's DevTools dock inside its view, as Chrome's do: only DevTools that can dock get the
+   * device toolbar (responsive mode), and only docked ones can show it. Without a `mode`
+   * Electron docks them on the side last chosen in DevTools' ⋮ → Dock side (right at first).
+   * The overlay's open detached: hiding the overlay removes its view, docked DevTools included.
+   */
+  private openDevTools(target: Electron.WebContents) {
+    if (target === this.uiView.webContents) target.openDevTools({ mode: 'detach' });
+    else target.openDevTools();
+  }
+
+  /** What the user is looking at: the overlay when it is visible, otherwise the active tab. */
+  private devToolsTarget(): Electron.WebContents | undefined {
+    const target = this.currentMode !== 'hidden'
+      ? this.uiView.webContents
+      : (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
+    return target && !target.isDestroyed() ? target : undefined;
   }
 
   public goBack() {

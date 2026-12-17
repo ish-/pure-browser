@@ -67,6 +67,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: [isMac ? 'Ctrl+Cmd+F' : 'F11'], label: 'Full screen' },
       { keys: keysOf('view.windowControls'), label: 'Window controls' },
       { keys: keysOf('view.devTools'), label: 'Developer tools' },
+      { keys: keysOf('view.console'), label: 'JavaScript console' },
     ],
   },
   {

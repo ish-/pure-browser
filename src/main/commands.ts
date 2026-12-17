@@ -81,6 +81,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'view.settings': ({ manager }) => manager?.showSettings(),
   'view.home': ({ manager }) => manager?.showHome(),
   'view.devTools': ({ manager }) => manager?.toggleDevTools(),
+  'view.console': ({ manager }) => manager?.showConsole(),
   'view.windowControls': toggle('showWindowControls'),
 
   'window.new': () => host?.createWindow(),

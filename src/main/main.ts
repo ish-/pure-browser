@@ -344,6 +344,7 @@ function setupMenu() {
           cmd('page.reload'),
           cmd('page.hardReload'),
           cmd('view.devTools'),
+          cmd('view.console'),
           { type: 'separator' },
           { role: 'resetZoom' },
           { role: 'zoomIn' },
