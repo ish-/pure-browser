@@ -1,5 +1,5 @@
-import { createSignal, onMount, onCleanup, createEffect, on } from 'solid-js';
 import { Search, Globe, X, Volume2, VolumeX } from 'lucide-solid';
+import { createSignal, onMount, onCleanup, createEffect, on, Show } from 'solid-js';
 import Fuse from 'fuse.js';
 import type { TabInfo } from '@/preload/preload-ui';
 import './TabSwitcher.css';
@@ -15,6 +15,17 @@ function filterTabs(tabs: Tab[], query: string): Tab[] {
   const q = query.trim();
   if (!q) return tabs;
   return new Fuse(tabs, fuseOptions).search(q).map(result => result.item);
+}
+
+/** The page's icon (a data URL from src/main/favicon.ts), or a globe without one or if it fails to decode. */
+function Favicon(props: { src?: string }) {
+  const [failed, setFailed] = createSignal(false);
+  createEffect(on(() => props.src, () => setFailed(false), { defer: true }));
+  return (
+    <Show when={props.src && !failed()} fallback={<Globe size={16} />}>
+      <img class="TabSwitcher__item-favicon" src={props.src} alt="" onError={() => setFailed(true)} />
+    </Show>
+  );
 }
 
 export interface TabSwitcherProps {
@@ -190,8 +201,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
             }}
           >
             <div class="TabSwitcher__item-icon">
-                {/* Fallback to Globe if we don't extract favicons yet */}
-                <Globe size={16} />
+                <Favicon src={tab.favicon} />
             </div>
             <div class="TabSwitcher__item-content">
               <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>

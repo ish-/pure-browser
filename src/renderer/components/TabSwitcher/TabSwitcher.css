@@ -38,6 +38,20 @@
   @apply flex items-center justify-center w-8 h-8 rounded-lg bg-gray-800 text-gray-300 shrink-0;
 }
 
+/*
+ * Under a page icon the tile follows the system theme: sites with two icons (GitHub) list the one
+ * for prefers-color-scheme, a dark glyph in the light theme and a light one in the dark theme.
+ */
+@media (prefers-color-scheme: light) {
+  .TabSwitcher__item-icon:has(> .TabSwitcher__item-favicon) {
+    @apply bg-white/90;
+  }
+}
+
+.TabSwitcher__item-favicon {
+  @apply w-4 h-4 object-contain;
+}
+
 .TabSwitcher__item-content {
   @apply flex flex-1 flex-col overflow-hidden;
 }

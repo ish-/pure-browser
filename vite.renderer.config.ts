@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => ({
           transformIndexHtml(html: string) {
             return html.replace(
               /<meta http-equiv="Content-Security-Policy"[^>]*>/,
-              `<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*" />`
+              `<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws://localhost:* http://localhost:*; img-src 'self' data:" />`
             );
           }
         }]

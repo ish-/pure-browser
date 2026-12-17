@@ -86,7 +86,7 @@ Cmd+F opens the `'find'` overlay mode (`FindBar`). Electron's native `findInPage
 
 ### Persistence (all files in `app.getPath('userData')`)
 
-- `session.json` holds windows, bounds, tabs with their `navHistory` and `navEntries`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
+- `session.json` holds windows, bounds, tabs with their `navHistory`, `navEntries` and `favicon`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
 - `site-permissions.json` holds remembered permission decisions, `{ origin: { key: 'allow' | 'block' } }` (see Site permissions).
@@ -109,7 +109,7 @@ Without handlers Electron grants every permission (camera, microphone, location,
 
 ### CSP and security warnings
 
-`index.html` contains a strict CSP meta tag. `vite.renderer.config.ts` replaces it with a permissive one in dev only, because Vite HMR needs `eval`. Header-based CSP was tried and then replaced with the meta tag (commits `c037982` → `06b2525` → `40cd214`). `ELECTRON_DISABLE_SECURITY_WARNINGS` is set on purpose in `main.ts`, because tabs load arbitrary sites.
+`index.html` contains a strict CSP meta tag. `vite.renderer.config.ts` replaces it with a permissive one in dev only, because Vite HMR needs `eval`. Both allow `img-src data:` and nothing remote: tab icons reach the switcher as data URLs that `src/main/favicon.ts` fetches through the tab's session on `page-favicon-updated` and shrinks to 32px (an `.ico` is cut to one image); extension icons come over `crx://`, which the library registers with `bypassCSP`. Header-based CSP was tried and then replaced with the meta tag (commits `c037982` → `06b2525` → `40cd214`). `ELECTRON_DISABLE_SECURITY_WARNINGS` is set on purpose in `main.ts`, because tabs load arbitrary sites.
 
 ## Conventions
 

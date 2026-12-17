@@ -6,9 +6,14 @@ import { trackTab, markActiveTab } from './extensions';
 import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls';
 import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
+import { loadFavicon } from './favicon';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
+
+function originOf(url: string): string {
+  try { return new URL(url).origin; } catch { return url; }
+}
 
 export interface TabData {
   id: string;
@@ -25,6 +30,8 @@ export interface TabData {
   savedEntries?: Electron.NavigationEntry[];
   /** Muted from the tab switcher. Kept here so a tab whose view is not created yet can be muted too. Not saved in the session. */
   muted?: boolean;
+  /** The page's icon as a small data URL (favicon.ts). Saved in the session, so a tab not loaded since shows it too. */
+  favicon?: string;
 }
 
 /** What the tab switcher gets for each tab (`update-tabs`). */
@@ -34,10 +41,12 @@ export interface TabInfo {
   url: string;
   audible: boolean;
   muted: boolean;
+  /** Data URL of the page's icon; none for internal pages and pages without one. */
+  favicon?: string;
 }
 
 export interface TabManagerState {
-  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[] }>;
+  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; favicon?: string }>;
   openOrder: string[];
   switchHistory: string[];
   activeTabId: string | null;
@@ -230,9 +239,28 @@ export class TabManager {
         }
       });
 
+      // The page's icon (favicon.ts), fetched in main. `iconRequest` drops an icon that arrives
+      // after the page listed others or the tab moved to another site.
+      let iconRequest = 0;
+      view.webContents.on('page-favicon-updated', (_e, urls) => {
+        const request = ++iconRequest;
+        loadFavicon(view.webContents.session, urls).then(icon => {
+          const t = this.tabs.get(id);
+          if (!t || request !== iconRequest || t.favicon === icon) return;
+          t.favicon = icon;
+          this.broadcastTabsUpdate();
+          this.onStateChange();
+        });
+      });
+
       view.webContents.on('did-navigate', (_e, url) => {
         const t = this.tabs.get(id);
         if (t) {
+          // Another site's icon is not this page's: none until the page lists its own.
+          if (originOf(url) !== originOf(t.url)) {
+            t.favicon = undefined;
+            iconRequest++;
+          }
           t.url = url;
           this.syncNavHistory(t);
           this.broadcastTabsUpdate();
@@ -753,6 +781,7 @@ export class TabManager {
                   url: t.url,
                   audible: wc?.isCurrentlyAudible() ?? false,
                   muted: t.muted === true,
+                  favicon: t.favicon,
               };
           });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
@@ -844,6 +873,7 @@ export class TabManager {
         id: t.id,
         url: t.url,
         title: t.title,
+        favicon: t.favicon,
         ...this.sessionHistory(t),
       })),
       openOrder: [...this.openOrder],
