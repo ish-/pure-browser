@@ -1,4 +1,4 @@
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, screen, session } from 'electron';
 import { titleBarInset } from './windowControls';
 
 /**
@@ -71,31 +71,71 @@ export function openExtensionPopup(opts: {
     if (openPopups.get(opts.extensionId) === win) openPopups.delete(opts.extensionId);
   });
 
-  // Below the anchor, like a Chrome popup; afterwards the user may drag it anywhere.
-  const placeBelowAnchor = () => {
+  // Until the user drags the popup, every size change places it below the anchor
+  // again, so a popup that grows after its first layout still hangs from its icon.
+  // 'will-move' fires only for moves by the user, not for setBounds.
+  let userMoved = false;
+  win.on('will-move', () => {
+    userMoved = true;
+  });
+
+  /**
+   * Give the page `size` (or keep the current one) and place the window: below
+   * the anchor, like a Chrome popup, then pulled inside the work area of its
+   * display, so that all of it is on screen.
+   */
+  const layout = (size?: { width: number; height: number }) => {
+    if (win.isDestroyed()) return;
+    const [outerWidth, outerHeight] = win.getSize();
+    const [contentWidth, contentHeight] = win.getContentSize();
+    // The native title bar.
+    const frame = { width: outerWidth - contentWidth, height: outerHeight - contentHeight };
+
     const a = opts.anchorRect;
-    if (!a || opts.parent.isDestroyed()) return;
-    const content = opts.parent.getContentBounds();
-    const [width] = win.getSize();
-    const x = opts.alignment?.includes('right') ? content.x + a.x : content.x + a.x + a.width - width;
-    // The anchor is in overlay coordinates, and the overlay sits below the title bar strip.
-    const y = content.y + titleBarInset(opts.parent) + a.y + a.height + ANCHOR_GAP;
-    win.setPosition(Math.round(Math.max(content.x, x)), Math.round(y));
+    const anchored = !!a && !userMoved && !opts.parent.isDestroyed();
+    let anchorPoint: { x: number; y: number } | undefined;
+    if (anchored) {
+      const content = opts.parent.getContentBounds();
+      // The anchor is in overlay coordinates, and the overlay sits below the title bar strip.
+      const top = content.y + titleBarInset(opts.parent) + a.y + a.height + ANCHOR_GAP;
+      anchorPoint = { x: content.x + a.x, y: top };
+    }
+    const area = (anchorPoint
+      ? screen.getDisplayNearestPoint({ x: Math.round(anchorPoint.x), y: Math.round(anchorPoint.y) })
+      : screen.getDisplayMatching(win.getBounds())
+    ).workArea;
+
+    const width = clamp(
+      size?.width ?? contentWidth,
+      BOUNDS.minWidth,
+      Math.min(BOUNDS.maxWidth, area.width - frame.width),
+    ) + frame.width;
+    const height = clamp(
+      size?.height ?? contentHeight,
+      BOUNDS.minHeight,
+      Math.min(BOUNDS.maxHeight, area.height - frame.height),
+    ) + frame.height;
+
+    let { x, y } = win.getBounds();
+    if (anchored && anchorPoint) {
+      x = opts.alignment?.includes('right') ? anchorPoint.x : anchorPoint.x + a.width - width;
+      y = anchorPoint.y;
+    }
+    x = clamp(x, area.x, area.x + area.width - width);
+    y = clamp(y, area.y, area.y + area.height - height);
+    win.setBounds({ x, y, width, height });
   };
 
   let shown = false;
   const showOnce = () => {
     if (shown || win.isDestroyed()) return;
     shown = true;
-    placeBelowAnchor();
+    layout();
     win.show();
   };
 
   win.webContents.on('preferred-size-changed', (_event, size) => {
-    win.setContentSize(
-      clamp(size.width, BOUNDS.minWidth, BOUNDS.maxWidth),
-      clamp(size.height, BOUNDS.minHeight, BOUNDS.maxHeight),
-    );
+    layout(size);
     showOnce();
   });
   // Pages that never report a preferred size still get shown.
