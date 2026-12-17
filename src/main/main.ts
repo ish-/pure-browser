@@ -6,7 +6,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
-import { setWindowControls, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
+import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -31,6 +31,8 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   theme: 'system',
   pageZoom: 100,
   showWindowControls: false,
+  titleBarColor: 'system', // 'system' | 'page' | 'custom'
+  titleBarCustomColor: '#2e3440',
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -65,6 +67,7 @@ function saveSettings(settings: Record<string, any>) {
 }
 
 let browserSettings = loadSettings();
+setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
 
 /* ────── Search engine URL map ────── */
 const SEARCH_ENGINE_URLS: Record<string, string> = {
@@ -719,6 +722,9 @@ ipcMain.on('settings:set', (_event, key: string, value: any) => {
   }
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
   if (key === 'showWindowControls') applyWindowControls();
+  if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
+    setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+  }
 });
 
 ipcMain.on('settings:reset', () => {
@@ -726,6 +732,7 @@ ipcMain.on('settings:reset', () => {
   saveSettings(browserSettings);
   syncWebRequestHandlers();
   applyWindowControls();
+  setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
 });
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';

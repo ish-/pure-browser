@@ -7,7 +7,9 @@
  * icons with badges, then Search Tabs, History, Extensions and Settings. The
  * URL is kept centred between the two button groups whatever their widths.
  *
- * Main pushes { url, loading, canGoBack, canGoForward } with update(); clicks go
+ * Main pushes { url, loading, canGoBack, canGoForward, color } with update(); color
+ * (null for the system light/dark grey) sets the background, and text and icons
+ * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
  * window.browserAction API as the Extensions overlay. Page-controlled text (URL,
  * extension titles and badges) goes in with textContent only.
@@ -44,6 +46,26 @@ const HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
   html, body { margin: 0; height: 100%; background: transparent; }
+  /* System colours. update() sets --bg and a tint class for a custom or page colour. */
+  :root {
+    --bg: #e8e8e8; --edge: #d1d1d1; --fg: #262626; --muted: #8a8a8a;
+    --hover: rgba(0, 0, 0, .08); --sep: rgba(0, 0, 0, .12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #2a2a2a; --edge: #000; --fg: #e6e6e6; --muted: #8c8c8c;
+      --hover: rgba(255, 255, 255, .1); --sep: rgba(255, 255, 255, .12);
+    }
+  }
+  /* Text and icons for contrast with a set background: dark ink on light, white on dark. */
+  :root.ink-dark {
+    --fg: rgba(0, 0, 0, .87); --muted: rgba(0, 0, 0, .58); --edge: rgba(0, 0, 0, .14);
+    --hover: rgba(0, 0, 0, .1); --sep: rgba(0, 0, 0, .16);
+  }
+  :root.ink-light {
+    --fg: #fff; --muted: rgba(255, 255, 255, .72); --edge: rgba(0, 0, 0, .3);
+    --hover: rgba(255, 255, 255, .16); --sep: rgba(255, 255, 255, .24);
+  }
   #bar {
     position: relative;
     height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
@@ -51,22 +73,23 @@ const HTML = `<!DOCTYPE html>
     padding: 0 170px;
     display: flex; align-items: center; justify-content: center;
     app-region: drag; user-select: none; cursor: default;
-    font: 12px -apple-system, system-ui, sans-serif; color: #8a8a8a;
-    background: #e8e8e8; box-shadow: inset 0 -1px #d1d1d1;
+    font: 12px -apple-system, system-ui, sans-serif; color: var(--muted);
+    background: var(--bg); box-shadow: inset 0 -1px var(--edge);
+    transition: background-color .2s;
   }
   .group { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
   /* Right of the traffic lights, which end at about 70px. */
   #nav { left: 80px; }
   #tools { right: 8px; }
   #actions { display: flex; align-items: center; gap: 2px; }
-  #actions:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 rgba(0, 0, 0, .12); }
+  #actions:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 var(--sep); }
   .btn {
     app-region: no-drag; position: relative;
     display: flex; align-items: center; justify-content: center;
     width: 26px; height: 20px; padding: 0; border: 0; border-radius: 5px;
     background: transparent; color: inherit; cursor: default;
   }
-  .btn:hover:not(:disabled) { background: rgba(0, 0, 0, .08); color: #262626; }
+  .btn:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
   .btn:disabled { opacity: .35; }
   .icon { width: 14px; height: 14px; }
   #reload .icon-stop, #reload.loading .icon-reload { display: none; }
@@ -78,16 +101,10 @@ const HTML = `<!DOCTYPE html>
   }
   #title { position: relative; min-width: 0; }
   #url { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  #url b { font-weight: normal; color: #262626; }
+  #url b { font-weight: normal; color: var(--fg); }
   #url span { unicode-bidi: isolate; }
   /* Hangs left of the URL, so starting and stopping does not move it. */
   #spin { position: absolute; right: 100%; margin-right: 6px; }
-  @media (prefers-color-scheme: dark) {
-    #bar { color: #8c8c8c; background: #2a2a2a; box-shadow: inset 0 -1px #000; }
-    .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .1); color: #e6e6e6; }
-    #actions:not(:empty) { box-shadow: inset -1px 0 rgba(255, 255, 255, .12); }
-    #url b { color: #e6e6e6; }
-  }
 </style>
 <div id="bar">
   <div id="nav" class="group">
@@ -155,8 +172,29 @@ const HTML = `<!DOCTYPE html>
     urlEl.replaceChildren(url.slice(0, at), hostEl, restEl);
   }
 
+  /** WCAG relative luminance of #rrggbb. */
+  function luminance(hex) {
+    const channel = (i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  }
+
+  /** A set background (or null for the system colours), with whichever ink contrasts more. */
+  function applyColor(color) {
+    const root = document.documentElement;
+    root.classList.remove('ink-dark', 'ink-light');
+    if (!color) { root.style.removeProperty('--bg'); return; }
+    root.style.setProperty('--bg', color);
+    // Black wins when (L + .05) / .05 >= 1.05 / (L + .05), i.e. for L >= ~.179.
+    const L = luminance(color);
+    root.classList.add((L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? 'ink-dark' : 'ink-light');
+  }
+
   window.update = (next) => {
     info = next;
+    applyColor(/^#[0-9a-f]{6}$/i.test(info.color || '') ? info.color : null);
     showUrl(info.url);
     $('back').disabled = !info.canGoBack;
     $('forward').disabled = !info.canGoForward;

@@ -32,7 +32,15 @@ export interface TitleBarInfo {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** The active tab's colour (pageColor.ts), used when the title bar colour is 'page'. */
+  pageColor: string | null;
 }
+
+/** Setting `titleBarColor`: the system's light/dark grey, the active page's colour, or `titleBarCustomColor`. */
+export type TitleBarColorMode = 'system' | 'page' | 'custom';
+
+let colorMode: TitleBarColorMode = 'system';
+let customColor = '#2e3440';
 
 const shown = new WeakSet<BrowserWindow>();
 /** Windows whose strip page has loaded and defines update(). */
@@ -65,6 +73,13 @@ export function titleBarInset(win: BrowserWindow): number {
   return shown.has(win) && !win.isFullScreen() ? TITLE_BAR_HEIGHT : 0;
 }
 
+/** Apply the title bar colour settings to every window. */
+export function setTitleBarColor(mode: unknown, custom: unknown) {
+  colorMode = mode === 'page' || mode === 'custom' ? mode : 'system';
+  if (typeof custom === 'string' && /^#[0-9a-f]{6}$/i.test(custom)) customColor = custom;
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+}
+
 /** What the strip shows for this window; cheap to call on every navigation and load event. */
 export function setTitleBarInfo(win: BrowserWindow, info: TitleBarInfo) {
   const json = JSON.stringify(info);
@@ -76,5 +91,8 @@ export function setTitleBarInfo(win: BrowserWindow, info: TitleBarInfo) {
 function pushTitleBarInfo(win: BrowserWindow) {
   const json = titleBarInfo.get(win);
   if (!json || !ready.has(win) || win.isDestroyed()) return;
-  win.webContents.executeJavaScript(`update(${json})`).catch(() => {});
+  const info: TitleBarInfo = JSON.parse(json);
+  // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
+  const color = colorMode === 'custom' ? customColor : colorMode === 'page' ? info.pageColor : null;
+  win.webContents.executeJavaScript(`update(${JSON.stringify({ ...info, color })})`).catch(() => {});
 }

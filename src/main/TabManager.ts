@@ -4,6 +4,7 @@ import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
 import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls';
+import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -127,6 +128,7 @@ export class TabManager {
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
           canGoBack: !!nh && nh.currentIndex > 0,
           canGoForward: !!nh && nh.currentIndex < nh.entries.length - 1,
+          pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
       });
   }
 

@@ -29,6 +29,8 @@ export interface BrowserSettings {
   theme: 'system' | 'light' | 'dark';
   pageZoom: number; // 50 – 200, percentage
   showWindowControls: boolean; // macOS: traffic lights + drag strip
+  titleBarColor: 'system' | 'page' | 'custom';
+  titleBarCustomColor: string; // #rrggbb, for 'custom'
 
   // Privacy
   doNotTrack: boolean;
@@ -55,6 +57,8 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   theme: 'system',
   pageZoom: 100,
   showWindowControls: false,
+  titleBarColor: 'system',
+  titleBarCustomColor: '#2e3440',
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
@@ -309,6 +313,28 @@ export function Settings() {
       <Show when={isMac}>
         <Row label="Show window controls" desc="Title bar with the window and navigation buttons, the page URL, extension icons and panel buttons; drag it to move the window. Toggle with ⌘ ⇧ B">
           <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
+        </Row>
+
+        <Row label="Title bar color" desc="Text and icons switch to dark or white, whichever reads better on it">
+          <div class="flex items-center gap-2">
+            <Show when={settings().titleBarColor === 'custom'}>
+              <input
+                class="Settings__color"
+                type="color"
+                value={settings().titleBarCustomColor}
+                onInput={e => update('titleBarCustomColor', e.currentTarget.value)}
+              />
+            </Show>
+            <select
+              class="Settings__select"
+              value={settings().titleBarColor}
+              onChange={e => update('titleBarColor', e.currentTarget.value as BrowserSettings['titleBarColor'])}
+            >
+              <option value="system">System</option>
+              <option value="page">Match the page</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
         </Row>
       </Show>
     </div>
