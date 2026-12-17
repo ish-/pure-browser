@@ -7,6 +7,7 @@ import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls
 import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
+import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
 import { loadFavicon } from './favicon';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -47,6 +48,8 @@ export interface TabInfo {
   url: string;
   audible: boolean;
   muted: boolean;
+  /** Shared with agents (agentAccess.ts): 'on', or 'paused' on a site not allowed in it. */
+  agent?: AgentTabState;
   /** Data URL of the page's icon; none for internal pages and pages without one. */
   favicon?: string;
 }
@@ -170,6 +173,7 @@ export class TabManager {
           backClosesTab: this.backClosesTab(tab),
           canGoForward: history ? history.canGoForward() : !!nh && nh.currentIndex < nh.entries.length - 1,
           pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
+          agent: wc && !wc.isDestroyed() ? agentTabState(wc) : undefined,
       });
   }
 
@@ -968,6 +972,7 @@ export class TabManager {
                   url: t.url,
                   audible: wc?.isCurrentlyAudible() ?? false,
                   muted: t.muted === true,
+                  agent: wc ? agentTabState(wc) : undefined,
                   favicon: t.favicon,
               };
           });
@@ -1042,6 +1047,26 @@ export class TabManager {
   public openTabForExtension(url: string, active: boolean): Electron.WebContents | undefined {
     const id = this.isInternalUrl(url) || active ? this.openTab(url, true) : this.openTabInBackground(url);
     return this.tabs.get(id)?.view?.webContents;
+  }
+
+  /* ────── Agents (agentAccess.ts) ────── */
+
+  /** Web tabs with a live view, in open order. browser:// pages are never offered to agents. */
+  public agentTabs(): AgentTab[] {
+    const tabs: AgentTab[] = [];
+    for (const id of this.openOrder) {
+      const t = this.tabs.get(id);
+      const wc = t?.view?.webContents;
+      if (!t || !wc || wc.isDestroyed() || this.isInternalUrl(t.url)) continue;
+      tabs.push({ webContents: wc, title: t.title, url: wc.getURL() || t.url, active: id === this.activeTabId });
+    }
+    return tabs;
+  }
+
+  /** Sharing changed: redraw the title bar's agent mark and the switcher's. */
+  public refreshAgentState() {
+    this.updateTitleBar();
+    this.broadcastTabsUpdate();
   }
 
   /** chrome.tabs.update({ active: true }) */

@@ -1,5 +1,5 @@
-import { Search, Globe, X, Volume2, VolumeX } from 'lucide-solid';
 import { createSignal, onMount, onCleanup, createEffect, on, Show } from 'solid-js';
+import { Search, Globe, X, Volume2, VolumeX, Bot } from 'lucide-solid';
 import Fuse from 'fuse.js';
 import type { TabInfo } from '@/preload/preload-ui';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
@@ -223,8 +223,13 @@ export function TabSwitcher(props: TabSwitcherProps) {
               closeTab(tab.id);
             }}
           >
-            <div class="TabSwitcher__item-icon">
-                <Favicon src={tab.favicon} />
+            <div
+              class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''}`}
+              title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : undefined}
+            >
+                <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
+                  <Bot size={16} />
+                </Show>
             </div>
             <div class="TabSwitcher__item-content">
               <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>

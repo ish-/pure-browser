@@ -115,6 +115,14 @@ Without handlers Electron grants every permission (camera, microphone, location,
 - Remembered decisions go to `site-permissions.json`; unremembered ones last until quit. `browser://settings` → Site Permissions lists both (`permissions:*` IPC, `permissions:changed` refreshes the page).
 - The check handler is a boolean: an undecided permission reads as `denied` in `navigator.permissions.query` and `Notification.permission`, while the request still prompts. Keep `fileSystem` allowed in the check handler: once a check handler exists, Electron takes the status of every picked file from it.
 
+### Agents over MCP (`agentAccess.ts`, `agentTools.ts`, `mcpServer.ts`)
+
+AI agents read and control only the tabs the user shares; setup and the tool list are in `docs/AGENT_MCP.md`.
+- `mcpServer.ts` speaks MCP (newline-delimited JSON-RPC) on a Unix socket, `userData/mcp/agent.sock` (owner-only), or a socket in `os.tmpdir()` when that path is over the 104-byte limit. Agents run `bin/pure-browser-mcp.cjs`, which only pipes stdio to the socket and computes the same path: keep `agentSocketPath` and the script in step. There is no TCP port and no browser-wide CDP endpoint.
+- `agentAccess.ts` holds the grants: per tab (`webContents`), a set of allowed sites (`siteOf`: host without `www.`, or the single file for `file:`). A tab on a site not in its set is `paused`. Grants are in memory only. Sharing comes from the `agent.shareTab` command (Cmd+Shift+A) or from Allow in the prompts of `open_tab` / `navigate` to a new site / `request_access` (`dialog.showMessageBox`, Deny by default, one at a time).
+- `agentTools.ts` works through the tab's own `webContents.debugger` and exposes fixed operations only, never raw CDP: a page session can read every site's cookies. Reads are re-checked after they return and dropped if the tab left its allowed sites meanwhile (`readTab` in `mcpServer.ts`).
+- `browser://` pages are never offered (`TabManager.agentTabs`). The title bar (`TitleBarInfo.agent`) and the tab switcher (`TabInfo.agent`) mark shared and paused tabs; `TabManager.refreshAgentState` redraws both when a grant changes.
+
 ### CSP and security warnings
 
 `index.html` contains a strict CSP meta tag. `vite.renderer.config.ts` replaces it with a permissive one in dev only, because Vite HMR needs `eval`. Both allow `img-src data:` and nothing remote: tab icons reach the switcher as data URLs that `src/main/favicon.ts` fetches through the tab's session on `page-favicon-updated` and shrinks to 32px (an `.ico` is cut to one image); extension icons come over `crx://`, which the library registers with `bypassCSP`. Header-based CSP was tried and then replaced with the meta tag (commits `c037982` → `06b2525` → `40cd214`). `ELECTRON_DISABLE_SECURITY_WARNINGS` is set on purpose in `main.ts`, because tabs load arbitrary sites.

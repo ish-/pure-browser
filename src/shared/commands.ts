@@ -32,6 +32,8 @@ export const COMMANDS = {
   'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },
   'tab.previous': { title: 'Previous Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Shift+Tab', hidden: true },
   'tab.toggleMute': { title: 'Mute / Unmute Tab', category: 'Tabs' },
+  // Shares the tab in front with MCP agents, or stops sharing it: src/main/agentAccess.ts
+  'agent.shareTab': { title: 'Share Tab with Agent / Stop Sharing', category: 'Agent', accelerator: 'CmdOrCtrl+Shift+A' },
 
   'page.openUrl': { title: 'Open URL or Search', category: 'Page', accelerator: 'CmdOrCtrl+L' },
   'page.find': { title: 'Find in Page', category: 'Page', accelerator: 'CmdOrCtrl+F' },

@@ -52,6 +52,15 @@
   @apply w-4 h-4 object-contain;
 }
 
+/* Shared with agents (src/main/agentAccess.ts); paused: on a site not allowed in the tab */
+.TabSwitcher__item-icon.--agent-on {
+  @apply bg-violet-600 text-white;
+}
+
+.TabSwitcher__item-icon.--agent-paused {
+  @apply text-violet-400 ring-1 ring-inset ring-violet-400/60;
+}
+
 .TabSwitcher__item-content {
   @apply flex flex-1 flex-col overflow-hidden;
 }

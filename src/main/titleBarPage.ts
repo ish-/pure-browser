@@ -105,6 +105,14 @@ const HTML = `<!DOCTYPE html>
   #url span { unicode-bidi: isolate; }
   /* Hangs left of the URL, so starting and stopping does not move it. */
   #spin { position: absolute; right: 100%; margin-right: 6px; }
+  /* Shared with agents (agentAccess.ts). Hangs right of the URL, like the spinner on the left. */
+  #agent {
+    position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 8px;
+    padding: 0 6px; border-radius: 4px; white-space: nowrap; app-region: no-drag;
+    font: 600 10px/16px -apple-system, system-ui, sans-serif; color: #fff; background: #7c3aed;
+  }
+  #agent.paused { color: var(--fg); background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
+  #agent[hidden] { display: none; }
 </style>
 <div id="bar">
   <div id="nav" class="group">
@@ -112,7 +120,7 @@ const HTML = `<!DOCTYPE html>
     ${button('forward', 'Forward (⌘])', 'forward')}
     ${button('reload', 'Reload (⌘R)', 'reload', 'stop')}
   </div>
-  <div id="title"><span id="spin"></span><span id="url"></span></div>
+  <div id="title"><span id="spin"></span><span id="url"></span><span id="agent" hidden></span></div>
   <div id="tools" class="group">
     <div id="actions"></div>
     ${button('tabs', 'Search tabs (⌘E)', 'tabs')}
@@ -192,8 +200,20 @@ const HTML = `<!DOCTYPE html>
     root.classList.add((L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? 'ink-dark' : 'ink-light');
   }
 
+  /** 'on', 'paused' or nothing: whether the tab is shared with agents. */
+  function showAgent(state) {
+    const el = $('agent');
+    el.hidden = !state;
+    el.classList.toggle('paused', state === 'paused');
+    el.textContent = state === 'paused' ? 'Agent paused' : 'Agent';
+    el.title = state === 'paused'
+      ? 'Shared with agents, but this site is not allowed: they cannot use the tab here. ⇧⌘A allows it.'
+      : 'Shared with agents: they can read and control this tab. ⇧⌘A stops sharing.';
+  }
+
   window.update = (next) => {
     info = next;
+    showAgent(info.agent);
     applyColor(/^#[0-9a-f]{6}$/i.test(info.color || '') ? info.color : null);
     showUrl(info.url);
     $('back').disabled = !info.canGoBack;

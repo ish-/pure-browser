@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
+import type { AgentTabState } from './agentAccess';
 
 /**
  * Optional window controls (setting `showWindowControls`, macOS only).
@@ -36,6 +37,8 @@ export interface TitleBarInfo {
   backClosesTab: boolean;
   /** The active tab's colour (pageColor.ts), used when the title bar colour is 'page'. */
   pageColor: string | null;
+  /** Whether the active tab is shared with agents (agentAccess.ts); absent when it is not. */
+  agent?: AgentTabState;
 }
 
 /** Setting `titleBarColor`: the system's light/dark grey, the active page's colour, or `titleBarCustomColor`. */

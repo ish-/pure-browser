@@ -11,6 +11,8 @@ import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
+import { setupAgentAccess } from './agentAccess';
+import { startAgentServer } from './mcpServer';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -282,6 +284,8 @@ function setupMenu() {
         cmd('window.new'),
         cmd('tab.new'),
         cmd('tab.close'),
+        { type: 'separator' },
+        cmd('agent.shareTab'),
         { type: 'separator' },
         { role: 'quit' }
       ]
@@ -852,6 +856,9 @@ app.whenReady().then(async () => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('permissions:changed');
     },
   });
+  // Agents over MCP: only tabs the user shares (agentAccess.ts), through the socket of mcpServer.ts
+  setupAgentAccess(windowManagers);
+  void startAgentServer();
 
   // Load extensions before any tab exists, so content scripts reach restored tabs
   try {
