@@ -767,7 +767,9 @@ ipcMain.on('nav-gesture-back', (event) => {
   lastGestureNavAt.set(wc, Date.now());
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
-      manager.goBackByWebContentsId(wc.id);
+      // A tab with nothing to go back to may close and show its opener: that page gets the inertia then.
+      const shown = manager.goBackByWebContentsId(wc.id);
+      if (shown) lastGestureNavAt.set(shown, Date.now());
       break;
     }
   }
@@ -798,7 +800,7 @@ ipcMain.handle('nav-can-navigate', (event) => {
       return { ...manager.canNavigateByWebContentsId(wc.id), swipeEnabled, sinceGestureNavMs };
     }
   }
-  return { canGoBack: false, canGoForward: false, swipeEnabled, sinceGestureNavMs };
+  return { canGoBack: false, canGoForward: false, backClosesTab: false, swipeEnabled, sinceGestureNavMs };
 });
 
 function loadSession() {

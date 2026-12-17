@@ -41,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const SUSPECT_DROP = 0.08;       //   ...with at least this total drop
   const INERTIA_STEPS = 6;         // decaying steps that confirm inertia and decide the swipe
   const INERTIA_DROP = 0.2;        //   ...with at least this total drop
-  const RESIDUAL_WINDOW_MS = 1500; // after a swipe navigation, a decaying start is its leftover inertia
+  const RESIDUAL_WINDOW_MS = 1500; // after a swipe navigation, a start that does not speed up is its leftover inertia
   const SCROLL_EPS = 1;            // px of scroll room ignored (subpixel layouts)
   const DEBUG = false;
 
@@ -57,10 +57,11 @@ document.addEventListener('DOMContentLoaded', () => {
   interface NavInfo {
     canGoBack: boolean;
     canGoForward: boolean;
+    backClosesTab: boolean;     // back closes the tab and returns to its opener (TabManager.backClosesTab)
     swipeEnabled: boolean;      // macOS "Swipe between pages" with two fingers
     sinceGestureNavMs: number | null;  // since this tab last navigated by swipe; null: never
   }
-  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, swipeEnabled: false, sinceGestureNavMs: null };
+  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, backClosesTab: false, swipeEnabled: false, sinceGestureNavMs: null };
 
   /** Tracks whether the deltas decay like inertia. `mag` is the delta size on the gesture's axis. */
   interface Decay {
@@ -89,6 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
     travel: number;         // toward `dir`, fingers and all
     shown: number;          // what the arrow shows; frozen while inertia is suspected
     decay: Decay;
+    fresh: boolean;         // split off by fingers back on the pad: not leftover inertia
   }
 
   let gesture: Gesture | null = null;
@@ -151,6 +153,8 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           .circle--reached .arrow { color: #fff; }
           .arrow--forward { transform: scaleX(-1); }
+          .arrow .close, .arrow--close polyline { display: none; }
+          .arrow--close .close { display: inline; }
         </style>
         <div class="overlay" id="overlay">
           <div class="circle" id="circle">
@@ -162,6 +166,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 stroke-width="2.4"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+              />
+              <path
+                class="close"
+                d="M7,7 L17,17 M17,7 L7,17"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
               />
             </svg>
           </div>
@@ -189,8 +201,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const progress = (travel: number) =>
     Math.min(Math.max((travel - SHOW_AFTER_PX) / (COMMIT_PX - SHOW_AFTER_PX), 0), 1);
 
-  /** The arrow follows the fingers: no transition on transform. */
-  function showIndicator(dir: Dir, travel: number) {
+  /**
+   * The arrow follows the fingers: no transition on transform.
+   * @param close Releasing closes the tab (back with nothing to go back to): a cross, not an arrow.
+   */
+  function showIndicator(dir: Dir, travel: number, close: boolean) {
     const ratio = progress(travel);
     // Touch the page DOM only once there is something to show.
     if (ratio <= 0 && !indicatorVisible()) return;
@@ -199,6 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
     host!.style.removeProperty('display');
     overlayEl!.className = `overlay overlay--${dir}`;
     arrowEl!.classList.toggle('arrow--forward', dir === 'forward');
+    arrowEl!.classList.toggle('arrow--close', close);
     circleEl!.className = travel >= COMMIT_PX ? 'circle circle--reached' : 'circle';
     circleEl!.style.transform = `translateX(${circleOffset(dir, ratio)}px)`;
     circleEl!.style.opacity = '1';
@@ -315,7 +331,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const shouldCommit = (travel: number, speed: number) =>
     travel >= COMMIT_PX || (travel >= FLICK_MIN_PX && speed >= FLICK_SPEED);
 
-  function startGesture(e: WheelEvent) {
+  function startGesture(e: WheelEvent, fresh = false) {
     const path = e.composedPath().filter((n): n is Element => (n as Node).nodeType === Node.ELEMENT_NODE);
     gesture = {
       phase: 'pending',
@@ -332,6 +348,7 @@ document.addEventListener('DOMContentLoaded', () => {
       travel: 0,
       shown: 0,
       decay: newDecay(Math.abs(e.deltaX) + Math.abs(e.deltaY)),
+      fresh,
     };
   }
 
@@ -366,7 +383,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!g.nav.swipeEnabled) return toPage(g, 'swipe between pages is off in macOS settings');
     if (!(dir === 'back' ? g.nav.canGoBack : g.nav.canGoForward)) return toPage(g, `no ${dir} history`);
     const since = g.nav.sinceGestureNavMs;
-    if (since !== null && since < RESIDUAL_WINDOW_MS && g.decay.steps >= 2) {
+    // Fingers starting a swipe speed up; leftover inertia does not, though a page that was not
+    // drawing yet gets its first events merged into one big delta, which breaks a run of decay.
+    if (since !== null && since < RESIDUAL_WINDOW_MS && !g.fresh && g.decay.rises < 2) {
       g.decay.inertia = true; // so fingers touching down again start a new gesture
       return toPage(g, 'inertia left over from the previous swipe');
     }
@@ -380,7 +399,7 @@ document.addEventListener('DOMContentLoaded', () => {
     g.shown = ax;
     g.events = [];
     log(`swipe ${dir}`);
-    showIndicator(dir, g.shown);
+    showIndicator(dir, g.shown, dir === 'back' && g.nav.backClosesTab);
   }
 
   function finish(g: Gesture, commit: boolean, why: string) {
@@ -426,7 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const turnedBack = g0.horizontal && Math.abs(e.deltaX) >= 2 && Math.sign(e.deltaX) === -Math.sign(g0.sumX);
       if (settled && ((g0.decay.inertia && g0.decay.rises >= 2) || turnedBack)) {
         log('fingers back on the pad: new gesture');
-        startGesture(e);
+        startGesture(e, true);
       } else if (g0.phase === 'pending') {
         g0.sumX += e.deltaX;
         g0.sumY += e.deltaY;
@@ -441,7 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
             finish(g0, shouldCommit(g0.shown, g0.decay.startSpeed), 'inertia');
           } else {
             if (!g0.decay.suspect) g0.shown = Math.max(g0.travel, 0);
-            showIndicator(g0.dir, g0.shown);
+            showIndicator(g0.dir, g0.shown, g0.dir === 'back' && !!g0.nav?.backClosesTab);
           }
         }
       }

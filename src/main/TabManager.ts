@@ -29,6 +29,11 @@ export interface TabData {
   navHistory: { entries: string[]; currentIndex: number };
   /** Entries with page state (scroll, forms) saved in the session, for a tab not loaded since. */
   savedEntries?: Electron.NavigationEntry[];
+  /**
+   * Tab whose page opened this one: a link to a new tab, window.open, the context menu. Back with
+   * nothing to go back to closes this tab and returns there (backClosesTab). Saved in the session.
+   */
+  openerId?: string;
   /** Muted from the tab switcher. Kept here so a tab whose view is not created yet can be muted too. Not saved in the session. */
   muted?: boolean;
   /** The page's icon as a small data URL (favicon.ts). Saved in the session, so a tab not loaded since shows it too. */
@@ -47,7 +52,7 @@ export interface TabInfo {
 }
 
 export interface TabManagerState {
-  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; favicon?: string }>;
+  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; openerId?: string; favicon?: string }>;
   openOrder: string[];
   switchHistory: string[];
   activeTabId: string | null;
@@ -161,7 +166,8 @@ export class TabManager {
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
           // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.
-          canGoBack: history ? history.canGoBack() : !!nh && nh.currentIndex > 0,
+          canGoBack: this.backClosesTab(tab) || (history ? history.canGoBack() : !!nh && nh.currentIndex > 0),
+          backClosesTab: this.backClosesTab(tab),
           canGoForward: history ? history.canGoForward() : !!nh && nh.currentIndex < nh.entries.length - 1,
           pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
       });
@@ -236,15 +242,15 @@ export class TabManager {
     if (!isInternal) {
       // ── Regular web-tab event handlers ──
       registerContextMenu(view.webContents, {
-        openInNewTab: (url) => this.openTabInBackground(url),
-        openInNewTabAndSwitch: (url) => this.openTab(url, true),
+        openInNewTab: (url) => this.openTabInBackground(url, id),
+        openInNewTabAndSwitch: (url) => this.openTab(url, true, id),
       });
 
       view.webContents.setWindowOpenHandler(({ url, disposition }) => {
         if (disposition === 'foreground-tab') {
-          this.openTab(url, true);
+          this.openTab(url, true, id);
         } else {
-          this.openTabInBackground(url);
+          this.openTabInBackground(url, id);
         }
         return { action: 'deny' };
       });
@@ -348,8 +354,9 @@ export class TabManager {
    * Open a new tab and switch to it.
    * @param afterCurrent If true, insert after the current tab in open order (for links).
    *                     If false, append to end (for Cmd+T / omnibar new-tab).
+   * @param openerId The tab whose page opened this one (see TabData.openerId).
    */
-  public openTab(url: string, afterCurrent: boolean = false): string {
+  public openTab(url: string, afterCurrent: boolean = false, openerId?: string): string {
     // Intercept internal browser:// URLs
     if (this.isInternalUrl(url)) {
       return this.openInternalPage(url);
@@ -358,7 +365,7 @@ export class TabManager {
     const finalUrl = url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 } });
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId });
     
     // Add to open list
     if (afterCurrent && this.activeTabId) {
@@ -400,11 +407,11 @@ export class TabManager {
    * Always inserts after the current tab in open order.
    * Inserts at position 1 in switch history (behind current).
    */
-  public openTabInBackground(url: string): string {
+  public openTabInBackground(url: string, openerId?: string): string {
     const finalUrl = url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
     
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 } });
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId });
     
     // Add to open list right after current tab
     if (this.activeTabId) {
@@ -507,8 +514,33 @@ export class TabManager {
   }
 
   public goBack() {
-    const history = this.liveHistory(this.activeTabId ? this.tabs.get(this.activeTabId) : undefined);
+    const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+    if (this.backClosesTab(tab)) {
+      this.closeToOpener(tab!);
+      return;
+    }
+    const history = this.liveHistory(tab);
     if (history?.canGoBack()) history.goBack();
+  }
+
+  /**
+   * Back in a tab another tab's page opened, with nothing to go back to in its own history, closes
+   * it and returns to the opener, as Chrome on Android does. Only for the active tab, whose place
+   * the opener then takes, and only while the opener is open.
+   */
+  private backClosesTab(tab: TabData | undefined): boolean {
+    if (!tab?.openerId || tab.id !== this.activeTabId || !this.tabs.has(tab.openerId)) return false;
+    const history = this.liveHistory(tab);
+    return history ? !history.canGoBack() : tab.navHistory.currentIndex === 0;
+  }
+
+  /** Close the tab and show its opener (see backClosesTab). Returns the opener's webContents. */
+  private closeToOpener(tab: TabData): Electron.WebContents | null {
+    const openerId = tab.openerId!;
+    // closeTab shows the most recent tab left: make that the opener.
+    this.switchHistory = [tab.id, openerId, ...this.switchHistory.filter((t) => t !== tab.id && t !== openerId)];
+    this.closeTab(tab.id);
+    return this.tabs.get(openerId)?.view?.webContents ?? null;
   }
 
   public goForward() {
@@ -680,6 +712,11 @@ export class TabManager {
     const wasActive = id === this.activeTabId;
 
     this.tabs.delete(id);
+    // Tabs it opened now count as opened by its opener, as in Chrome.
+    let reparented = false;
+    for (const t of this.tabs.values()) {
+      if (t.openerId === id) { t.openerId = tab.openerId; reparented = true; }
+    }
     this.openOrder = this.openOrder.filter(tid => tid !== id);
     this.switchHistory = this.switchHistory.filter(tid => tid !== id);
     this.forgetLocations(id);
@@ -694,6 +731,8 @@ export class TabManager {
 
     if (!wasActive) {
       this.broadcastTabsUpdate();
+      // The active tab may have lost the opener its back button returns to.
+      if (reparented) this.updateTitleBar();
     } else if (this.switchHistory.length > 0) {
       // Switch to previous tab in MRU history
       this.switchToTab(this.switchHistory[0], keepUi);
@@ -956,12 +995,18 @@ export class TabManager {
     return false;
   }
 
-  /** Navigate back for the tab identified by its webContents ID. Returns true if navigation was triggered. */
-  public goBackByWebContentsId(wcId: number): boolean {
-    const history = this.historyByWebContentsId(wcId);
-    if (!history?.canGoBack()) return false;
+  /**
+   * Back for the tab identified by its webContents ID: in its history, or by closing it (see
+   * backClosesTab). Returns the webContents that shows the result, or null if nothing happened.
+   */
+  public goBackByWebContentsId(wcId: number): Electron.WebContents | null {
+    const id = this.findTabIdByWebContentsId(wcId);
+    const tab = id ? this.tabs.get(id) : undefined;
+    if (this.backClosesTab(tab)) return this.closeToOpener(tab!);
+    const history = this.liveHistory(tab);
+    if (!history?.canGoBack()) return null;
     history.goBack();
-    return true;
+    return tab!.view!.webContents;
   }
 
   /** Navigate forward for the tab identified by its webContents ID. Returns true if navigation was triggered. */
@@ -972,10 +1017,13 @@ export class TabManager {
     return true;
   }
 
-  /** Check whether the tab identified by its webContents ID can go back / forward. */
-  public canNavigateByWebContentsId(wcId: number): { canGoBack: boolean; canGoForward: boolean } {
-    const history = this.historyByWebContentsId(wcId);
-    return { canGoBack: !!history?.canGoBack(), canGoForward: !!history?.canGoForward() };
+  /** Check whether the tab identified by its webContents ID can go back / forward, and whether back closes it. */
+  public canNavigateByWebContentsId(wcId: number): { canGoBack: boolean; canGoForward: boolean; backClosesTab: boolean } {
+    const id = this.findTabIdByWebContentsId(wcId);
+    const tab = id ? this.tabs.get(id) : undefined;
+    const history = this.liveHistory(tab);
+    const backClosesTab = this.backClosesTab(tab);
+    return { canGoBack: backClosesTab || !!history?.canGoBack(), canGoForward: !!history?.canGoForward(), backClosesTab };
   }
 
   private historyByWebContentsId(wcId: number): Electron.NavigationHistory | undefined {
@@ -1021,6 +1069,7 @@ export class TabManager {
         id: t.id,
         url: t.url,
         title: t.title,
+        openerId: t.openerId,
         favicon: t.favicon,
         ...this.sessionHistory(t),
       })),

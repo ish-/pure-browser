@@ -7,7 +7,7 @@
  * icons with badges, then Search Tabs, History, Extensions and Settings. The
  * URL is kept centred between the two button groups whatever their widths.
  *
- * Main pushes { url, loading, canGoBack, canGoForward, color } with update(); color
+ * Main pushes { url, loading, canGoBack, canGoForward, backClosesTab, color } with update(); color
  * (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -197,6 +197,7 @@ const HTML = `<!DOCTYPE html>
     applyColor(/^#[0-9a-f]{6}$/i.test(info.color || '') ? info.color : null);
     showUrl(info.url);
     $('back').disabled = !info.canGoBack;
+    $('back').title = info.backClosesTab ? 'Close Tab and Return to Its Opener (⌘[)' : 'Back (⌘[)';
     $('forward').disabled = !info.canGoForward;
     const reload = $('reload');
     reload.disabled = !info.url;

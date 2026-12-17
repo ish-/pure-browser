@@ -32,6 +32,8 @@ export interface TitleBarInfo {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Back closes the tab and returns to the one that opened it (TabManager.backClosesTab). */
+  backClosesTab: boolean;
   /** The active tab's colour (pageColor.ts), used when the title bar colour is 'page'. */
   pageColor: string | null;
 }
