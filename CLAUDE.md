@@ -89,6 +89,7 @@ Cmd+F opens the `'find'` overlay mode (`FindBar`). Electron's native `findInPage
 - `session.json` holds windows, bounds, tabs with their `navHistory` and `navEntries`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
+- `site-permissions.json` holds remembered permission decisions, `{ origin: { key: 'allow' | 'block' } }` (see Site permissions).
 - `history.db` is managed by `HistoryManager` on better-sqlite3. It uses WAL mode and a unique index on `url`; an upsert bumps `visit_count`, and the table is trimmed to 50,000 rows. On first run it migrates a legacy `history.json` and then deletes it.
 
 ### Settings
@@ -97,6 +98,14 @@ The main process owns `browserSettings`, and the renderer reads and writes it ov
 - DNT/Sec-GPC, third-party cookie stripping and image blocking are `session.defaultSession.webRequest` listeners that `syncWebRequestHandlers` registers only while their setting is on (see Extensions above). A change applies to pages loaded afterwards.
 - A `pageZoom` change is pushed to existing tabs, and a `showWindowControls` change to every open window. `enableJavascript` applies only to tab views created after the change, since it is read in `initTabView`.
 - The defaults exist in two places, `DEFAULT_SETTINGS` in `main.ts` and the defaults object in `src/renderer/components/Settings/Settings.tsx`. Keep them in sync.
+
+### Site permissions (`src/main/sitePermissions.ts`)
+
+Without handlers Electron grants every permission (camera, microphone, location, …) to every page silently and has no prompt UI. `setupSitePermissions` installs both `setPermissionRequestHandler` and `setPermissionCheckHandler` on `session.defaultSession` before any window exists.
+- The policy is three lists in that file: `ALWAYS_ALLOW`, `ASK` (plus `media` → `camera`/`microphone` and `openExternal` → `openExternal:<scheme>`), and everything else blocked. `chrome-extension://` and `devtools://` pages get everything.
+- The prompt is `dialog.showMessageBox` on the tab's window: Allow / Block (Block is the default), "Remember for this site". Prompts run one at a time; identical ones share a result. Decisions are keyed by the top-level origin; a cross-origin iframe asks on behalf of the page.
+- Remembered decisions go to `site-permissions.json`; unremembered ones last until quit. `browser://settings` → Site Permissions lists both (`permissions:*` IPC, `permissions:changed` refreshes the page).
+- The check handler is a boolean: an undecided permission reads as `denied` in `navigator.permissions.query` and `Notification.permission`, while the request still prompts. Keep `fileSystem` allowed in the check handler: once a check handler exists, Electron takes the status of every picked file from it.
 
 ### CSP and security warnings
 

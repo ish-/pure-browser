@@ -7,6 +7,7 @@ import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow } from './extensions';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { setWindowControls, setTitleBarColor, windowControlsSupported, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
+import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -820,6 +821,17 @@ ipcMain.handle('settings:search-url-template', () => {
   return getSearchUrlTemplate();
 });
 
+// Site permissions (camera, microphone, location, …), see sitePermissions.ts
+ipcMain.handle('permissions:list', () => listSitePermissions());
+
+ipcMain.on('permissions:set', (_event, origin: string, key: string, decision: Decision | null) => {
+  setSitePermission(String(origin), String(key), decision);
+});
+
+ipcMain.on('permissions:clear', () => {
+  clearSitePermissions();
+});
+
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
 // Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId).
 
@@ -899,6 +911,18 @@ app.whenReady().then(async () => {
   setupMenu();
   syncWebRequestHandlers();
   setupDownloadHandler();
+  // Before any tab exists: without these handlers Electron grants every permission silently
+  setupSitePermissions({
+    windowFor: (wc) => {
+      for (const [id, manager] of windowManagers) {
+        if (manager.hasTabWebContents(wc.id)) return BrowserWindow.fromId(id) ?? undefined;
+      }
+      return BrowserWindow.fromWebContents(wc) ?? undefined;
+    },
+    onChange: () => {
+      for (const manager of windowManagers.values()) manager.sendToInternalPages('permissions:changed');
+    },
+  });
 
   // Load extensions before any tab exists, so content scripts reach restored tabs
   try {

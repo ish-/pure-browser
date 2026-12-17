@@ -4,8 +4,9 @@ import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 import type { FindOptions, FindResult } from '../main/findInPage';
 import type { TitleBarAction } from '../main/windowControls';
 import type { TabInfo } from '../main/TabManager';
+import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
 
-export type { FindOptions, FindResult, TabInfo };
+export type { FindOptions, FindResult, TabInfo, SitePermissionEntry };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find';
 
 export interface ExtensionInfo {
@@ -94,6 +95,15 @@ contextBridge.exposeInMainWorld('browserAPI', {
   },
   getSearchUrlTemplate: (): Promise<string> => ipcRenderer.invoke('settings:search-url-template'),
 
+  // Site permissions
+  permissionsList: (): Promise<SitePermissionEntry[]> => ipcRenderer.invoke('permissions:list'),
+  permissionsSet: (origin: string, key: string, decision: Decision | null) =>
+    ipcRenderer.send('permissions:set', origin, key, decision),
+  permissionsClear: () => ipcRenderer.send('permissions:clear'),
+  onPermissionsChanged: (callback: () => void) => {
+    ipcRenderer.on('permissions:changed', () => callback());
+  },
+
   // Extensions APIs
   showExtensions: () => ipcRenderer.send('show-extensions'),
   extensionsList: (): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:list'),
@@ -145,6 +155,13 @@ declare global {
       /** A setting changed outside the Settings page, e.g. from the View menu. */
       onSettingChanged: (callback: (key: string, value: any) => void) => void;
       getSearchUrlTemplate: () => Promise<string>;
+      // Site permissions
+      permissionsList: () => Promise<SitePermissionEntry[]>;
+      /** Change a decision (it is then remembered), or forget it with null. */
+      permissionsSet: (origin: string, key: string, decision: Decision | null) => void;
+      permissionsClear: () => void;
+      /** A site decided in a prompt, or another page changed the list. */
+      onPermissionsChanged: (callback: () => void) => void;
       // Extensions
       showExtensions: () => void;
       extensionsList: () => Promise<ExtensionInfo[]>;

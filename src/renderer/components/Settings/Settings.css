@@ -185,3 +185,40 @@
 .Settings__range-value {
   @apply text-xs text-gray-400 ml-2 w-10 text-center;
 }
+
+/* ── Site permissions ── */
+.Settings__perm-intro {
+  @apply text-xs text-gray-400 mb-4 max-w-xl;
+}
+
+.Settings__perm-empty {
+  @apply text-sm text-gray-400 py-3;
+}
+
+.Settings__perm-table {
+  @apply w-full text-sm border-collapse;
+}
+
+.Settings__perm-head {
+  @apply text-left text-xs font-medium text-gray-400 pb-2 border-b border-gray-200;
+}
+
+.Settings__perm-row {
+  @apply border-b border-gray-100 last:border-b-0;
+}
+
+.Settings__perm-site {
+  @apply py-2 pr-4 text-gray-800 font-medium max-w-[16rem] truncate align-middle;
+}
+
+.Settings__perm-cell {
+  @apply py-2 pr-4 text-gray-700 align-middle;
+}
+
+.Settings__perm-tag {
+  @apply ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] uppercase tracking-wide;
+}
+
+.Settings__perm-remove {
+  @apply p-1 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
+}

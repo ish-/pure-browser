@@ -10,7 +10,9 @@ import {
   X,
   Palette,
   RotateCcw,
+  KeyRound,
 } from 'lucide-solid';
+import type { SitePermissionEntry } from '../../../preload/preload-ui';
 import './Settings.css';
 
 /* ────────────────────────────────────────────────────── */
@@ -74,13 +76,14 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
 /*  Helpers                                               */
 /* ────────────────────────────────────────────────────── */
 
-type Section = 'general' | 'appearance' | 'privacy' | 'search' | 'downloads' | 'shortcuts' | 'about';
+type Section = 'general' | 'appearance' | 'privacy' | 'permissions' | 'search' | 'downloads' | 'shortcuts' | 'about';
 
 const NAV_ITEMS: { id: Section; label: string; icon: typeof SettingsIcon }[] = [
   { id: 'general', label: 'General', icon: SettingsIcon },
   { id: 'search', label: 'Search Engine', icon: Search },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'privacy', label: 'Privacy & Security', icon: Shield },
+  { id: 'permissions', label: 'Site Permissions', icon: KeyRound },
   { id: 'downloads', label: 'Downloads', icon: Download },
   { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
   { id: 'about', label: 'About', icon: Info },
@@ -130,6 +133,15 @@ const SHORTCUTS: { action: string; keys: string }[] = [
 export function Settings() {
   const [section, setSection] = createSignal<Section>('general');
   const [settings, setSettings] = createSignal<BrowserSettings>({ ...DEFAULT_SETTINGS });
+  const [permissions, setPermissions] = createSignal<SitePermissionEntry[]>([]);
+
+  async function loadPermissions() {
+    try {
+      setPermissions((await window.browserAPI?.permissionsList?.()) ?? []);
+    } catch (e) {
+      console.warn('[Settings] Failed to load site permissions', e);
+    }
+  }
 
   // Load persisted settings on mount
   onMount(async () => {
@@ -155,6 +167,10 @@ export function Settings() {
     window.browserAPI?.onSettingChanged?.((key, value) => {
       setSettings(prev => ({ ...prev, [key]: value }));
     });
+
+    // Sites decide in prompts while this page is open
+    void loadPermissions();
+    window.browserAPI?.onPermissionsChanged?.(() => void loadPermissions());
   });
 
   /* Persist a key immediately */
@@ -183,6 +199,12 @@ export function Settings() {
 
   function handleChooseDownloadPath() {
     window.browserAPI?.settingsChooseDownloadPath?.();
+  }
+
+  function handleClearPermissions() {
+    if (confirm('Forget all site permissions? Sites will ask again.')) {
+      window.browserAPI?.permissionsClear?.();
+    }
   }
 
   /* ── Render helpers ── */
@@ -383,6 +405,78 @@ export function Settings() {
     </div>
   );
 
+  /** https is the norm: show the scheme only when it is something else. */
+  const siteLabel = (origin: string) => origin.replace(/^https:\/\//, '');
+
+  const PermissionsSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Site Permissions</h3>
+
+      <p class="Settings__perm-intro">
+        Sites ask before they use your camera, microphone, location, notifications and a few other features.
+        Your answers are listed here. Forget one and the site asks again.
+      </p>
+
+      <Show
+        when={permissions().length > 0}
+        fallback={<p class="Settings__perm-empty">No site has asked yet.</p>}
+      >
+        <table class="Settings__perm-table">
+          <thead>
+            <tr>
+              <th class="Settings__perm-head">Site</th>
+              <th class="Settings__perm-head">Permission</th>
+              <th class="Settings__perm-head">Access</th>
+              <th class="Settings__perm-head" />
+            </tr>
+          </thead>
+          <tbody>
+            <For each={permissions()}>
+              {(p, i) => (
+                <tr class="Settings__perm-row">
+                  <td class="Settings__perm-site" title={p.origin}>
+                    {i() === 0 || permissions()[i() - 1].origin !== p.origin ? siteLabel(p.origin) : ''}
+                  </td>
+                  <td class="Settings__perm-cell">
+                    {p.title}
+                    <Show when={!p.remembered}>
+                      <span class="Settings__perm-tag" title="Decided with “Remember” unchecked">until quit</span>
+                    </Show>
+                  </td>
+                  <td class="Settings__perm-cell">
+                    <select
+                      class="Settings__select"
+                      value={p.decision}
+                      onChange={e => window.browserAPI?.permissionsSet?.(p.origin, p.key, e.currentTarget.value as 'allow' | 'block')}
+                    >
+                      <option value="allow">Allow</option>
+                      <option value="block">Block</option>
+                    </select>
+                  </td>
+                  <td class="Settings__perm-cell">
+                    <div
+                      class="Settings__perm-remove"
+                      title="Forget: the site asks again"
+                      onClick={() => window.browserAPI?.permissionsSet?.(p.origin, p.key, null)}
+                    >
+                      <X size={14} />
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </For>
+          </tbody>
+        </table>
+
+        <div class="mt-4">
+          <button class="Settings__btn Settings__btn--ghost" onClick={handleClearPermissions}>
+            Forget all…
+          </button>
+        </div>
+      </Show>
+    </div>
+  );
+
   const DownloadsSection = () => (
     <div class="Settings__section">
       <h3 class="Settings__section-title">Downloads</h3>
@@ -486,6 +580,7 @@ export function Settings() {
           <Show when={section() === 'search'}><SearchSection /></Show>
           <Show when={section() === 'appearance'}><AppearanceSection /></Show>
           <Show when={section() === 'privacy'}><PrivacySection /></Show>
+          <Show when={section() === 'permissions'}><PermissionsSection /></Show>
           <Show when={section() === 'downloads'}><DownloadsSection /></Show>
           <Show when={section() === 'shortcuts'}><ShortcutsSection /></Show>
           <Show when={section() === 'about'}><AboutSection /></Show>
