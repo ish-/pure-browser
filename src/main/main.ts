@@ -77,6 +77,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   enableJavascript: true,
   enableImages: true,
   enableWebGL: true,
+  hiddenRecommendations: [], // extension IDs whose card the user hid on browser://home (Recommendations.tsx)
 };
 
 function loadSettings(): Record<string, any> {
@@ -666,6 +667,10 @@ function applySetting(key: string, value: any) {
   if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+  }
+  // Hidden on browser://home, shown again from browser://settings: each page follows the other
+  if (key === 'hiddenRecommendations') {
+    for (const manager of windowManagers.values()) manager.sendToInternalPages('settings:changed', key, value);
   }
 }
 

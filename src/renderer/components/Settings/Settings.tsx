@@ -50,6 +50,9 @@ export interface BrowserSettings {
   enableJavascript: boolean;
   enableImages: boolean;
   enableWebGL: boolean;
+
+  // Home
+  hiddenRecommendations: string[]; // extension IDs whose card is hidden on browser://home
 }
 
 export const DEFAULT_SETTINGS: BrowserSettings = {
@@ -70,6 +73,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   enableJavascript: true,
   enableImages: true,
   enableWebGL: true,
+  hiddenRecommendations: [],
 };
 
 /* ────────────────────────────────────────────────────── */
@@ -254,6 +258,17 @@ export function Settings() {
       <Row label="Switch to new tabs immediately" desc="Focus new tabs when they are opened">
         <Toggle value={settings().switchToNewTab} onChange={v => update('switchToNewTab', v)} />
       </Row>
+
+      <Show when={settings().hiddenRecommendations.length > 0}>
+        <Row
+          label="Hidden recommendations"
+          desc={`${settings().hiddenRecommendations.length} recommended extension${settings().hiddenRecommendations.length === 1 ? '' : 's'} hidden on the home page`}
+        >
+          <button class="Settings__btn Settings__btn--primary" onClick={() => update('hiddenRecommendations', [])}>
+            Show again
+          </button>
+        </Row>
+      </Show>
 
       <div class="mt-6">
         <button class="Settings__btn Settings__btn--ghost" onClick={handleResetSettings}>

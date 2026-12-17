@@ -1,5 +1,6 @@
 import { Component } from 'solid-js';
 import { Hotkeys } from '../Hotkeys/Hotkeys';
+import { Recommendations } from '../Recommendations/Recommendations';
 
 export const Home: Component = () => {
   return (
@@ -14,6 +15,7 @@ export const Home: Component = () => {
                 A Minimalist Experience
             </p>
         </div>
+        <Recommendations />
         <Hotkeys />
       </div>
     </div>

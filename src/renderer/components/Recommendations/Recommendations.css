@@ -1,0 +1,73 @@
+/* Recommended extensions on browser://home – same muted palette as the cheat sheet (Hotkeys.css) */
+
+.Recommendations {
+  @apply flex flex-col gap-2.5 w-full max-w-5xl px-8;
+}
+
+.Recommendations__title {
+  @apply text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400;
+}
+
+.Recommendations__list {
+  @apply grid gap-3;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.Recommendations__card {
+  @apply flex items-center gap-3.5 px-4 py-3 rounded-xl border border-slate-300/60 bg-white/50;
+}
+
+.Recommendations__icon {
+  @apply flex items-center justify-center w-9 h-9 shrink-0 rounded-lg bg-slate-200/70 text-slate-500;
+}
+
+.Recommendations__main {
+  @apply flex-1 min-w-0;
+}
+
+.Recommendations__name {
+  @apply flex items-baseline gap-2 text-[13px] font-medium text-slate-700;
+}
+
+.Recommendations__topic {
+  @apply text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400;
+}
+
+.Recommendations__description {
+  @apply text-[12px] leading-5 text-slate-500;
+}
+
+.Recommendations__btn {
+  @apply shrink-0 px-3 h-7 rounded-md border border-slate-300/80 bg-white/80 text-[12px] font-medium text-slate-600 transition-colors;
+  box-shadow: 0 1px 0 rgb(15 23 42 / 0.06);
+}
+
+.Recommendations__btn:hover:not(:disabled) {
+  @apply bg-white text-slate-800 border-slate-400/70;
+}
+
+.Recommendations__btn:disabled {
+  @apply opacity-50;
+}
+
+.Recommendations__installed {
+  @apply shrink-0 inline-flex items-center gap-1 px-2 h-7 rounded-md text-[12px] text-slate-400 transition-colors;
+}
+
+.Recommendations__installed:hover {
+  @apply text-slate-600;
+}
+
+/* Barely there until the card is hovered or the button focused */
+.Recommendations__hide {
+  @apply shrink-0 -mr-1.5 flex items-center justify-center w-6 h-6 rounded-md text-slate-300 transition-colors;
+}
+
+.Recommendations__card:hover .Recommendations__hide,
+.Recommendations__hide:focus-visible {
+  @apply text-slate-400;
+}
+
+.Recommendations__hide:hover {
+  @apply bg-slate-200/70 text-slate-600;
+}
