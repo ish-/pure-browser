@@ -174,6 +174,12 @@ ipcRenderer.on('tasks:measure', async (_event, id: number) => {
   ipcRenderer.send('tasks:measured', id, { pid: process.pid, footprintKb: memory?.private, jsAllocatedKb: heap.totalHeapSize, jsUsedKb: heap.usedHeapSize });
 });
 
+// A browser:// page tells main when it has drawn a frame after its tab was shown, as preload-tab
+// does for web pages (TabManager.pendingShow). Only tabs get 'tab:shown'.
+ipcRenderer.on('tab:shown', () => {
+  requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send('tab:frame')));
+});
+
 // Add TypeScript definition for window
 declare global {
   interface Window {

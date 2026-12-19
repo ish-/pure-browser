@@ -50,6 +50,8 @@ export interface TabData {
    * tab): initTabView shows it instead of loading `url`, which keeps `window.opener`. Cleared there.
    */
   adopt?: Electron.WebContents;
+  /** Referrer and form data for the first load of `url` (a link opened in the background). Cleared in initTabView. */
+  load?: Electron.LoadURLOptions;
 }
 
 /** What the tab switcher gets for each tab (`update-tabs`). */
@@ -106,6 +108,12 @@ const isDev = process.env.NODE_ENV !== 'production';
  */
 const NEW_TAB_MAX_WAIT_MS = 5000;
 
+/**
+ * A hidden tab switched to waits under the tab in front until its page draws a frame (preload's
+ * 'tab:frame'), but no longer than this (see TabManager.pendingShow).
+ */
+const HIDDEN_TAB_MAX_WAIT_MS = 250;
+
 /** A number setting, clamped to its range; `def` when unset or not a number. */
 function numberSetting(v: unknown, min: number, max: number, def: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
@@ -140,11 +148,15 @@ export class TabManager {
   /** Tab pages that have painted content (preload-tab's first-contentful-paint) or finished loading. */
   private painted = new WeakSet<Electron.WebContents>();
   /**
-   * A new tab whose page has not painted yet. It is already the active tab, but its view waits
-   * under the tab that was in front (`coverId`), which stays dimmed (pageLoadDim.ts) until the new
-   * page paints or NEW_TAB_MAX_WAIT_MS passes.
+   * A tab switched to that has nothing to show yet. It is already the active tab, but its view waits
+   * under the tab that was in front (`coverId`). A new page that has not painted waits, with the
+   * tab in front dimmed (pageLoadDim.ts), until it paints or NEW_TAB_MAX_WAIT_MS passes; a page
+   * that was hidden (syncTabVisibility), undimmed, until it draws a frame or HIDDEN_TAB_MAX_WAIT_MS
+   * passes, as a page loaded in the background has drawn nothing yet.
    */
-  private pendingShow: { tabId: string; coverId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  private pendingShow: { tabId: string; coverId: string; dimmed: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Calls waiting for a page's next frame (whenFramed). */
+  private frameWaiters = new Map<Electron.WebContents, Array<() => void>>();
   /** The page blurred behind the open overlay (syncOverlayBlur). */
   private overlayBlurred: Electron.WebContents | null = null;
   /** The page whose sign-in prompt the overlay shows (UiMode 'auth', httpAuth.ts). */
@@ -321,9 +333,22 @@ export class TabManager {
       // them, so `window.opener`, postMessage and the popup's window.close() keep working (sign-in
       // and payment popups need them). A popup's window.close() destroys its webContents, and the
       // tab closes with it (the 'destroyed' handler below).
-      view.webContents.setWindowOpenHandler(({ url, disposition }) => {
+      view.webContents.setWindowOpenHandler(({ url, disposition, referrer, postBody }) => {
         if (this.isInternalUrl(url)) {
           this.openTab(url, true, id);
+          return { action: 'deny' };
+        }
+        // ⌘-click or middle-click on a link: a background tab, which Chromium gives no opener. Its
+        // page loads in a view of our own: one Chromium created never reads hidden, whatever its
+        // view does (syncTabVisibility). A window.open() made with ⌘ held loses its opener here.
+        if (disposition === 'background-tab') {
+          this.openTabInBackground(url, id, {
+            httpReferrer: referrer,
+            ...(postBody ? {
+              postData: postBody.data,
+              extraHeaders: `Content-Type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ''}`,
+            } : {}),
+          });
           return { action: 'deny' };
         }
         return {
@@ -337,9 +362,7 @@ export class TabManager {
             // Electron passes the new webContents in `options`, though its types leave it out.
             const adopt = (options as { webContents?: Electron.WebContents }).webContents;
             if (!adopt) throw new Error('pure-browser: window.open without a webContents');
-            const newId = disposition === 'background-tab'
-              ? this.openTabInBackground(url, id, adopt)
-              : this.openTab(url, true, id, adopt);
+            const newId = this.openTab(url, true, id, adopt);
             return this.tabs.get(newId)?.view?.webContents ?? adopt;
           },
         };
@@ -457,7 +480,8 @@ export class TabManager {
         view.webContents.navigationHistory.restore({ entries, index: nh.currentIndex }).catch(() => {});
         tab.savedEntries = undefined;
       } else {
-        view.webContents.loadURL(tab.url);
+        view.webContents.loadURL(tab.url, tab.load);
+        tab.load = undefined;
       }
     } else {
       // ── Internal browser:// page ──
@@ -481,6 +505,8 @@ export class TabManager {
     tab.view = view;
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
+    // Hidden unless it is the tab in front: a background tab's page loads, but draws nothing.
+    this.syncTabVisibility();
     trackTab(view.webContents, this.mainWindow);
   }
 
@@ -534,11 +560,11 @@ export class TabManager {
    * Always inserts after the current tab in open order.
    * Inserts at position 1 in switch history (behind current).
    */
-  public openTabInBackground(url: string, openerId?: string, adopt?: Electron.WebContents): string {
-    const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
+  public openTabInBackground(url: string, openerId?: string, load?: Electron.LoadURLOptions): string {
+    const finalUrl = url.includes('://') ? url : `https://${url}`;
     const id = `tab-${this.tabCounter++}`;
 
-    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
+    this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, load });
     
     // Add to open list right after current tab
     if (this.activeTabId) {
@@ -574,10 +600,8 @@ export class TabManager {
    */
   private keepFrontOnTop() {
     const front = this.frontTabId() ? this.tabs.get(this.frontTabId()!)?.view : undefined;
-    if (front) {
-      try { this.mainWindow.contentView.removeChildView(front); } catch(e) {}
-      this.mainWindow.contentView.addChildView(front);
-    }
+    // Adding a child again only reorders it; removing it first would hide its page for a moment.
+    if (front) this.mainWindow.contentView.addChildView(front);
     this.activeWebContents()?.focus();
   }
 
@@ -871,8 +895,10 @@ export class TabManager {
       targetTab.view.webContents.reload();
     }
 
-    // A web page that has not painted yet waits under the tab in front, which dims (pendingShow).
+    // A web page that has not painted yet waits under the tab in front, which dims; one that was
+    // hidden waits there for its first frame (pendingShow).
     const cover = this.coverFor(targetTab, this.frontTabId());
+    const under = cover ? undefined : this.revealUnder(targetTab, this.frontTabId());
     this.endPendingShow(false, cover?.id);
 
     this.activeTabId = id;
@@ -882,18 +908,20 @@ export class TabManager {
     this.switchHistory = [id, ...this.switchHistory.filter(tid => tid !== id)];
     this.recordLocation();
 
-    // Push Target Tab to top of stack, or just under the tab it waits under
+    // Push Target Tab to top of stack, or just under the tab it waits under. Adding a child again
+    // only reorders it; removing it first would hide its page for a moment.
     const content = this.mainWindow.contentView;
-    try {
-        content.removeChildView(targetTab.view!);
-    } catch(e) {}
     if (cover) {
-      content.addChildView(targetTab.view!, content.children.indexOf(cover.view!));
+      this.placeUnder(targetTab.view!, cover.view!);
       dimPage(cover.view!.webContents, 'cover', this.pageLoadDim());
-      this.pendingShow = { tabId: id, coverId: cover.id, timer: setTimeout(() => this.endPendingShow(true), NEW_TAB_MAX_WAIT_MS) };
+      this.pendingShow = { tabId: id, coverId: cover.id, dimmed: true, timer: setTimeout(() => this.endPendingShow(true), NEW_TAB_MAX_WAIT_MS) };
+    } else if (under) {
+      this.placeUnder(targetTab.view!, under.view!);
+      this.pendingShow = { tabId: id, coverId: under.id, dimmed: false, timer: setTimeout(() => this.endPendingShow(true), HIDDEN_TAB_MAX_WAIT_MS) };
     } else {
       content.addChildView(targetTab.view!);
     }
+    this.syncTabVisibility();
 
     // Ensure bounds are correct after re-adding
     targetTab.view!.setBounds(this.viewBounds());
@@ -977,6 +1005,72 @@ export class TabManager {
     return this.mainWindow.contentView.children.includes(front!.view!) ? front : undefined;
   }
 
+  /**
+   * The tab `target` should wait under until it draws a frame: the one in front, while `target`'s
+   * view is hidden (syncTabVisibility) and its page has painted before. Shown at once, a page
+   * loaded in the background would show blank until its first frame.
+   */
+  private revealUnder(target: TabData, frontId: string | null): TabData | undefined {
+    if (!frontId || frontId === target.id || !target.view || target.view.getVisible()) return undefined;
+    const wc = target.view.webContents;
+    if (!wc || wc.isDestroyed() || wc.isCrashed() || !this.painted.has(wc)) return undefined;
+    const front = this.tabs.get(frontId);
+    const frontWc = front?.view?.webContents;
+    if (!frontWc || frontWc.isDestroyed() || frontWc.isCrashed() || !front!.view!.getVisible()) return undefined;
+    return this.mainWindow.contentView.children.includes(front!.view!) ? front : undefined;
+  }
+
+  /**
+   * Put `view` just under `above`, a child of the window. Adding a child again only reorders it,
+   * to that index of the resulting list; removing it first would hide its page for a moment.
+   */
+  private placeUnder(view: WebContentsView, above: WebContentsView) {
+    const content = this.mainWindow.contentView;
+    content.addChildView(view, content.children.filter(v => v !== view).indexOf(above));
+  }
+
+  /**
+   * Only the tab in front, a tab waiting under it (pendingShow) and tabs shared with an agent
+   * render. Every other tab view is hidden, so its page reads `hidden`, draws no frames and runs
+   * throttled timers, as a background tab does in Chrome; to Chromium a view covered by another
+   * is still visible. An agent's tab keeps rendering: CDP's screenshot and mouse input wait
+   * forever on a hidden page.
+   */
+  private syncTabVisibility() {
+    const shown = new Set([this.frontTabId(), this.pendingShow?.tabId]);
+    for (const [id, tab] of this.tabs) {
+      const view = tab.view;
+      const wc = view?.webContents;
+      if (!view || !wc || wc.isDestroyed()) continue;
+      const visible = shown.has(id) || agentTabState(wc) !== undefined;
+      if (view.getVisible() !== visible) view.setVisible(visible);
+    }
+  }
+
+  /** The tab's page drew a frame after it was shown (preload's 'tab:frame'): a hidden tab waiting for that comes to the front. */
+  public tabFramed(wc: Electron.WebContents) {
+    const waiters = this.frameWaiters.get(wc);
+    this.frameWaiters.delete(wc);
+    for (const resolve of waiters ?? []) resolve();
+    const pending = this.pendingShow;
+    if (pending && !pending.dimmed && this.tabs.get(pending.tabId)?.view?.webContents === wc) this.endPendingShow(true);
+  }
+
+  /** Resolves when the page draws its next frame after being shown, or after `maxMs`. */
+  private whenFramed(wc: Electron.WebContents, maxMs: number): Promise<void> {
+    return new Promise(resolve => {
+      const waiters = this.frameWaiters.get(wc) ?? [];
+      waiters.push(resolve);
+      this.frameWaiters.set(wc, waiters);
+      setTimeout(() => {
+        const left = this.frameWaiters.get(wc)?.filter(w => w !== resolve);
+        if (left?.length) this.frameWaiters.set(wc, left);
+        else this.frameWaiters.delete(wc);
+        resolve();
+      }, maxMs);
+    });
+  }
+
   /** The tab's page painted content (preload-tab) or finished loading: a new tab waiting for that comes to the front. */
   public tabPainted(wc: Electron.WebContents) {
     this.painted.add(wc);
@@ -995,14 +1089,13 @@ export class TabManager {
     this.pendingShow = null;
     clearTimeout(pending.timer);
     const coverWc = this.tabs.get(pending.coverId)?.view?.webContents;
-    if (coverWc && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');
+    if (coverWc && pending.dimmed && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');
     const view = this.tabs.get(pending.tabId)?.view;
     if (!raise || !view || this.mainWindow.isDestroyed()) return;
     const content = this.mainWindow.contentView;
-    try { content.removeChildView(view); } catch(e) {}
-    const ui = content.children.indexOf(this.uiView);
-    if (ui >= 0) content.addChildView(view, ui);
+    if (content.children.includes(this.uiView)) this.placeUnder(view, this.uiView);
     else content.addChildView(view);
+    this.syncTabVisibility();
     this.syncOverlayBlur();
   }
 
@@ -1062,9 +1155,12 @@ export class TabManager {
       // The active tab may have lost the opener its back button returns to.
       if (reparented) this.updateTitleBar();
     } else if (this.switchHistory.length > 0) {
-      // Switch to previous tab in MRU history
+      // Switch to previous tab in MRU history. One that was hidden has drawn nothing yet: the
+      // closing page starts to fade once it has (whenFramed).
+      const next = this.tabs.get(this.switchHistory[0])?.view;
+      const nextWc = next && !next.getVisible() ? next.webContents : undefined;
       this.switchToTab(this.switchHistory[0], keepUi);
-      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading);
+      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
       if (keepUi) this.broadcastTabsUpdate();
     } else {
       // No tabs left
@@ -1478,8 +1574,9 @@ export class TabManager {
     return tabs;
   }
 
-  /** Sharing changed: redraw the title bar's agent mark and the switcher's. */
+  /** Sharing changed: redraw the title bar's agent mark and the switcher's; a shared tab renders (syncTabVisibility). */
   public refreshAgentState() {
+    this.syncTabVisibility();
     this.updateTitleBar();
     this.broadcastTabsUpdate();
   }

@@ -18,6 +18,14 @@ new PerformanceObserver((list, observer) => {
   ipcRenderer.send('tab:first-paint');
 }).observe({ type: 'paint', buffered: true });
 
+// Tells main when the page has drawn a frame after its tab was shown ('tab:shown'): a tab that was
+// hidden waits under the tab in front until then (TabManager.pendingShow). By the second animation
+// frame the first one is drawn. Not on `visibilitychange`: in a page hidden for a while it can come
+// a second late. Nothing reaches the page. Same in preload-ui, for browser:// pages.
+ipcRenderer.on('tab:shown', () => {
+  requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send('tab:frame')));
+});
+
 // Task manager (src/main/tasks.ts): this process's footprint and V8 heap, which only it can ask for.
 // Nothing reaches the page. Same handler in preload-ui and preload-extension-compat: preloads cannot share a chunk.
 ipcRenderer.on('tasks:measure', async (_event, id: number) => {

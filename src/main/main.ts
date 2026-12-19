@@ -903,6 +903,17 @@ ipcMain.on('tab:in-front', (event) => {
   event.returnValue = inFront;
 });
 
+// A tab's page drew a frame after its tab was shown (preload-tab, preload-ui): a hidden tab
+// waiting under the tab in front comes to the front (TabManager.pendingShow).
+ipcMain.on('tab:frame', (event) => {
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(event.sender.id)) {
+      manager.tabFramed(event.sender);
+      break;
+    }
+  }
+});
+
 // Asked by the gesture preload once per horizontal gesture: whether the tab can go back / forward,
 // whether macOS allows two-finger swipe navigation, and how long ago the last swipe navigated.
 ipcMain.handle('nav-can-navigate', (event) => {

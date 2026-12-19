@@ -81,8 +81,11 @@ ${background ? `:root::after { background: ${background} !important; }` : ''}
 `;
 }
 
-/** Put the view on top of the other children of `parent`, fade it out, then remove it and close its page. */
-export function fadeOutAndClose(parent: View, view: WebContentsView) {
+/**
+ * Put the view on top of the other children of `parent`, fade it out, then remove it and close its
+ * page. With `ready`, the fade starts once it resolves: the page under it has something to show.
+ */
+export function fadeOutAndClose(parent: View, view: WebContentsView, ready?: Promise<void>) {
   const wc = view.webContents;
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -109,10 +112,15 @@ export function fadeOutAndClose(parent: View, view: WebContentsView) {
     view.setBackgroundColor('#00000000');
     await wc.insertCSS(FADE_CSS, { cssOrigin: 'user' });
   };
-  timer = setTimeout(end, PREPARE_TIMEOUT_MS);
-  prepare().then(() => {
+  const start = () => {
     if (ended) return;
-    clearTimeout(timer);
-    timer = setTimeout(end, FADE_MS + END_MARGIN_MS);
-  }, end);
+    timer = setTimeout(end, PREPARE_TIMEOUT_MS);
+    prepare().then(() => {
+      if (ended) return;
+      clearTimeout(timer);
+      timer = setTimeout(end, FADE_MS + END_MARGIN_MS);
+    }, end);
+  };
+  if (ready) ready.then(start, start);
+  else start();
 }
