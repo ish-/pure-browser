@@ -74,7 +74,7 @@ export const COMMANDS = {
   // Chrome's keys: ⌥⌘J on macOS, Ctrl+Shift+J elsewhere
   'view.console': { title: 'JavaScript Console', category: 'View', accelerator: { mac: 'Cmd+Alt+J', other: 'Ctrl+Shift+J' } },
   'view.windowControls': {
-    title: 'Show Window Controls',
+    title: 'Show Title Bar',
     category: 'View',
     accelerator: 'CmdOrCtrl+Shift+B',
     setting: 'showWindowControls',

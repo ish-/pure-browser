@@ -205,7 +205,7 @@ const SHORTCUTS: { action: string; keys: string }[] = [
   { action: 'Zoom out', keys: `${mod} −` },
   { action: 'Reset zoom', keys: `${mod} 0` },
   { action: 'Toggle full screen', keys: isMac ? 'Ctrl ⌘ F' : 'F11' },
-  { action: 'Show / hide window controls', keys: `${mod} ⇧ B` },
+  { action: 'Show / hide the title bar', keys: `${mod} ⇧ B` },
   { action: 'New window', keys: `${mod} N` },
   ...(isMac ? [] : [{ action: 'Close window', keys: 'Ctrl ⇧ W' }]),
   { action: 'Developer tools', keys: `${mod} ⌥ I` },
@@ -436,7 +436,7 @@ export function Settings() {
         </div>
       </Row>
 
-      <Row label="Show window controls" desc={`Title bar with the window and navigation buttons, the page URL, extension icons and panel buttons; drag it to move the window. Toggle with ${mod} ⇧ B`}>
+      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Toggle with ${mod} ⇧ B`}>
         <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
       </Row>
 

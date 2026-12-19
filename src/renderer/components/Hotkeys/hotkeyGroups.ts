@@ -65,7 +65,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: ['CmdOrCtrl+Plus', 'CmdOrCtrl+-'], label: 'Zoom in / out' },
       { keys: ['CmdOrCtrl+0'], label: 'Actual size' },
       { keys: [isMac ? 'Ctrl+Cmd+F' : 'F11'], label: 'Full screen' },
-      { keys: keysOf('view.windowControls'), label: 'Window controls' },
+      { keys: keysOf('view.windowControls'), label: 'Title bar' },
       { keys: keysOf('view.devTools'), label: 'Developer tools' },
       { keys: keysOf('view.console'), label: 'JavaScript console' },
     ],
