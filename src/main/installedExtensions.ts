@@ -1,7 +1,7 @@
 import { app, nativeImage, session, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { uninstallExtension, updateExtensions } from 'electron-chrome-web-store';
+import { uninstallExtension } from 'electron-chrome-web-store';
 import { closeExtensionPopup } from './extensionPopup';
 import { extensionShortcuts, type ExtensionShortcut } from './extensionCommands';
 import { localizer, readJson } from './extensionLocale';
@@ -10,7 +10,8 @@ export type { ExtensionShortcut };
 
 /**
  * Installed extensions as browser://extensions shows them (the page is
- * src/renderer/components/ExtensionsPage): details, on/off, uninstall, update check.
+ * src/renderer/components/ExtensionsPage): details, on/off, uninstall. Updates are
+ * extensionUpdates.ts.
  *
  * Electron has no "disabled" state: an extension is loaded or it is not. Turning one
  * off unloads it and moves its folder from userData/Extensions, which
@@ -43,13 +44,6 @@ export interface ExtensionDetails {
   path: string;
 }
 
-export interface ExtensionUpdate {
-  id: string;
-  name: string;
-  from: string;
-  to: string;
-}
-
 /** The manifest fields read here. */
 interface Manifest {
   name?: string;
@@ -76,7 +70,7 @@ const ICON_SIZE = 96;
 
 export const isExtensionId = (value: unknown): value is string => typeof value === 'string' && EXTENSION_ID.test(value);
 
-const extensionsDir = () => path.join(app.getPath('userData'), 'Extensions');
+export const extensionsDir = () => path.join(app.getPath('userData'), 'Extensions');
 const disabledDir = () => path.join(app.getPath('userData'), 'Disabled Extensions');
 
 /** Extensions being turned on or off right now. */
@@ -108,7 +102,7 @@ export function watchInstalledExtensions(onChange: () => void) {
 
 /* ────── Reading ────── */
 
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
   const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
   const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -226,7 +220,8 @@ export function extensionOptionsUrl(id: string): string | undefined {
 
 /* ────── Changing ────── */
 
-async function loadAndStart(dir: string) {
+/** Load an extension's folder and start its MV3 worker. */
+export async function loadAndStart(dir: string) {
   const ses = session.defaultSession;
   const ext = await ses.extensions.loadExtension(dir);
   // As electron-chrome-web-store's loader does at startup: an MV3 worker does not start by itself.
@@ -293,13 +288,17 @@ export async function uninstallInstalledExtension(id: string): Promise<void> {
   }
 }
 
-/** Check the Web Store now and install what is newer; returns what changed. Extensions that are off are skipped. */
-export async function updateInstalledExtensions(): Promise<ExtensionUpdate[]> {
-  const ses = session.defaultSession;
-  const before = new Map(ses.extensions.getAllExtensions().map((e) => [e.id, e.version]));
-  await updateExtensions(ses);
-  return ses.extensions
-    .getAllExtensions()
-    .filter((e) => before.has(e.id) && before.get(e.id) !== e.version)
-    .map((e) => ({ id: e.id, name: e.name, from: before.get(e.id)!, to: e.version }));
+/**
+ * Run `task` with `id` marked busy, so it is not turned on or off meanwhile (extensionUpdates.ts
+ * swaps its folder). Throws if the extension is being changed already.
+ */
+export async function withExtensionLock<T>(id: string, task: () => Promise<T>): Promise<T> {
+  if (busy.has(id)) throw new Error('The extension is being changed, try again');
+  busy.add(id);
+  try {
+    return await task();
+  } finally {
+    busy.delete(id);
+    changed();
+  }
 }

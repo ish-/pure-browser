@@ -48,6 +48,7 @@ export interface BrowserSettings {
   doNotTrack: boolean;
   blockThirdPartyCookies: boolean;
   clearDataOnExit: boolean;
+  extensionsMinimumReleaseAge: number; // days, 0 – 365: how long Auto-update waits (src/main/extensionUpdates.ts)
 
   // Downloads
   downloadPath: string;
@@ -87,6 +88,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   doNotTrack: false,
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
+  extensionsMinimumReleaseAge: 10,
   downloadPath: '',
   askBeforeDownload: true,
   switchToNewTab: true,
@@ -550,6 +552,27 @@ export function Settings() {
 
       <Row label="Clear data on exit" desc="Automatically clear history, cookies and cache when quitting">
         <Toggle value={settings().clearDataOnExit} onChange={v => update('clearDataOnExit', v)} />
+      </Row>
+
+      <Row
+        label="Extension updates wait"
+        desc="Updates are only offered on browser://extensions. An extension with Auto-update on installs a new version once the Web Store has offered it this long with no newer one, unless it asks for more permissions"
+      >
+        <div class="flex items-center">
+          <input
+            class="Settings__input Settings__input--days"
+            type="number"
+            min="0"
+            max="365"
+            value={settings().extensionsMinimumReleaseAge}
+            onChange={e => {
+              const days = Math.min(365, Math.max(0, Math.round(Number(e.currentTarget.value) || 0)));
+              e.currentTarget.value = String(days);
+              update('extensionsMinimumReleaseAge', days);
+            }}
+          />
+          <span class="Settings__range-value">days</span>
+        </div>
       </Row>
 
       <div class="Settings__section mt-6">

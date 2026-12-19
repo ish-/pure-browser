@@ -1,12 +1,14 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { Check, ChevronDown, Copy, Puzzle, RefreshCw, Search, Store, X } from 'lucide-solid';
-import type { ExtensionDetails, ExtensionUpdate } from '../../../preload/preload-ui';
+import type { ExtensionDetails, ExtensionUpdatesState } from '../../../preload/preload-ui';
 import './ExtensionsPage.css';
 
 /*
  * browser://extensions: every installed extension, on or off, with its details,
- * options page, removal and an update check. Main side: src/main/installedExtensions.ts.
+ * options page, removal and its offered update. Main side: src/main/installedExtensions.ts,
+ * updates src/main/extensionUpdates.ts (offered here, installed by themselves only with
+ * Auto-update on and after the wait set in browser://settings).
  * The Cmd+Shift+E overlay (../Extensions) runs their actions; this page manages them.
  */
 
@@ -29,8 +31,26 @@ function errorText(err: unknown): string {
 type UpdateStatus =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'done'; updates: ExtensionUpdate[] }
+  | { kind: 'done'; available: number }
   | { kind: 'error'; message: string };
+
+type ExtensionUpdateEntry = ExtensionUpdatesState['extensions'][string];
+
+const formatDay = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Google's verdicts from the update check, worst first. */
+function flagText(flags: ExtensionUpdateEntry['flags'] | undefined): string {
+  if (!flags) return '';
+  return [
+    flags.malware && 'Google marked this extension as malware',
+    flags.policyViolation && 'Google found it breaks Chrome Web Store policy',
+    flags.potentiallyUnwanted && 'Google marked it as potentially unwanted',
+    flags.notInStore && 'No longer in the Chrome Web Store',
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
 
 export function ExtensionsPage() {
   // Reconciled by id, so a card keeps its state (details open, errors) across refreshes
@@ -40,11 +60,14 @@ export function ExtensionsPage() {
   const [loaded, setLoaded] = createSignal(false);
   const [query, setQuery] = createSignal('');
   const [update, setUpdate] = createSignal<UpdateStatus>({ kind: 'idle' });
+  const [updates, setUpdates] = createSignal<ExtensionUpdatesState | null>(null);
   let searchInput: HTMLInputElement | undefined;
 
   async function refresh() {
     try {
-      setExtensions(await window.browserAPI.extensionsInstalled());
+      const [list, state] = await Promise.all([window.browserAPI.extensionsInstalled(), window.browserAPI.extensionsUpdates()]);
+      setExtensions(list);
+      setUpdates(state);
     } catch (err) {
       console.warn('[ExtensionsPage] Failed to load the list', err);
     } finally {
@@ -71,11 +94,20 @@ export function ExtensionsPage() {
   async function checkForUpdates() {
     setUpdate({ kind: 'checking' });
     try {
-      setUpdate({ kind: 'done', updates: await window.browserAPI.extensionsUpdate() });
+      const state = await window.browserAPI.extensionsCheckUpdates();
+      setUpdates(state);
+      const available = Object.values(state.extensions).filter((e) => e.update).length;
+      setUpdate(state.lastError ? { kind: 'error', message: state.lastError } : { kind: 'done', available });
     } catch (err) {
       setUpdate({ kind: 'error', message: errorText(err) });
     }
   }
+
+  const checking = () => update().kind === 'checking' || updates()?.checking === true;
+  const lastCheckTitle = () => {
+    const at = updates()?.lastCheck;
+    return at ? ` Last checked ${new Date(at).toLocaleString()}.` : '';
+  };
 
   const updateText = () => {
     const status = update();
@@ -87,9 +119,7 @@ export function ExtensionsPage() {
       case 'error':
         return `Update check failed: ${status.message}`;
       case 'done':
-        return status.updates.length === 0
-          ? 'No updates found'
-          : `Updated ${status.updates.map((u) => `${u.name} to ${u.to}`).join(', ')}`;
+        return status.available === 0 ? 'No updates found' : `${plural(status.available, 'update')} available`;
     }
   };
 
@@ -116,11 +146,11 @@ export function ExtensionsPage() {
         </div>
         <button
           class="ExtensionsPage__header-btn"
-          disabled={update().kind === 'checking' || !extensions().some((e) => e.enabled)}
-          title="Check the Chrome Web Store for newer versions of the extensions that are on"
+          disabled={checking() || !extensions().some((e) => e.enabled)}
+          title={`Ask the Chrome Web Store for newer versions of the extensions that are on. Updates are offered here, not installed by themselves.${lastCheckTitle()}`}
           onClick={checkForUpdates}
         >
-          <RefreshCw size={14} class={update().kind === 'checking' ? 'ExtensionsPage__spin' : ''} />
+          <RefreshCw size={14} class={checking() ? 'ExtensionsPage__spin' : ''} />
           Check for updates
         </button>
         <button class="ExtensionsPage__header-btn" onClick={() => window.browserAPI.openUrl(CHROME_WEB_STORE_URL)}>
@@ -152,7 +182,17 @@ export function ExtensionsPage() {
               </Show>
             }
           >
-            <For each={visible()}>{(ext) => <ExtensionCard ext={ext} onList={setExtensions} />}</For>
+            <For each={visible()}>
+              {(ext) => (
+                <ExtensionCard
+                  ext={ext}
+                  updates={updates()?.extensions[ext.id]}
+                  waitDays={updates()?.minimumReleaseAgeDays ?? 10}
+                  onList={setExtensions}
+                  onUpdates={setUpdates}
+                />
+              )}
+            </For>
           </Show>
         </div>
       </div>
@@ -162,8 +202,16 @@ export function ExtensionsPage() {
 
 /* ────── One extension ────── */
 
-function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionDetails[]) => void }) {
+function ExtensionCard(props: {
+  ext: ExtensionDetails;
+  updates: ExtensionUpdateEntry | undefined;
+  /** extensionsMinimumReleaseAge */
+  waitDays: number;
+  onList: (list: ExtensionDetails[]) => void;
+  onUpdates: (state: ExtensionUpdatesState) => void;
+}) {
   const e = () => props.ext;
+  const offer = () => props.updates?.update;
   const [expanded, setExpanded] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -192,6 +240,29 @@ function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionD
   const toggle = () => {
     if (!busy()) void run(() => window.browserAPI.extensionsSetEnabled(e().id, !e().enabled));
   };
+
+  async function installUpdate() {
+    if (busy()) return;
+    setBusy(true);
+    setError('');
+    try {
+      props.onUpdates(await window.browserAPI.extensionsInstallUpdate(e().id));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setAutoUpdate = async (on: boolean) => {
+    try {
+      props.onUpdates(await window.browserAPI.extensionsSetAutoUpdate(e().id, on));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const autoLabel = () => (props.waitDays > 0 ? `Auto-update after ${plural(props.waitDays, 'day')}` : 'Auto-update');
 
   // First click arms the button, a second one within 4 s removes.
   const remove = () => {
@@ -240,6 +311,35 @@ function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionD
               {e().description}
             </div>
           </Show>
+          <Show when={flagText(props.updates?.flags)}>
+            {(text) => <div class="ExtensionsPage__flag">{text()}</div>}
+          </Show>
+          <Show when={offer()}>
+            {(u) => (
+              <div class="ExtensionsPage__update">
+                <div>
+                  Version {u().version} available since {formatDay(u().since)}
+                </div>
+                <Show when={u().added.length > 0}>
+                  <div class="ExtensionsPage__update-added">
+                    Asks for more: {u().added.join(', ')}
+                    {props.updates?.autoUpdate ? '. Auto-update leaves this one to you' : ''}
+                  </div>
+                </Show>
+                <Show when={u().error}>
+                  <div class="ExtensionsPage__error">Cannot be installed: {u().error}</div>
+                </Show>
+                <Show when={u().autoAt}>
+                  {(at) => (
+                    <div>
+                      Installs by itself {at() <= Date.now() ? 'at the next check' : `on ${formatDay(at())}`} unless a newer
+                      version comes out
+                    </div>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
           <Show when={error()}>
             <div class="ExtensionsPage__error">{error()}</div>
           </Show>
@@ -256,6 +356,16 @@ function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionD
       </div>
 
       <div class="ExtensionsPage__actions">
+        <Show when={offer()?.ready}>
+          <button
+            class="ExtensionsPage__btn --primary"
+            disabled={busy()}
+            title={offer()!.added.length > 0 ? `Also allows: ${offer()!.added.join(', ')}` : undefined}
+            onClick={installUpdate}
+          >
+            Update to {offer()!.version}
+          </button>
+        </Show>
         <button class="ExtensionsPage__btn" aria-expanded={expanded()} onClick={() => setExpanded((v) => !v)}>
           Details
           <ChevronDown size={14} class={`ExtensionsPage__chevron${expanded() ? ' --open' : ''}`} />
@@ -278,6 +388,17 @@ function ExtensionCard(props: { ext: ExtensionDetails; onList: (list: ExtensionD
         >
           {confirmRemove() ? 'Click again to remove' : 'Remove'}
         </button>
+        <label
+          class="ExtensionsPage__auto"
+          title={`Install a new version by itself once the Web Store has offered it for ${plural(props.waitDays, 'day')} with no newer one (set in Settings → Privacy & Security), unless it asks for more permissions or sites. Off: updates are only offered here.`}
+        >
+          <input
+            type="checkbox"
+            checked={props.updates?.autoUpdate ?? false}
+            onChange={(ev) => void setAutoUpdate(ev.currentTarget.checked)}
+          />
+          {autoLabel()}
+        </label>
       </div>
 
       <Show when={expanded()}>

@@ -18,6 +18,7 @@ There is no test runner and no linter.
 - `better-sqlite3` 13 is N-API and ships prebuilt binaries, so nothing is rebuilt against Electron on install. Since Electron 42 the `electron` package downloads its binary on the first run of `electron`, not at install.
 
 Gotchas:
+- `vite.main.config.ts` externalizes only the Node builtins it lists (`path`, `fs`, `url`, `child_process`, `crypto`, `os`) and `/^node:/`. Any other builtin imported bare (`import * as zlib from 'zlib'`) is bundled as an empty module: the build only warns, and every call fails at run time as `(void 0) is not a function`. Import it as `node:zlib`.
 - `npm run dev` does not watch main or preload. After you edit `src/main/**` or `src/preload/**`, rebuild that target and restart Electron. Only renderer changes hot-reload.
 - `npm run dev` has the form `a && b && c & sleep 2 && npm run start`. The shell backgrounds the whole build chain, so Electron can start before main and preload finish building and run a stale `dist/`. This comes from reading the shell semantics; it has not been reproduced.
 - Dev mode is decided by `process.env.NODE_ENV !== 'production'` in `src/main/main.ts` and `src/main/TabManager.ts`. Vite lib mode leaves that expression unreplaced in `dist/main`. Because of this, `npm run build && npm start` still loads the UI from `localhost:5173`. To run the built renderer, use `NODE_ENV=production npm start`.
@@ -92,6 +93,8 @@ Action popups are our own framed child windows (`src/main/extensionPopup.ts`), n
 
 Extension keyboard shortcuts (`chrome.commands`, which the library only stubs) are items of an **Extensions** application menu that `setupMenu` gets from `extensionCommandsMenu` in `src/main/extensionCommands.ts`, rebuilt whenever an extension loads or unloads. Our menu items, the default keys of the menu roles and the overlays' own keys (`OVERLAY_KEYS`, kept by hand like `hotkeyGroups.ts`) win over extensions. Commands reach the extension through the library's internal `ctx.router.sendEvent`, not public API.
 
+Updates are offered, never installed unasked (`src/main/extensionUpdates.ts`, CRX3 checks in `src/main/crx.ts`): the library's updater is off (`autoUpdate: false`), because it installed every update it found with whatever permissions it added and verified no signature. Every 5 h the Web Store's update server is asked about the extensions that are on; a newer version is downloaded to `userData/Extension Updates/`, its size, SHA-256 and the developer's and Web Store's CRX3 signatures are checked, and what it adds (permissions, sites) is shown on `browser://extensions` with **Update to X**. With the extension's Auto-update option on, an offer installs itself once the store has offered that same version for `extensionsMinimumReleaseAge` days (setting, default 10) and it adds nothing. Google's `_malware` / `_policy_violation` / `_potentially_uws` attributes from the same answer are only shown. Details in `docs/EXTENSIONS.md` (Updates).
+
 Electron never fires `chrome.runtime.onInstalled`, where extensions keep their first-run setup (Bitwarden turns its inline autofill menu on only there). `src/main/extensionInstallEvents.ts` fires it through the same `ctx.router.sendEvent`: `install` for an id not in `extension-installs.json`, `update` with `previousVersion` for another version, nothing for off/on. It waits until the extension has subscribed, which `preload-extension-compat.ts` makes it do. The first run without that file records what is installed and fires nothing.
 
 ### Load errors, crashes and HTTP auth (`loadErrors.ts`, `tabCrash.ts`, `httpAuth.ts`)
@@ -134,6 +137,7 @@ Every JSON file below is written with `writeFileAtomic` (`src/main/writeFileAtom
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
 - `extension-installs.json`: id → version of every extension seen, for `runtime.onInstalled` (see Extensions).
+- `extension-updates.json`: offered updates (version, when first offered, what it adds), Google's flags, the extensions with Auto-update on and the last check; the offered packages wait in `Extension Updates/` (see Extensions).
 - `site-permissions.json` holds remembered permission decisions, `{ origin: { key: 'allow' | 'block' } }` (see Site permissions).
 - `history.db` is managed by `HistoryManager` on better-sqlite3. It uses WAL mode and a unique index on `url`; an upsert bumps `visit_count`, and the table is trimmed to 50,000 rows. On first run it migrates a legacy `history.json` and then deletes it.
 - `downloads.json` is the list on `browser://downloads` (see Downloads), newest first, at most 500 entries.

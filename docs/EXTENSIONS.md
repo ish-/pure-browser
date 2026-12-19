@@ -15,7 +15,7 @@ Items marked *(unverified)* come from docs, PRs or reading code, not from runnin
 |---|---|---|
 | Electron | 45.8 (Chromium 156) | `session.extensions` loader, native subset of `chrome.*`, MV3 service workers |
 | [`electron-chrome-extensions`](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-extensions) | 4.10.0, MIT | `chrome.tabs`, `windows`, `action`, `contextMenus`, `cookies`, `notifications`, `webNavigation`, popups |
-| [`electron-chrome-web-store`](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-web-store) | 0.13.0, MIT | "Add to Chrome" on chromewebstore.google.com, unpack to `userData/Extensions/`, load at startup, auto-update every 5 h |
+| [`electron-chrome-web-store`](https://github.com/samuelmaddock/electron-browser-shell/tree/master/packages/electron-chrome-web-store) | 0.13.0, MIT | "Add to Chrome" on chromewebstore.google.com, unpack to `userData/Extensions/`, load at startup. Its auto-update is off (`autoUpdate: false`): it installed every update unasked and verified no signature; see Updates in §2 |
 
 Why Electron ≥ 45.1: MV3 service workers only receive extension events from 45.1.0
 ([electron#55154](https://github.com/electron/electron/pull/55154)). Service worker preload
@@ -34,10 +34,12 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/extensionCommands.ts` | `chrome.commands`: manifest shortcuts as items of the **Extensions** application menu; `_execute_action` opens the popup, other commands go to `commands.onCommand`; fills in `commands.getAll`. See §2 below. |
 | `src/main/extensionInstallEvents.ts` | `chrome.runtime.onInstalled`, which Electron never fires: `install` for an extension id not seen before, `update` with `previousVersion` for a new version. Versions seen are kept in `userData/extension-installs.json`. See §2 below. |
 | `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and command descriptions. |
-| `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), update check, options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
+| `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
+| `src/main/extensionUpdates.ts` | Updates: asks the Web Store's update server, offers newer versions on the page, installs one when asked or by the extension's Auto-update option. State in `userData/extension-updates.json`, packages in `userData/Extension Updates/`. See Updates below. |
+| `src/main/crx.ts` | CRX3 verification as Chrome does it (developer and Web Store signatures) and a zip reader that refuses paths outside the target folder. |
 | `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
-| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `update`, `open-options`, `show-in-folder`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
+| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `open-options`, `show-in-folder`, `updates`, `check-updates`, `install-update`, `set-auto-update`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
 | `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`; for the page `extensionsInstalled`, `extensionsSetEnabled`, `extensionsUninstall`, `extensionsUpdate`, `extensionsOpenOptions`, `extensionsShowInFolder`, `onExtensionsChanged`. |
 | `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome`, forwards `runtime.lastError`, and makes `runtime.onInstalled` an event of the library's router (see §4). |
@@ -99,6 +101,41 @@ Things to know when changing this code:
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
 
+### Updates (`extensionUpdates.ts`, `crx.ts`)
+
+An update is offered, not installed. A hijacked developer account or a sold extension reaches its
+users through an update signed correctly, so no signature check stops it; time and a look at what
+the update asks for do.
+
+- **Check.** 30 s after startup, then whenever 5 h have passed (a 30-min timer looks, since timers
+  stop while the Mac sleeps), and from **Check for updates**. One POST to
+  `update.googleapis.com/service/update2/json` for every loaded extension with the Web Store's
+  `update_url` and a folder in `Extensions/`, sent without `version` (the server then always answers
+  with its newest version). Through Node's `fetch`, as the library did, not the session, which
+  extensions can observe and block. Extensions that are off are not asked about.
+- **Offer.** A newer version is downloaded at once into `Extension Updates/<id>_<version>.crx` and
+  checked: size and `hash_sha256` from the server's answer, then every CRX3 proof (RSA and ECDSA)
+  over the signed data and the archive, the developer's key (its hash is the ID) and the Web Store's
+  publisher key (`kPublisherKeyHash` of Chromium's `crx_verifier.cc`) both required. Its
+  `manifest.json` must carry the offered version, and is compared with the installed one: new
+  `permissions`, `optional_permissions`, `host_permissions`, `optional_host_permissions`, content
+  script `matches` and `externally_connectable` matches are listed as what the update adds. The date
+  a version was first offered is kept; it restarts when the offered version changes.
+- **Install.** **Update to X** on the card, or Auto-update (below). The package is verified again,
+  unzipped into `Extension Updates/`, `manifest.key` set to the developer key (as the library does,
+  so the unpacked extension keeps its ID), moved to `Extensions/<id>/<version>_0`, the old version
+  unloaded, the new one loaded with its MV3 worker started (`loadAndStart`), the old folder deleted.
+  If the new one fails to load, the old one is loaded again. `withExtensionLock` keeps the on/off
+  switch away meanwhile. `extensionInstallEvents.ts` then sends `runtime.onInstalled` `update`.
+- **Auto-update**, per extension, off by default: at a check, an offer installs itself when the
+  store still offers that same version and first offered it at least `extensionsMinimumReleaseAge`
+  days ago (browser://settings → Privacy & Security, default 10, 0–365), unless it adds anything or
+  Google flags the extension. An extension that ships every day therefore never updates by itself.
+- **Google's verdicts.** The same answer carries Omaha attributes, which Chrome acts on
+  (`chrome/browser/extensions/omaha_attributes_handler.cc`): `_malware` unloads the extension for
+  good, `_policy_violation` and `_potentially_uws` disable it until the user turns it on again. Here
+  they, and `error-unknownApplication` (an ID the store does not know), are only shown on the card.
+
 ### The overlay (`Cmd+Shift+E`)
 
 Type to filter, `↑/↓` to select, `Enter` to activate (opens the popup or fires
@@ -112,9 +149,12 @@ Opened from the overlay's **Manage extensions…** row, the palette command **Ma
 by typing the URL. One card per installed extension, on or off: icon, name, version, description,
 an on/off switch, **Details** (ID with a copy button, version and manifest version, site access,
 permissions, homepage, Web Store link, folder with **Show in Finder**), **Options** (the
-`options_ui`/`options_page` in a new tab, only while on) and **Remove** (click twice). The header has
-a search box, **Check for updates** (extensions that are on) and a link to the Web Store. The list
-follows installs, removals and updates live.
+`options_ui`/`options_page` in a new tab, only while on) and **Remove** (click twice). An offered
+update shows under the description ("Version X available since …", what it adds, "Installs by
+itself on …" with Auto-update on) with **Update to X** in the actions; Google's verdicts show in red.
+Each card has an **Auto-update after N days** checkbox. The header has a search box, **Check for
+updates** (extensions that are on; installs nothing but what Auto-update allows) and a link to the
+Web Store. The list follows installs, removals and updates live.
 
 ---
 
@@ -141,7 +181,14 @@ Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated 
 | Restart with Dark Reader off | ✅ `Loaded 1: uBlock Origin Lite`; the page lists Dark Reader as off |
 | Switch it on again | ✅ folder back in `Extensions/`, service worker running |
 | **Options** of Dark Reader | ✅ opens its `options_ui` page (`ui/popup/index.html`) in a tab |
-| **Check for updates** | ✅ "No updates found" in about 1 s (Dark Reader 4.9.135, uBOL 2026.1214.1444) |
+| **Check for updates** (library's updater, before 2026-12-19) | ✅ "No updates found" in about 1 s (Dark Reader 4.9.135, uBOL 2026.1214.1444) |
+| CRX3 check of uBOL 2026.1218.1630 from the store (2026-12-19, `crx.ts` run in Node) | ✅ developer and Web Store proofs verify, 18 ms; ❌ refused: wrong ID, one byte flipped in the archive or the header, a truncated file, a CRX signed by its developer only ("lacks the Chrome Web Store's signature") |
+| Zip reader on the same archive | ✅ 940 files, byte for byte as adm-zip unpacks them; ❌ refused: an entry `../evil.txt`, nothing written outside |
+| uBOL installed as 2026.1201.1 without `scripting`, **Check for updates** (built app) | ✅ 2026.1218.1630 offered, package staged and verified, "Asks for more: scripting", no auto date although Auto-update is on |
+| **Update to 2026.1218.1630** clicked | ✅ new version loaded from `2026.1218.1630_0` with `key`, worker running, old folder and staged package deleted, `extension-installs.json` at the new version (uBOL has no `onInstalled` listener, so nothing was sent) |
+| Same, with `scripting` kept, Auto-update on, wait 10 days | ✅ offered, "Installs by itself on 29 Dec", not installed |
+| Wait set to 0, check | ✅ installed by itself (`Auto-updated … to 2026.1218.1630`) |
+| Update server, unknown ID | ✅ answers `"status":"error-unknownApplication"` (curl) |
 | **Remove** an extension that is off | ✅ second click removes it; both folders gone |
 | Web Store install of an extension that is off | ✅ fresh copy loaded, `Disabled Extensions/<id>` deleted, page updated live |
 | Extensions menu with Bitwarden 2026.11.1, Raindrop 6.8.7, Dark Reader, uBOL | ✅ every command listed with its localized description; ⇧⌘Y, ⇧⌘L, ⇧⌘9 (Bitwarden), ⇧⌘S, ⌘. (Raindrop), ⌥⇧D, ⌥⇧A (Dark Reader) bound |
@@ -170,8 +217,9 @@ looking at it. Extension commands were run by clicking their menu items with
 `BrowserWindow.getFocusedWindow` stubbed to the browser window (a background app cannot take focus
 without stealing it), not by real keypresses; a shortcut lost to a taken key was not seen, since none
 of these four collide with ours. On the page, **Copy ID** and **Show in Finder** were not clicked (they would touch the
-real clipboard and open Finder), and an update that actually installs a newer version was not seen:
-"No updates found" also shows when the update server answers with an error status.
+real clipboard and open Finder). Updates: not seen with a real flagged extension (`_malware` and the
+other attributes are read as Chrome reads them, not observed in an answer), nor a check racing the
+on/off switch, nor a failed load of a new version (the rollback path).
 
 ---
 
@@ -257,6 +305,13 @@ to itself. It is harmless. Since an account was logged in, it also logs
 `Uncaught (in promise) Error: Duplicate script ID 'fido2-page-script-registration'` on each start: it
 registers its passkey content scripts at every start *(unverified why the previous registration is
 still there; perhaps Electron keeps dynamic scripts across restarts where Chrome would not)*.
+
+### Updates
+
+- Offers show only on `browser://extensions`: nothing tells the user elsewhere that one is waiting.
+- `_malware`, `_policy_violation`, `_potentially_uws` are shown, not acted on, unlike Chrome.
+- Extensions that are off are not checked; turned on, they are checked at the next check.
+- No going back to the previous version: its folder is deleted after the update loads.
 
 ### Smaller gaps
 

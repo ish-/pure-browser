@@ -157,6 +157,8 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
     await installChromeWebStore({
       session: ses,
       beforeInstall: confirmInstall,
+      // Its updater installs whatever it finds, unasked and unverified: extensionUpdates.ts offers them instead
+      autoUpdate: false,
     });
   } catch (err) {
     console.error('[Extensions] Chrome Web Store setup failed:', err);

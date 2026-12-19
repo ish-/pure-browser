@@ -182,6 +182,10 @@
   @apply appearance-none w-4 h-4 rounded-full bg-blue-500 shadow-sm cursor-pointer;
 }
 
+.Settings__input--days {
+  @apply min-w-0 w-20 text-right;
+}
+
 .Settings__range-value {
   @apply text-xs text-gray-400 ml-2 w-10 text-center;
 }

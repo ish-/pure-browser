@@ -9,8 +9,12 @@ import { setupExtensionCommands, extensionCommandsMenu } from './extensionComman
 import { setupExtensionInstallEvents } from './extensionInstallEvents';
 import {
   watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
-  updateInstalledExtensions, extensionOptionsUrl, showExtensionInFolder, isExtensionId,
+  extensionOptionsUrl, showExtensionInFolder, isExtensionId,
 } from './installedExtensions';
+import {
+  setupExtensionUpdates, extensionUpdatesState, checkExtensionUpdates, installExtensionUpdate, setExtensionAutoUpdate,
+  extensionUpdateSettingsChanged,
+} from './extensionUpdates';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
@@ -90,6 +94,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   enableImages: true,
   enableWebGL: true,
   hiddenRecommendations: [], // extension IDs whose card the user hid on browser://home (Recommendations.tsx)
+  extensionsMinimumReleaseAge: 10, // days an update stays the newest before Auto-update installs it (extensionUpdates.ts)
 };
 
 function loadSettings(): Record<string, any> {
@@ -682,6 +687,7 @@ function applySetting(key: string, value: any) {
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
+  if (key === 'extensionsMinimumReleaseAge') extensionUpdateSettingsChanged();
   // The overlay draws the backdrop behind its dialogs itself (App.tsx).
   if (key.startsWith('overlayBackdrop')) {
     for (const manager of windowManagers.values()) manager.sendToUi('settings:changed', key, value);
@@ -711,6 +717,7 @@ ipcMain.on('settings:reset', () => {
   syncWebRequestHandlers();
   applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+  extensionUpdateSettingsChanged();
 });
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
@@ -780,7 +787,23 @@ ipcMain.handle('extensions:uninstall', async (_event, id: unknown) => {
   return listInstalledExtensions();
 });
 
-ipcMain.handle('extensions:update', () => updateInstalledExtensions());
+// Updates are offered, not installed unasked (extensionUpdates.ts)
+ipcMain.handle('extensions:updates', () => extensionUpdatesState());
+
+ipcMain.handle('extensions:check-updates', async () => {
+  await checkExtensionUpdates();
+  return extensionUpdatesState();
+});
+
+ipcMain.handle('extensions:install-update', async (_event, id: unknown) => {
+  if (isExtensionId(id)) await installExtensionUpdate(id);
+  return extensionUpdatesState();
+});
+
+ipcMain.handle('extensions:set-auto-update', (_event, id: unknown, on: unknown) => {
+  if (isExtensionId(id)) setExtensionAutoUpdate(id, on === true);
+  return extensionUpdatesState();
+});
 
 ipcMain.on('extensions:open-options', (event, id: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -1011,6 +1034,13 @@ app.whenReady().then(async () => {
     });
     // chrome.runtime.onInstalled, which Electron never fires
     setupExtensionInstallEvents(extensionsLibrary);
+    // Offered on browser://extensions, installed only when asked or after the wait
+    setupExtensionUpdates({
+      minimumReleaseAgeDays: () => browserSettings.extensionsMinimumReleaseAge,
+      onChange: () => {
+        for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
+      },
+    });
   } catch (err) {
     console.error('[Main] Extension support failed to start:', err);
   }

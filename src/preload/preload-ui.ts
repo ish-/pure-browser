@@ -7,13 +7,14 @@ import type { TabInfo } from '../main/TabManager';
 import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
 import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
-import type { ExtensionDetails, ExtensionUpdate } from '../main/installedExtensions';
+import type { ExtensionDetails } from '../main/installedExtensions';
+import type { ExtensionUpdatesState } from '../main/extensionUpdates';
 import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
-export type { ExtensionDetails, ExtensionUpdate };
+export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
@@ -133,7 +134,12 @@ contextBridge.exposeInMainWorld('browserAPI', {
   extensionsSetEnabled: (id: string, enabled: boolean): Promise<ExtensionDetails[]> =>
     ipcRenderer.invoke('extensions:set-enabled', id, enabled),
   extensionsUninstall: (id: string): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:uninstall', id),
-  extensionsUpdate: (): Promise<ExtensionUpdate[]> => ipcRenderer.invoke('extensions:update'),
+  // Updates, see src/main/extensionUpdates.ts
+  extensionsUpdates: (): Promise<ExtensionUpdatesState> => ipcRenderer.invoke('extensions:updates'),
+  extensionsCheckUpdates: (): Promise<ExtensionUpdatesState> => ipcRenderer.invoke('extensions:check-updates'),
+  extensionsInstallUpdate: (id: string): Promise<ExtensionUpdatesState> => ipcRenderer.invoke('extensions:install-update', id),
+  extensionsSetAutoUpdate: (id: string, on: boolean): Promise<ExtensionUpdatesState> =>
+    ipcRenderer.invoke('extensions:set-auto-update', id, on),
   extensionsOpenOptions: (id: string) => ipcRenderer.send('extensions:open-options', id),
   extensionsShowInFolder: (id: string) => ipcRenderer.send('extensions:show-in-folder', id),
   onExtensionsChanged: (callback: () => void) => {
@@ -241,12 +247,17 @@ declare global {
       extensionsSetEnabled: (id: string, enabled: boolean) => Promise<ExtensionDetails[]>;
       /** Remove an extension, on or off, with its files. */
       extensionsUninstall: (id: string) => Promise<ExtensionDetails[]>;
-      /** Check the Web Store now; resolves with what was updated. Skips extensions that are off. */
-      extensionsUpdate: () => Promise<ExtensionUpdate[]>;
+      /** Offered updates, Auto-update options and Google's flags, from the last check. */
+      extensionsUpdates: () => Promise<ExtensionUpdatesState>;
+      /** Ask the Web Store now; installs nothing but what Auto-update allows. Skips extensions that are off. */
+      extensionsCheckUpdates: () => Promise<ExtensionUpdatesState>;
+      /** Install the offered update now; rejects with the reason it could not. */
+      extensionsInstallUpdate: (id: string) => Promise<ExtensionUpdatesState>;
+      extensionsSetAutoUpdate: (id: string, on: boolean) => Promise<ExtensionUpdatesState>;
       /** Open the extension's options page in a new tab (only while it is on). */
       extensionsOpenOptions: (id: string) => void;
       extensionsShowInFolder: (id: string) => void;
-      /** An extension was installed, removed, updated, turned on or off. */
+      /** An extension was installed, removed, updated, turned on or off; or the update state changed. */
       onExtensionsChanged: (callback: () => void) => void;
       // Title bar strip
       titleBarAction: (action: TitleBarAction) => void;
