@@ -202,7 +202,6 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
             {(sug, index) => (
               <li
                 class={`Omnibar__suggestion ${index() === selectedIndex() ? '--selected' : ''}`}
-                onMouseEnter={() => setSelectedIndex(index())}
                 onClick={() => {
                   if (sug.type === 'history') submit(sug.url, true);
                   else submit(inputUrl());

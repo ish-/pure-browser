@@ -28,9 +28,8 @@
   @apply flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors text-white;
 }
 
-/* Modifier class using BEM structure */
-.TabSwitcher__item.--selected,
-.TabSwitcher__item:hover {
+/* Only the keyboard's row is highlighted: the mouse clicks rows, it does not move the selection. */
+.TabSwitcher__item.--selected {
   @apply bg-white/10;
 }
 

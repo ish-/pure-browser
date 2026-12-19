@@ -15,8 +15,8 @@
   @apply flex items-center gap-3 px-3 py-2 rounded-xl cursor-pointer transition-colors text-white;
 }
 
-.QuickOpen__item.--selected,
-.QuickOpen__item:hover {
+/* Only the keyboard's row is highlighted: the mouse clicks rows, it does not move the selection. */
+.QuickOpen__item.--selected {
   @apply bg-white/10;
 }
 

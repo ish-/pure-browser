@@ -155,7 +155,6 @@ export function Extensions() {
               class={`Extensions__item ${index() === selectedIndex() ? '--selected' : ''} ${
                 row.kind === 'extension' && !row.ext.hasAction ? '--inert' : ''
               }`}
-              onMouseEnter={() => setSelectedIndex(index())}
               onClick={(e) => {
                 e.stopPropagation();
                 activate(row);
