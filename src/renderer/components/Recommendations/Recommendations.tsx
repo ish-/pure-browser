@@ -1,11 +1,11 @@
 import { Component, createMemo, createSignal, For, onMount, Show } from 'solid-js';
-import { Bookmark, Check, KeyRound, X } from 'lucide-solid';
+import { Bookmark, Check, KeyRound, ShieldBan, X } from 'lucide-solid';
 import type { ExtensionDetails } from '../../../preload/preload-ui';
 import './Recommendations.css';
 
 /*
  * Extensions recommended on browser://home for what Sygn leaves out on purpose:
- * bookmarks and saved passwords. "Add" opens the extension's Web Store page, whose
+ * bookmarks, saved passwords and ad blocking. "Add" opens the extension's Web Store page, whose
  * install goes through electron-chrome-web-store; the card follows installs, removals
  * and on/off through `extensions:changed`. A card's ✕ adds its ID to the
  * `hiddenRecommendations` setting; browser://settings → General shows them again.
@@ -38,6 +38,15 @@ const RECOMMENDATIONS: Recommendation[] = [
     topic: 'Passwords',
     description: 'Sygn does not keep passwords. An open-source vault, synced across devices.',
     icon: KeyRound,
+  },
+  {
+    // Full uBlock Origin is MV2, gone from the Web Store, and installChromeWebStore takes MV3 only.
+    // Its static filter lists block nothing until electron#55729 lands (docs/EXTENSIONS.md, Known gaps)
+    id: 'ddkjiahejlhfcafbddmgiahcphecmpfh',
+    name: 'uBlock Origin Lite',
+    topic: 'Ad blocking',
+    description: 'Sygn blocks no ads. Filter lists against ads, trackers and malware sites.',
+    icon: ShieldBan,
   },
 ];
 
@@ -140,47 +149,46 @@ const RecommendationCard: Component<{
       <div class="Recommendations__icon">
         <Icon size={18} />
       </div>
-      <div class="Recommendations__main">
-        <div class="Recommendations__name">
-          {props.rec.name}
-          <span class="Recommendations__topic">{props.rec.topic}</span>
-        </div>
-        <p class="Recommendations__description">{props.rec.description}</p>
+      <div class="Recommendations__heading">
+        <div class="Recommendations__name">{props.rec.name}</div>
+        <div class="Recommendations__topic">{props.rec.topic}</div>
       </div>
-      <Show when={props.loaded}>
-        <Show
-          when={props.details}
-          fallback={
-            <button
-              class="Recommendations__btn"
-              title="Open in the Chrome Web Store"
-              onClick={() => window.browserAPI.openUrl(`${CHROME_WEB_STORE_URL}detail/${props.rec.id}`)}
-            >
-              Add
-            </button>
-          }
-        >
-          {(details) => (
-            <Show
-              when={details().enabled}
-              fallback={
-                <button class="Recommendations__btn" disabled={busy()} title="Installed but off" onClick={turnOn}>
-                  Turn on
-                </button>
-              }
-            >
+      <div class="Recommendations__action">
+        <Show when={props.loaded}>
+          <Show
+            when={props.details}
+            fallback={
               <button
-                class="Recommendations__installed"
-                title="Manage in browser://extensions"
-                onClick={() => window.browserAPI.openUrl('browser://extensions')}
+                class="Recommendations__btn"
+                title="Open in the Chrome Web Store"
+                onClick={() => window.browserAPI.openUrl(`${CHROME_WEB_STORE_URL}detail/${props.rec.id}`)}
               >
-                <Check size={13} />
-                Installed
+                Add
               </button>
-            </Show>
-          )}
+            }
+          >
+            {(details) => (
+              <Show
+                when={details().enabled}
+                fallback={
+                  <button class="Recommendations__btn" disabled={busy()} title="Installed but off" onClick={turnOn}>
+                    Turn on
+                  </button>
+                }
+              >
+                <button
+                  class="Recommendations__installed"
+                  title="Manage in browser://extensions"
+                  onClick={() => window.browserAPI.openUrl('browser://extensions')}
+                >
+                  <Check size={13} />
+                  Installed
+                </button>
+              </Show>
+            )}
+          </Show>
         </Show>
-      </Show>
+      </div>
       <button
         class="Recommendations__hide"
         title="Hide (Settings → General shows it again)"
@@ -189,6 +197,7 @@ const RecommendationCard: Component<{
       >
         <X size={14} />
       </button>
+      <p class="Recommendations__description">{props.rec.description}</p>
     </div>
   );
 };
