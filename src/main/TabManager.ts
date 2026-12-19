@@ -213,6 +213,25 @@ export class TabManager {
     this.mainWindow.on('enter-full-screen', () => this.updateBounds());
     this.mainWindow.on('leave-full-screen', () => this.updateBounds());
     this.mainWindow.on('close', () => { this.windowClosing = true; });
+
+    // The window's own webContents (the title bar strip, or about:blank once the strip was hidden
+    // again) has nothing to type into, yet takes the keyboard: when the strip loads, on a click on
+    // it, and on macOS whenever the window becomes key (Cmd+Tab back, Cmd+`, a closed sheet).
+    // Electron's BrowserWindow::OnWindowFocus calls RestoreFocus on it, which, with no
+    // WebContentsViewDelegate to restore from, focuses it. Hand the keyboard back to what is in
+    // front. Only in the key window: WebContents.focus() brings its window to the front.
+    const handBackFocus = () => setImmediate(() => {
+      if (this.mainWindow.isDestroyed() || !this.mainWindow.isFocused()) return;
+      if (this.mainWindow.webContents.isFocused()) this.focusFront();
+    });
+    this.mainWindow.webContents.on('focus', handBackFocus);
+    this.mainWindow.on('focus', handBackFocus);
+  }
+
+  /** Give the keyboard to what is in front: the open overlay, else the active tab. */
+  private focusFront() {
+      const wc = this.currentMode !== 'hidden' ? this.uiView.webContents : this.activeWebContents();
+      if (wc && !wc.isDestroyed()) wc.focus();
   }
 
   /** Bounds for every child view: the content area below the optional title bar strip. */
@@ -268,8 +287,7 @@ export class TabManager {
           case 'close': this.mainWindow.close(); return;
       }
       // Settings may have switched tabs: look the target up after the action.
-      const focusTarget = this.currentMode !== 'hidden' ? this.uiView.webContents : activeWc();
-      if (focusTarget && !focusTarget.isDestroyed()) focusTarget.focus();
+      this.focusFront();
   }
 
   public updateBounds() {
