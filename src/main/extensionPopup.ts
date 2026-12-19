@@ -1,10 +1,19 @@
-import { BrowserWindow, screen, session } from 'electron';
-import { titleBarInset } from './windowControls';
+import { BrowserWindow, WebContentsView, screen, session } from 'electron';
+import { localizer } from './extensionLocale';
+import { pageColor } from './pageColor';
+import { POPUP_TITLE_BAR_PAGE_URL } from './popupTitleBarPage';
+import { TITLE_BAR_HEIGHT } from './titleBarPage';
+import { onTitleBarColorChange, titleBarColor, titleBarInset } from './windowControls';
 
 /**
- * Extension action popups as regular small windows: native frame, traffic
- * lights, draggable by the title bar, closed with Cmd/Ctrl+W (see the 'Close
- * Tab' menu item in main.ts), the close button or the page's window.close().
+ * Extension action popups as small windows of their own, draggable by their
+ * title bar, closed with Cmd/Ctrl+W (see the 'Close Tab' menu item in main.ts),
+ * the close button or the page's window.close().
+ *
+ * The title bar is the browser windows' strip, not the native one: the window
+ * is frameless, its own webContents shows popupTitleBarPage.ts (traffic lights
+ * on macOS, the extension's icon and name, the `titleBarColor` colours) and the
+ * extension's page is a WebContentsView below it.
  *
  * electron-chrome-extensions creates its own frameless, unmovable popup that
  * closes on blur. extensions.ts destroys that one as soon as it is created and
@@ -61,15 +70,25 @@ export function openExtensionPopup(opts: {
   const win = new BrowserWindow({
     parent: opts.parent,
     show: false,
+    frame: false,
     width: INITIAL.width,
-    height: INITIAL.height,
-    useContentSize: true,
+    height: TITLE_BAR_HEIGHT + INITIAL.height,
     resizable: false, // the page decides its size
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    autoHideMenuBar: true,
     backgroundColor: '#ffffff',
+    webPreferences: {
+      session: session.defaultSession, // crx:// serves the icon in the strip
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  // Frameless, as the browser windows are (windowControls.ts): the traffic lights go over the strip.
+  if (process.platform === 'darwin') win.setWindowButtonVisibility(true);
+
+  const view = new WebContentsView({
     webPreferences: {
       session: session.defaultSession,
       sandbox: true, // required by the extension API preload
@@ -78,9 +97,57 @@ export function openExtensionPopup(opts: {
       enablePreferredSizeMode: true,
     },
   });
+  view.setBackgroundColor('#ffffff');
+  win.contentView.addChildView(view);
+  const page = view.webContents;
+  const fitView = () => {
+    if (win.isDestroyed()) return;
+    const { width, height } = win.getContentBounds();
+    view.setBounds({ x: 0, y: TITLE_BAR_HEIGHT, width, height: Math.max(0, height - TITLE_BAR_HEIGHT) });
+  };
+  fitView();
+  win.on('resize', fitView);
+
+  // The window's own webContents (the strip) takes the keyboard when the window becomes key on
+  // macOS, when the strip loads and on a click on it, as in a browser window (see the TabManager
+  // constructor): hand it to the page.
+  const focusPage = () => setImmediate(() => {
+    if (win.isDestroyed() || page.isDestroyed() || !win.isFocused()) return;
+    if (win.webContents.isFocused()) page.focus();
+  });
+  win.on('focus', focusPage);
+  win.webContents.on('focus', focusPage);
+
+  const extension = session.defaultSession.extensions.getExtension(opts.extensionId);
+  const strip = {
+    name: extension ? localizer(extension.path, extension.manifest)(extension.name) : '',
+    // The action's icon, as the browser windows' strip shows it.
+    icon: `crx://extension-icon/${opts.extensionId}/32/2?partition=_self`,
+  };
+  let stripReady = false;
+  const updateStrip = () => {
+    if (!stripReady || win.isDestroyed() || page.isDestroyed()) return;
+    const color = titleBarColor(() => pageColor(view, updateStrip));
+    win.webContents.executeJavaScript(`update(${JSON.stringify({ ...strip, color })})`).catch(() => {});
+  };
+  win.webContents.loadURL(POPUP_TITLE_BAR_PAGE_URL).then(() => {
+    stripReady = true;
+    updateStrip();
+  }, () => {});
+  const stopFollowingColor = onTitleBarColorChange(updateStrip);
+  // The page's colour (setting 'page') is sampled once it stops loading.
+  page.on('did-stop-loading', updateStrip);
+
   openPopups.set(opts.extensionId, win);
   win.on('closed', () => {
+    stopFollowingColor();
     if (openPopups.get(opts.extensionId) === win) openPopups.delete(opts.extensionId);
+    // A child view's page outlives its window unless closed.
+    if (!page.isDestroyed()) page.close();
+  });
+  // The page's window.close() destroys its webContents, as in a tab view: the window goes with it.
+  page.once('destroyed', () => {
+    if (!win.isDestroyed()) win.close();
   });
 
   // Until the user drags the popup, every size change places it below the anchor
@@ -98,10 +165,8 @@ export function openExtensionPopup(opts: {
    */
   const layout = (size?: { width: number; height: number }) => {
     if (win.isDestroyed()) return;
-    const [outerWidth, outerHeight] = win.getSize();
-    const [contentWidth, contentHeight] = win.getContentSize();
-    // The native title bar.
-    const frame = { width: outerWidth - contentWidth, height: outerHeight - contentHeight };
+    // The page's current size; the window adds the strip above it.
+    const current = view.getBounds();
 
     const a = opts.anchorRect;
     const anchored = !!a && !userMoved && !opts.parent.isDestroyed();
@@ -117,16 +182,12 @@ export function openExtensionPopup(opts: {
       : screen.getDisplayMatching(win.getBounds())
     ).workArea;
 
-    const width = clamp(
-      size?.width ?? contentWidth,
-      BOUNDS.minWidth,
-      Math.min(BOUNDS.maxWidth, area.width - frame.width),
-    ) + frame.width;
+    const width = clamp(size?.width ?? current.width, BOUNDS.minWidth, Math.min(BOUNDS.maxWidth, area.width));
     const height = clamp(
-      size?.height ?? contentHeight,
+      size?.height ?? current.height,
       BOUNDS.minHeight,
-      Math.min(BOUNDS.maxHeight, area.height - frame.height),
-    ) + frame.height;
+      Math.min(BOUNDS.maxHeight, area.height - TITLE_BAR_HEIGHT),
+    ) + TITLE_BAR_HEIGHT;
 
     let { x, y } = win.getBounds();
     if (anchored && anchorPoint) {
@@ -136,6 +197,7 @@ export function openExtensionPopup(opts: {
     x = clamp(x, area.x, area.x + area.width - width);
     y = clamp(y, area.y, area.y + area.height - height);
     win.setBounds({ x, y, width, height });
+    fitView();
   };
 
   let shown = false;
@@ -144,15 +206,17 @@ export function openExtensionPopup(opts: {
     shown = true;
     layout();
     win.show();
+    // A hidden window's page cannot be captured: sample its colour now.
+    updateStrip();
   };
 
-  win.webContents.on('preferred-size-changed', (_event, size) => {
+  page.on('preferred-size-changed', (_event, size) => {
     layout(size);
     showOnce();
   });
   // Pages that never report a preferred size still get shown.
-  win.webContents.once('did-finish-load', () => setTimeout(showOnce, 300));
+  page.once('did-finish-load', () => setTimeout(showOnce, 300));
 
-  win.loadURL(opts.url).catch((err) => console.error(`[Extensions] popup failed to load ${opts.url}:`, err));
+  page.loadURL(opts.url).catch((err) => console.error(`[Extensions] popup failed to load ${opts.url}:`, err));
   return win;
 }

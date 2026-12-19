@@ -57,19 +57,16 @@ const ICONS = {
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
 };
 
-const svg = (name: keyof typeof ICONS) =>
+/** A lucide icon as inline SVG, class `icon icon-<name>`. */
+export const svg = (name: keyof typeof ICONS) =>
   `<svg class="icon icon-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 
-/** id, tooltip (with the menu shortcut), icon. */
-const button = (id: string, title: string, ...icons: (keyof typeof ICONS)[]) =>
-  `<button id="${id}" class="btn" tabindex="-1" title="${title}">${icons.map(svg).join('')}</button>`;
-
-// No backticks in the page script below: it lives inside this template literal.
-const HTML = `<!DOCTYPE html>
-<meta charset="utf-8">
-<style>
-  html, body { margin: 0; height: 100%; background: transparent; }
-  /* System colours. update() sets --bg and a tint class for a custom or page colour. */
+/**
+ * Colours of a title bar strip, shared with the extension popups' (popupTitleBarPage.ts): the
+ * system's light/dark greys, or a background set by applyColor() with ink that contrasts with it.
+ */
+export const STRIP_COLOR_CSS = `
+  /* System colours. applyColor() sets --bg and a tint class for a custom or page colour. */
   :root {
     --bg: #e8e8e8; --edge: #d1d1d1; --fg: #262626; --muted: #8a8a8a;
     --hover: rgba(0, 0, 0, .08); --sep: rgba(0, 0, 0, .12);
@@ -88,7 +85,40 @@ const HTML = `<!DOCTYPE html>
   :root.ink-light {
     --fg: #fff; --muted: rgba(255, 255, 255, .72); --edge: rgba(0, 0, 0, .3);
     --hover: rgba(255, 255, 255, .16); --sep: rgba(255, 255, 255, .24);
+  }`;
+
+/** Page script defining applyColor(color), for STRIP_COLOR_CSS. No backticks: it goes into template literals. */
+export const STRIP_COLOR_SCRIPT = `
+  /** WCAG relative luminance of #rrggbb. */
+  function luminance(hex) {
+    const channel = (i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
   }
+
+  /** A set background (#rrggbb, anything else for the system colours), with whichever ink contrasts more. */
+  function applyColor(color) {
+    const root = document.documentElement;
+    root.classList.remove('ink-dark', 'ink-light');
+    if (!/^#[0-9a-f]{6}$/i.test(color || '')) { root.style.removeProperty('--bg'); return; }
+    root.style.setProperty('--bg', color);
+    // Black wins when (L + .05) / .05 >= 1.05 / (L + .05), i.e. for L >= ~.179.
+    const L = luminance(color);
+    root.classList.add((L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? 'ink-dark' : 'ink-light');
+  }`;
+
+/** id, tooltip (with the menu shortcut), icon. */
+const button = (id: string, title: string, ...icons: (keyof typeof ICONS)[]) =>
+  `<button id="${id}" class="btn" tabindex="-1" title="${title}">${icons.map(svg).join('')}</button>`;
+
+// No backticks in the page script below: it lives inside this template literal.
+const HTML = `<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  ${STRIP_COLOR_CSS}
   #bar {
     position: relative;
     height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
@@ -239,25 +269,7 @@ const HTML = `<!DOCTYPE html>
     el.title = tooltip(title);
   }
 
-  /** WCAG relative luminance of #rrggbb. */
-  function luminance(hex) {
-    const channel = (i) => {
-      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-  }
-
-  /** A set background (or null for the system colours), with whichever ink contrasts more. */
-  function applyColor(color) {
-    const root = document.documentElement;
-    root.classList.remove('ink-dark', 'ink-light');
-    if (!color) { root.style.removeProperty('--bg'); return; }
-    root.style.setProperty('--bg', color);
-    // Black wins when (L + .05) / .05 >= 1.05 / (L + .05), i.e. for L >= ~.179.
-    const L = luminance(color);
-    root.classList.add((L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? 'ink-dark' : 'ink-light');
-  }
+  ${STRIP_COLOR_SCRIPT}
 
   /** 'on', 'paused' or nothing: whether the tab is shared with agents. */
   function showAgent(state) {
@@ -273,7 +285,7 @@ const HTML = `<!DOCTYPE html>
   window.update = (next) => {
     info = next;
     showAgent(info.agent);
-    applyColor(/^#[0-9a-f]{6}$/i.test(info.color || '') ? info.color : null);
+    applyColor(info.color);
     showUrl(info.url);
     showTitle(info.title || '');
     $('back').disabled = !info.canGoBack;

@@ -37,7 +37,8 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
 | `src/main/extensionUpdates.ts` | Updates: asks the Web Store's update server, offers newer versions on the page, installs one when asked or by the extension's Auto-update option. State in `userData/extension-updates.json`, packages in `userData/Extension Updates/`. See Updates below. |
 | `src/main/crx.ts` | CRX3 verification as Chrome does it (developer and Web Store signatures) and a zip reader that refuses paths outside the target folder. |
-| `src/main/extensionPopup.ts` | Action popups as small framed windows (see Popups below). |
+| `src/main/extensionPopup.ts` | Action popups as small windows with the browser's title bar strip (see Popups below). |
+| `src/main/popupTitleBarPage.ts` | The popups' strip: the extension's icon and name in the `titleBarColor` colours. |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
 | `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `open-options`, `show-in-folder`, `updates`, `check-updates`, `install-update`, `set-auto-update`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
@@ -57,8 +58,11 @@ Things to know when changing this code:
 - **Lazy tabs are invisible.** A restored tab has no `WebContents` until first shown, so
   `chrome.tabs.query` does not see it.
 - **Popups** are our own child `BrowserWindow`s (`extensionPopup.ts`), not the library's frameless
-  `PopupView`. They have the native title bar and traffic lights, can be dragged, take the page's
-  preferred size (clamped to Chrome's 25–800 × 25–600) and close with `Cmd/Ctrl+W`, the close
+  `PopupView`. They are frameless, like browser windows, with a 28 px strip in the title bar's
+  colours (setting `titleBarColor`; "Match page" takes the popup page's own colour): traffic lights
+  on macOS, a close button elsewhere, and the extension's icon and name, which is also the window's
+  title. The page is a `WebContentsView` below the strip. They can be dragged by the strip, take the
+  page's preferred size (clamped to Chrome's 25–800 × 25–600) and close with `Cmd/Ctrl+W`, the close
   button or the page's `window.close()`. Unlike Chrome they stay open on blur. One window per
   extension; activating it again brings it forward.
   - Overlay `Enter` → `extensionsOpenPopup` → `openPopupWindow`, which accepts only a page of that

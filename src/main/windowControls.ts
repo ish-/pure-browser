@@ -90,11 +90,29 @@ export function titleBarInset(win: BrowserWindow): number {
   return shown.has(win) && !win.isFullScreen() ? TITLE_BAR_HEIGHT : 0;
 }
 
+/** Strips outside TabManager's windows (extension popups) that follow the colour settings. */
+const colorListeners = new Set<() => void>();
+
 /** Apply the title bar colour settings to every window. */
 export function setTitleBarColor(mode: unknown, custom: unknown) {
   colorMode = mode === 'page' || mode === 'custom' ? mode : 'system';
   if (typeof custom === 'string' && /^#[0-9a-f]{6}$/i.test(custom)) customColor = custom;
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+  for (const listener of colorListeners) listener();
+}
+
+/**
+ * A strip's background under the colour settings: null for the system light/dark grey.
+ * `pageColor` is asked only in 'page' mode (it may start sampling the page).
+ */
+export function titleBarColor(pageColor: () => string | null): string | null {
+  return colorMode === 'custom' ? customColor : colorMode === 'page' ? pageColor() : null;
+}
+
+/** Call `listener` whenever the colour settings change; returns the unsubscribe. */
+export function onTitleBarColorChange(listener: () => void): () => void {
+  colorListeners.add(listener);
+  return () => colorListeners.delete(listener);
 }
 
 /** What the strip shows for this window; cheap to call on every navigation and load event. */
@@ -110,7 +128,7 @@ function pushTitleBarInfo(win: BrowserWindow) {
   if (!json || !ready.has(win) || win.isDestroyed()) return;
   const info: TitleBarInfo = JSON.parse(json);
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
-  const color = colorMode === 'custom' ? customColor : colorMode === 'page' ? info.pageColor : null;
+  const color = titleBarColor(() => info.pageColor);
   const maximized = win.isMaximized();
   win.webContents.executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized })})`).catch(() => {});
 }
