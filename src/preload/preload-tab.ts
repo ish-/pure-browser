@@ -1,9 +1,12 @@
 import { ipcRenderer } from 'electron';
 import { watchProtectedContent } from './drmNotice';
+import { holdMediaUntilShown } from './backgroundMedia';
 import { drawLoadErrorPage } from './errorPage';
 import { closedShadow, h } from './shadowDom';
 
 watchProtectedContent();
+// A background tab's media waits until the tab is shown (backgroundMedia.ts).
+holdMediaUntilShown();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).
 drawLoadErrorPage();
 

@@ -899,6 +899,8 @@ export class TabManager {
     targetTab.view!.setBounds(this.viewBounds());
     
     markActiveTab(targetTab.view!.webContents);
+    // Media its page held back in the background starts now (src/preload/backgroundMedia.ts).
+    targetTab.view!.webContents.send('tab:shown');
 
     if (keepUi) {
       // The tab view was just added above the overlay: put the overlay back on top.
@@ -1387,6 +1389,11 @@ export class TabManager {
 
   public getTabsCount() {
     return this.tabs.size;
+  }
+
+  /** Whether `wc` is the active tab's page: a background tab's media waits (src/preload/backgroundMedia.ts). */
+  public isActiveTabWebContents(wc: Electron.WebContents): boolean {
+    return this.activeWebContents() === wc;
   }
 
   /** Returns true if the given webContents ID belongs to one of this manager's tab views. */

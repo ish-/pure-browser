@@ -890,6 +890,19 @@ ipcMain.on('tab:first-paint', (event) => {
   }
 });
 
+// Asked by preload-tab when a page first starts media: a tab in the background holds it until
+// it is shown (src/preload/backgroundMedia.ts). Synchronous: returnValue must be set on every path.
+ipcMain.on('tab:in-front', (event) => {
+  let inFront = true;
+  for (const manager of windowManagers.values()) {
+    if (manager.hasTabWebContents(event.sender.id)) {
+      inFront = manager.isActiveTabWebContents(event.sender);
+      break;
+    }
+  }
+  event.returnValue = inFront;
+});
+
 // Asked by the gesture preload once per horizontal gesture: whether the tab can go back / forward,
 // whether macOS allows two-finger swipe navigation, and how long ago the last swipe navigated.
 ipcMain.handle('nav-can-navigate', (event) => {
