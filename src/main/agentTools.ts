@@ -11,7 +11,7 @@ import { AgentError } from './agentAccess';
 
 const PROTOCOL_VERSION = '1.3';
 /** Objects resolved for one call, released after it. */
-const OBJECT_GROUP = 'pure-browser-agent';
+const OBJECT_GROUP = 'sygn-agent';
 /** Tool output is read by a model: past this many characters it is cut. */
 export const TEXT_LIMIT = 60_000;
 /** How long evaluate waits for its value, unless the agent asks for another wait up to the maximum. */

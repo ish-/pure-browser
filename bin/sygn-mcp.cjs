@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * stdio MCP server for agents, e.g.:
- *   claude mcp add pure-browser -- node /path/to/pure-browser/bin/pure-browser-mcp.cjs
+ *   claude mcp add sygn -- node /path/to/pure-browser/bin/sygn-mcp.cjs
  *
  * The server itself runs inside the browser (src/main/mcpServer.ts). This script
  * only pipes stdin and stdout to the browser's socket, so the browser must be
@@ -18,7 +18,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
-const APP_NAME = 'pure-browser';
+const APP_NAME = 'Sygn';
 const SOCKET_PATH_MAX = 103;
 
 function option(name) {
@@ -38,10 +38,10 @@ function defaultUserData() {
 /** Same as agentSocketPath in src/main/mcpServer.ts: keep the two in step. */
 function socketPath(userData) {
   const hash = crypto.createHash('sha256').update(userData).digest('hex').slice(0, 16);
-  if (process.platform === 'win32') return `\\\\.\\pipe\\pure-browser-mcp-${hash}`;
+  if (process.platform === 'win32') return `\\\\.\\pipe\\sygn-mcp-${hash}`;
   const inUserData = path.join(userData, 'mcp', 'agent.sock');
   if (Buffer.byteLength(inUserData) <= SOCKET_PATH_MAX) return inUserData;
-  return path.join(os.tmpdir(), `pure-browser-mcp-${hash}.sock`);
+  return path.join(os.tmpdir(), `sygn-mcp-${hash}.sock`);
 }
 
 const userDataArg = option('user-data-dir');
@@ -53,7 +53,7 @@ socket.on('connect', () => {
   socket.pipe(process.stdout);
 });
 socket.on('error', (err) => {
-  process.stderr.write(`pure-browser-mcp: cannot reach the browser at ${target} (${err.code || err.message}). Start pure-browser, then reconnect.\n`);
+  process.stderr.write(`sygn-mcp: cannot reach the browser at ${target} (${err.code || err.message}). Start Sygn, then reconnect.\n`);
   process.exit(1);
 });
 socket.on('close', () => process.exit(0));

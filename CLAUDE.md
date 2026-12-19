@@ -4,14 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-pure-browser is a keyboard-first browser with no tab bar or address bar, built on Electron 45, SolidJS and Tailwind 3. All browser UI (omnibar, tab switcher, history, extensions) lives in transparent overlays that appear on a hotkey and disappear after the action. The design rationale is in `docs/1-concept.md` … `docs/4-advanced-features.md`. Chrome extension support, its wiring, verified behaviour and known gaps are in `docs/EXTENSIONS.md`.
+Sygn is a keyboard-first browser with no tab bar or address bar, built on Electron 45, SolidJS and Tailwind 3. All browser UI (omnibar, tab switcher, history, extensions) lives in transparent overlays that appear on a hotkey and disappear after the action. Until 2026-12-19 it was called pure-browser, which the repository and its folder are still called. The design rationale is in `docs/1-concept.md` … `docs/4-advanced-features.md`. Chrome extension support, its wiring, verified behaviour and known gaps are in `docs/EXTENSIONS.md`.
 
 ## Commands
 
 There is no test runner and no linter.
 
 - `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then launches Electron after `sleep 2`.
-- `npm run build`: main → `dist/main/pure-browser.js`, preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
+- `npm run build`: main → `dist/main/sygn.js` (Vite names it after `name` in `package.json`), preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
 - `npm start`: runs `electron .` (the entry is `main` in `package.json`).
 - `npm run build:main`, `npm run build:preload`, `npm run build:renderer`: rebuild a single target. `npm run dev:main` and `npm run dev:preload` are `--watch` variants that `npm run dev` does not use.
 - Typecheck with `npx tsc --noEmit`. Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
@@ -25,7 +25,8 @@ Gotchas:
 - **Never run `killall Electron`** (from `.agents/rules/killall-electron.md`). The editor and agent host is itself an Electron app. Stop only the PID you started.
 - To try the app without touching the real profile, pass `--user-data-dir=<dir>` (Electron honours it for `app.getPath('userData')`). Add `--remote-debugging-port` / `--inspect` to drive it over CDP; `docs/EXTENSIONS.md` §6 has the recipe.
 - One process per profile (`requestSingleInstanceLock` at the top of `main.ts`). If an instance is already running with the same profile, `npm start` / `npm run dev` exits at once with `[Main] Already running with this profile…` and the running instance, with its old code, opens a new window. Quit it first, or use your own `--user-data-dir`, which gets its own lock. Windows of separate processes are not cycled by Cmd+` and not shown together in App Exposé.
-- The app icon is `resources/icon.svg`; `resources/icon.png` (1024 px, `rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png`) is what the app loads: `app.dock.setIcon` on macOS, the window `icon` on Windows/Linux. `electron .` runs inside `node_modules/electron/dist/Electron.app`, so Finder, the Dock tooltip and the bold app name in the menu bar still say Electron; only a packaged bundle changes those. Do not add `productName` to `package.json` for this: `app.name` names the `userData` folder, and the profile would move.
+- The app icon is `resources/icon.svg`; `resources/icon.png` (1024 px, `rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png`) is what the app loads: `app.dock.setIcon` on macOS, the window `icon` on Windows/Linux. `electron .` runs inside `node_modules/electron/dist/Electron.app`, so Finder, the Dock tooltip and the bold app name in the menu bar still say Electron; only a packaged bundle changes those.
+- `app.name` is `productName` from `package.json` (`Sygn`), and it names the `userData` folder (`~/Library/Application Support/Sygn` on macOS). Changing it moves the profile: the app starts with an empty one, and nothing carries the old folder over. `bin/sygn-mcp.cjs` computes the same folder from its `APP_NAME`.
 
 ## Architecture
 
@@ -179,7 +180,7 @@ Without handlers Electron grants every permission (camera, microphone, location,
 ### Agents over MCP (`agentAccess.ts`, `agentTools.ts`, `mcpServer.ts`)
 
 AI agents read and control only the tabs the user shares; setup and the tool list are in `docs/AGENT_MCP.md`.
-- `mcpServer.ts` speaks MCP (newline-delimited JSON-RPC) on a Unix socket, `userData/mcp/agent.sock` (owner-only), or a socket in `os.tmpdir()` when that path is over the 104-byte limit. Agents run `bin/pure-browser-mcp.cjs`, which only pipes stdio to the socket and computes the same path: keep `agentSocketPath` and the script in step. There is no TCP port and no browser-wide CDP endpoint.
+- `mcpServer.ts` speaks MCP (newline-delimited JSON-RPC) on a Unix socket, `userData/mcp/agent.sock` (owner-only), or a socket in `os.tmpdir()` when that path is over the 104-byte limit. Agents run `bin/sygn-mcp.cjs`, which only pipes stdio to the socket and computes the same path: keep `agentSocketPath` and the script in step. There is no TCP port and no browser-wide CDP endpoint.
 - `agentAccess.ts` holds the grants: per tab (`webContents`), a set of allowed sites (`siteOf`: host without `www.`, or the single file for `file:`). A tab on a site not in its set is `paused`. Grants are in memory only. Sharing comes from the `agent.shareTab` command (Cmd+Shift+A) or from Allow in the prompts of `open_tab` / `navigate` to a new site / `request_access` (`dialog.showMessageBox`, Deny by default, one at a time).
 - `agentTools.ts` works through the tab's own `webContents.debugger` and exposes fixed operations only, never raw CDP: a page session can read every site's cookies. A shared tab is never hidden (`syncTabVisibility`): on a hidden page CDP's `Page.captureScreenshot` and `Input.dispatchMouseEvent` did not answer (4 s and 3 s in a test), though the click reached the page. Reads are re-checked after they return and dropped if the tab left its allowed sites meanwhile (`readTab` in `mcpServer.ts`).
 - `browser://` pages are never offered (`TabManager.agentTabs`). The title bar (`TitleBarInfo.agent`) and the tab switcher (`TabInfo.agent`) mark shared and paused tabs; `TabManager.refreshAgentState` redraws both when a grant changes.
@@ -190,7 +191,7 @@ AI agents read and control only the tabs the user shares; setup and the tool lis
 
 ### User agent and DRM
 
-`src/main/userAgent.ts` sets `app.userAgentFallback` to Chrome's own string: no `pure-browser/…` or `Electron/…` token, version reduced to `<major>.0.0.0`. With Electron's default, open.spotify.com serves its "Open App" page, where a click on a track only reloads the page with `?go=1&fallback=getapp`. Stock Electron has no Widevine CDM (`requestMediaKeySystemAccess('com.widevine.alpha')` → `NotSupportedError`), so DRM sites (Spotify, Netflix) still do not play; that needs castLabs' ECS build of Electron.
+`src/main/userAgent.ts` sets `app.userAgentFallback` to Chrome's own string: no `Sygn/…` or `Electron/…` token, version reduced to `<major>.0.0.0`. With Electron's default, open.spotify.com serves its "Open App" page, where a click on a track only reloads the page with `?go=1&fallback=getapp`. Stock Electron has no Widevine CDM (`requestMediaKeySystemAccess('com.widevine.alpha')` → `NotSupportedError`), so DRM sites (Spotify, Netflix) still do not play; that needs castLabs' ECS build of Electron.
 
 Chromium tells the browser nothing when a key system is refused (no permission request, no console message), and players such as Spotify's just leave Play disabled. So `src/preload/drmNotice.ts` replaces `Navigator.prototype.requestMediaKeySystemAccess` in the main world (`contextBridge.executeInMainWorld`) with a Proxy that returns Chromium's own promise and only watches it; the visible difference is `toString()` without the name. On a `NotSupportedError` for anything but Clear Key it asks `drm:unavailable` (`src/main/drmNotice.ts`), which allows one notice per site per run, and the page then shows a toast in a closed shadow root. Spotify probes at page load, so the toast comes before any click on Play.
 

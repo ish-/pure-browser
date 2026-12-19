@@ -4,7 +4,7 @@ import type { ExtensionDetails } from '../../../preload/preload-ui';
 import './Recommendations.css';
 
 /*
- * Extensions recommended on browser://home for what Pure leaves out on purpose:
+ * Extensions recommended on browser://home for what Sygn leaves out on purpose:
  * bookmarks and saved passwords. "Add" opens the extension's Web Store page, whose
  * install goes through electron-chrome-web-store; the card follows installs, removals
  * and on/off through `extensions:changed`. A card's ✕ adds its ID to the
@@ -29,14 +29,14 @@ const RECOMMENDATIONS: Recommendation[] = [
     id: 'ldgfbffkinooeloadekpmfoklnobpien',
     name: 'Raindrop.io',
     topic: 'Bookmarks',
-    description: 'Pure has no bookmarks. Save, tag and search pages, synced across devices.',
+    description: 'Sygn has no bookmarks. Save, tag and search pages, synced across devices.',
     icon: Bookmark,
   },
   {
     id: 'nngceckbapebfimnlniiiahkandclblb',
     name: 'Bitwarden',
     topic: 'Passwords',
-    description: 'Pure does not keep passwords. An open-source vault, synced across devices.',
+    description: 'Sygn does not keep passwords. An open-source vault, synced across devices.',
     icon: KeyRound,
   },
 ];

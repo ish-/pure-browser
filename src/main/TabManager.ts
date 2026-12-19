@@ -394,7 +394,7 @@ export class TabManager {
           createWindow: (options) => {
             // Electron passes the new webContents in `options`, though its types leave it out.
             const adopt = (options as { webContents?: Electron.WebContents }).webContents;
-            if (!adopt) throw new Error('pure-browser: window.open without a webContents');
+            if (!adopt) throw new Error('Sygn: window.open without a webContents');
             const newId = this.openTab(url, true, id, adopt);
             return this.tabs.get(newId)?.view?.webContents ?? adopt;
           },

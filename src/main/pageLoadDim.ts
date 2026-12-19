@@ -54,26 +54,26 @@ function dimCss({ effect, blurPx, durationMs, tintColor, tintOpacity }: PageLoad
 ::backdrop { ${run(name)} }`;
   if (effect !== 'blur') {
     return `
-@keyframes pure-browser-load-fade { to { opacity: ${FADE_OPACITY}; } }
-:root { ${run('pure-browser-load-fade')} }${topLayer('pure-browser-load-fade')}
+@keyframes sygn-load-fade { to { opacity: ${FADE_OPACITY}; } }
+:root { ${run('sygn-load-fade')} }${topLayer('sygn-load-fade')}
 `;
   }
   // The box's blur and tint come only from the animation: an !important declaration of either
   // (as `all` would make) beats an animation.
   const tint = tintOpacity > 0 ? `color-mix(in srgb, ${tintColor} ${tintOpacity}%, transparent)` : 'transparent';
   return `
-@keyframes pure-browser-load-blur {
+@keyframes sygn-load-blur {
   from { backdrop-filter: blur(0px); background-color: transparent; }
   to { backdrop-filter: blur(${blurPx}px); background-color: ${tint}; }
 }
-@keyframes pure-browser-load-blur-top { to { filter: blur(${blurPx}px); } }
+@keyframes sygn-load-blur-top { to { filter: blur(${blurPx}px); } }
 :root::after {
   content: '' !important; display: block !important; position: fixed !important; inset: 0 !important;
   width: auto !important; height: auto !important; margin: 0 !important; padding: 0 !important;
   border: 0 !important; transform: none !important; filter: none !important; opacity: 1 !important;
   z-index: 2147483647 !important; pointer-events: none !important;
-  ${run('pure-browser-load-blur')}
-}${topLayer('pure-browser-load-blur-top')}
+  ${run('sygn-load-blur')}
+}${topLayer('sygn-load-blur-top')}
 `;
 }
 

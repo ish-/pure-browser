@@ -94,7 +94,7 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
       const win = windowFor(host, details.windowId);
       const manager = host.getManager(win);
       const wc = manager?.openTabForExtension(details.url || 'browser://home', details.active !== false);
-      if (!wc) throw new Error('pure-browser: could not create tab');
+      if (!wc) throw new Error('Sygn: could not create tab');
       return [wc, win];
     },
 
@@ -128,7 +128,7 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
   // `browser` → patched `chrome` in extension contexts (see the preload for why).
   const compatPreload = path.join(__dirname, '../preload/preload-extension-compat.js');
   for (const type of ['service-worker', 'frame'] as const) {
-    ses.registerPreloadScript({ id: `pure-browser-webext-compat-${type}`, type, filePath: compatPreload });
+    ses.registerPreloadScript({ id: `sygn-webext-compat-${type}`, type, filePath: compatPreload });
   }
 
   // chrome.action.openPopup() from an extension makes the library create its own

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- pure-browser app icon: an origami swan.
+  <!-- Sygn app icon: an origami swan.
        Render: rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png -->
   <defs>
     <filter id="iconShadow" color-interpolation-filters="sRGB" x="-10%" y="-10%" width="120%" height="125%">

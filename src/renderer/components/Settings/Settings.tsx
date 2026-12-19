@@ -896,7 +896,7 @@ export function Settings() {
 
   const AboutSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">About Pure Browser</h3>
+      <h3 class="Settings__section-title">About Sygn</h3>
 
       <div class="Settings__about mt-2">
         <div class="Settings__about-row">

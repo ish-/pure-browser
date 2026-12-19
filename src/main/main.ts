@@ -1007,7 +1007,7 @@ app.whenReady().then(async () => {
     app.dock?.setIcon(APP_ICON);
     // Without these the About panel says "Electron" with Electron's version
     app.setAboutPanelOptions({
-      applicationName: 'pure-browser',
+      applicationName: app.name,
       applicationVersion: app.getVersion(),
       version: `Electron ${process.versions.electron}`,
     });

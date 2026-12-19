@@ -1,8 +1,9 @@
 {
-  "name": "pure-browser",
+  "name": "sygn",
+  "productName": "Sygn",
   "version": "1.0.0",
   "description": "",
-  "main": "dist/main/pure-browser.js",
+  "main": "dist/main/sygn.js",
   "scripts": {
     "dev:renderer": "vite -c vite.renderer.config.ts",
     "dev:main": "vite build -c vite.main.config.ts --watch",

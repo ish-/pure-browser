@@ -279,7 +279,7 @@ it does because `setupExtensions` registers it later. Checked 2026-12-17 on a se
 
 Electron never fires either (checked with a probe extension on Electron 45.8). Extensions do their
 first-run setup in `onInstalled`. Bitwarden turns on its inline autofill menu only there: the
-setting's default is off, so in pure-browser its menu never appeared on login fields, while autofill
+setting's default is off, so in Sygn its menu never appeared on login fields, while autofill
 by shortcut worked. `extensionInstallEvents.ts` now fires `install` and `update` (§2).
 
 - Extensions installed before this, which were recorded silently on the first run, never get their
@@ -360,7 +360,7 @@ NODE_ENV=production node_modules/electron/dist/Electron.app/Contents/MacOS/Elect
   `chrome.declarativeNetRequest.*`. Content-script worlds are visible after `Runtime.enable`, as
   isolated contexts named after the extension.
 - `9339` is the Node main process. Load app modules relative to the bundle, e.g.
-  `require('module').createRequire('<repo>/dist/main/pure-browser.js')('electron-chrome-web-store').installExtension('<id>')`.
+  `require('module').createRequire('<repo>/dist/main/sygn.js')('electron-chrome-web-store').installExtension('<id>')`.
 - Menu accelerators need a focused window. To avoid stealing focus, call the bridge from the overlay
   page instead: `window.browserAPI.showExtensions()`. For a handler that reads
   `BrowserWindow.getFocusedWindow()`, `focus()` the window from main and call the menu item's

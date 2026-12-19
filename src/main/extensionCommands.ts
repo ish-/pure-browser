@@ -76,7 +76,7 @@ interface Command {
 
 const isMac = process.platform === 'darwin';
 const EXECUTE_ACTION = new Set(['_execute_action', '_execute_browser_action', '_execute_page_action']);
-const OURS = 'pure-browser';
+const OURS = 'Sygn';
 /** Distance of a popup opened by its shortcut from the window's right edge. */
 const POPUP_MARGIN = 8;
 

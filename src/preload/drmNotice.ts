@@ -81,7 +81,7 @@ function showNotice(): void {
     + ' z-index: 2147483647 !important;';
   const notice = h('div', { class: 'notice', role: 'alert' },
     h('div', { class: 'title' }, 'Protected content can’t play here'),
-    'This site uses DRM (Widevine), which pure-browser doesn’t have, so its music and video won’t start.',
+    'This site uses DRM (Widevine), which Sygn doesn’t have, so its music and video won’t start.',
   );
   closedShadow(host, NOTICE_CSS).append(notice);
   document.documentElement.appendChild(host);

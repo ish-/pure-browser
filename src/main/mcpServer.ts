@@ -18,12 +18,12 @@ import {
  * The MCP server agents use to work in shared tabs (agentAccess.ts decides which).
  *
  * Transport: newline-delimited JSON-RPC (MCP's stdio framing) over a Unix socket in
- * userData, or a named pipe on Windows. Agents start bin/pure-browser-mcp.cjs as a
+ * userData, or a named pipe on Windows. Agents start bin/sygn-mcp.cjs as a
  * stdio server; it only pipes stdin and stdout to the socket. A socket rather than a
  * TCP port: only processes of the same user can open it, and no web page can.
  */
 
-const SERVER_NAME = 'pure-browser';
+const SERVER_NAME = 'sygn';
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 /** macOS limits a socket path to 104 bytes (sun_path), Linux to 108. */
 const SOCKET_PATH_MAX = 103;
@@ -33,16 +33,16 @@ const LINE_MAX = 16 * 1024 * 1024;
 const isMac = process.platform === 'darwin';
 
 /**
- * Where the server listens. bin/pure-browser-mcp.cjs computes the same path:
+ * Where the server listens. bin/sygn-mcp.cjs computes the same path:
  * keep the two in step.
  */
 export function agentSocketPath(userData = app.getPath('userData')): string {
   const hash = crypto.createHash('sha256').update(userData).digest('hex').slice(0, 16);
-  if (process.platform === 'win32') return `\\\\.\\pipe\\pure-browser-mcp-${hash}`;
+  if (process.platform === 'win32') return `\\\\.\\pipe\\sygn-mcp-${hash}`;
   const inUserData = path.join(userData, 'mcp', 'agent.sock');
   if (Buffer.byteLength(inUserData) <= SOCKET_PATH_MAX) return inUserData;
   // A deep --user-data-dir: the per-user temp folder instead.
-  return path.join(os.tmpdir(), `pure-browser-mcp-${hash}.sock`);
+  return path.join(os.tmpdir(), `sygn-mcp-${hash}.sock`);
 }
 
 /* ────── JSON-RPC ────── */
@@ -297,7 +297,7 @@ const TOOLS: Tool[] = [
 /** The greeting: what this server is, how access works, and the tabs shared at the time. */
 function instructions(): string {
   return [
-    'pure-browser is the web browser the user is using. You can read and control only the tabs the user has shared with you; you never see the others.',
+    'Sygn is the web browser the user is using. You can read and control only the tabs the user has shared with you; you never see the others.',
     '',
     tabsText(),
     '',
@@ -371,7 +371,7 @@ class Session {
         return {
           protocolVersion: PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: SERVER_NAME, title: 'pure-browser', version: app.getVersion() },
+          serverInfo: { name: SERVER_NAME, title: 'Sygn', version: app.getVersion() },
           instructions: instructions(),
         };
       }

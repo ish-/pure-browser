@@ -32,11 +32,11 @@ const END_MARGIN_MS = 40;
 const FADE_WORLD_ID = 1719;
 
 const FADE_CSS = `
-@keyframes pure-browser-close-fade { to { opacity: 0; } }
-:root { animation: pure-browser-close-fade ${FADE_MS}ms ease-out forwards !important; }
-:modal { animation: pure-browser-close-fade ${FADE_MS}ms ease-out forwards !important; }
-:popover-open { animation: pure-browser-close-fade ${FADE_MS}ms ease-out forwards !important; }
-::backdrop { animation: pure-browser-close-fade ${FADE_MS}ms ease-out forwards !important; }
+@keyframes sygn-close-fade { to { opacity: 0; } }
+:root { animation: sygn-close-fade ${FADE_MS}ms ease-out forwards !important; }
+:modal { animation: sygn-close-fade ${FADE_MS}ms ease-out forwards !important; }
+:popover-open { animation: sygn-close-fade ${FADE_MS}ms ease-out forwards !important; }
+::backdrop { animation: sygn-close-fade ${FADE_MS}ms ease-out forwards !important; }
 `;
 
 interface CanvasBackground {
