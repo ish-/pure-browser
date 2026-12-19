@@ -1,6 +1,6 @@
-import { createSignal, onMount, createEffect, createMemo, For, Show } from 'solid-js';
+import { createSignal, onMount, createMemo, For, Show } from 'solid-js';
 import { Search, Trash2, Clock, Globe } from 'lucide-solid';
-import Fuse, { type FuseResult } from 'fuse.js';
+import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import './History.css';
 
 interface HistoryEntry {
@@ -53,7 +53,7 @@ function groupByDate(entries: HistoryEntry[]): DateGroup[] {
 }
 
 /** Highlight matching portions of text */
-function highlightMatch(text: string, indices: ReadonlyArray<[number, number]> | undefined) {
+function highlightMatch(text: string, indices: Ranges | undefined) {
   if (!indices || indices.length === 0) return text;
   const parts: (string | { match: string })[] = [];
   let lastEnd = 0;
@@ -70,7 +70,6 @@ export function History() {
   const [allEntries, setAllEntries] = createSignal<HistoryEntry[]>([]);
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selected, setSelected] = createSignal<Set<string>>(new Set());
-  const [fuseResults, setFuseResults] = createSignal<FuseResult<HistoryEntry>[]>([]);
   let inputRef: HTMLInputElement | undefined;
   let contentRef: HTMLDivElement | undefined;
 
@@ -87,49 +86,21 @@ export function History() {
     setTimeout(() => inputRef?.focus(), 50);
   });
 
-  // Fuse.js instance for fuzzy search
-  const fuse = createMemo(() => {
-    return new Fuse(allEntries(), {
-      keys: [
-        { name: 'title', weight: 0.7 },
-        { name: 'url', weight: 0.3 },
-      ],
-      threshold: 0.4,
-      includeMatches: true,
-      minMatchCharLength: 1,
-    });
+  const index = createMemo(() => wordIndex(allEntries(), PAGE_FIELDS));
+
+  const results = createMemo(() => {
+    const q = searchQuery().trim();
+    return q ? index().search(q, 500) : [];
   });
 
-  // Filtered entries
-  createEffect(() => {
-    const q = searchQuery().trim();
-    if (!q) {
-      setFuseResults([]);
-      return;
-    }
-    const results = fuse().search(q, { limit: 500 });
-    setFuseResults(results);
-  });
-
-  const displayEntries = createMemo(() => {
-    const q = searchQuery().trim();
-    if (!q) return allEntries();
-    return fuseResults().map((r) => r.item);
-  });
+  const displayEntries = createMemo(() => (searchQuery().trim() ? results().map((r) => r.item) : allEntries()));
 
   const groups = createMemo(() => groupByDate(displayEntries()));
 
   // Match highlights map: entryId -> { title: indices, url: indices }
   const matchMap = createMemo(() => {
-    const map = new Map<string, { title?: ReadonlyArray<[number, number]>; url?: ReadonlyArray<[number, number]> }>();
-    for (const r of fuseResults()) {
-      const info: { title?: ReadonlyArray<[number, number]>; url?: ReadonlyArray<[number, number]> } = {};
-      for (const m of r.matches || []) {
-        if (m.key === 'title') info.title = m.indices as ReadonlyArray<[number, number]>;
-        if (m.key === 'url') info.url = m.indices as ReadonlyArray<[number, number]>;
-      }
-      map.set(r.item.id, info);
-    }
+    const map = new Map<string, { title: Ranges; url: Ranges }>();
+    for (const r of results()) map.set(r.item.id, { title: r.ranges[0], url: r.ranges[1] });
     return map;
   });
 
@@ -179,7 +150,7 @@ export function History() {
   };
 
   // Render highlighted text
-  const HighlightedText = (props: { text: string; indices?: ReadonlyArray<[number, number]> }) => {
+  const HighlightedText = (props: { text: string; indices?: Ranges }) => {
     const parts = createMemo(() => highlightMatch(props.text, props.indices));
     return (
       <span>

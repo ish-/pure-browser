@@ -1,21 +1,14 @@
 import { createSignal, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
 import { Search, Globe, X, Volume2, VolumeX, Bot } from 'lucide-solid';
-import Fuse from 'fuse.js';
 import type { TabInfo } from '@/preload/preload-ui';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
+import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
 
-const fuseOptions = {
-  keys: ['title', 'url'],
-  threshold: 0.3, // Fuzzy match
-};
-
 function filterTabs(tabs: Tab[], query: string): Tab[] {
-  const q = query.trim();
-  if (!q) return tabs;
-  return new Fuse(tabs, fuseOptions).search(q).map(result => result.item);
+  return query.trim() ? searchWords(tabs, query, PAGE_FIELDS) : tabs;
 }
 
 /** The page's icon (a data URL from src/main/favicon.ts), or a globe without one or if it fails to decode. */

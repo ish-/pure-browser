@@ -134,7 +134,7 @@ export class HistoryManager {
   }
 
   /**
-   * Get recent entries (up to 5000) for renderer-side Fuse.js search.
+   * Get recent entries (up to 5000) for the renderer's word search (src/renderer/search/wordSearch.ts).
    * Optionally filtered by date range.
    */
   public getAll(startTime?: number, endTime?: number): HistoryEntry[] {
@@ -149,7 +149,7 @@ export class HistoryManager {
 
   /**
    * Server-side substring search (LIKE). Used for quick IPC lookups.
-   * The renderer additionally runs Fuse.js for fuzzy matching.
+   * The renderer searches by words on its own (src/renderer/search/wordSearch.ts).
    */
   public search(query: string, limit: number = 100): HistoryEntry[] {
     if (!query) return this.stmtGetAll.all() as HistoryEntry[];

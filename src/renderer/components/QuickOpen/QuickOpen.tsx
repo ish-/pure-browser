@@ -1,10 +1,10 @@
 import { createSignal, createMemo, createEffect, on, onMount, onCleanup, For, Show, Switch, Match, JSX } from 'solid-js';
 import { ChevronRight, Clock, Hash, Puzzle } from 'lucide-solid';
-import Fuse from 'fuse.js';
 import type { HistoryEntry, OutlineResult } from '@/preload/preload-ui';
 import { CommandId, commandSpec, commandAccelerator, paletteCommands } from '@/shared/commands';
 import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { PARTITION, runExtensionAction } from '@/renderer/components/Extensions/extensionActions';
+import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import './QuickOpen.css';
 
 /**
@@ -32,22 +32,11 @@ export const QUICK_OPEN_PLACEHOLDERS: Record<QuickOpenPrefix, string> = {
 const MOD = isMac ? '⌘' : 'Ctrl+';
 const ENTER = isMac ? '⏎' : 'Enter';
 
-type Matches = ReadonlyArray<[number, number]>;
-
-/**
- * Fuse's fuzzy match also reports stray letters ("P[a]ge: C[o]py [a]s"): keep only runs
- * at least as long as the query, up to 3 letters, so the highlight shows what matched.
- */
-function significant(matches: Matches | undefined, query: string): Matches | undefined {
-  const min = Math.min(3, Math.max(1, query.length));
-  return matches?.filter(([start, end]) => end - start + 1 >= min);
-}
-
 interface QuickItem {
   key: string;
   label: string;
-  /** Fuse match ranges in `label`, highlighted. */
-  matches?: Matches;
+  /** Matched ranges in `label`, highlighted. */
+  matches?: Ranges;
   /** A second, muted line (a URL). */
   detail?: string;
   /** Shown in the icon box instead of `icon`: a short text such as H2. */
@@ -59,7 +48,7 @@ interface QuickItem {
   hint?: JSX.Element;
 }
 
-function Highlighted(props: { text: string; matches?: Matches }) {
+function Highlighted(props: { text: string; matches?: Ranges }) {
   const parts = () => {
     const out: Array<{ text: string; match: boolean }> = [];
     let last = 0;
@@ -234,11 +223,11 @@ function CommandList(props: { filter: string; anchor: () => { x: number; y: numb
         const i = recent.indexOf(e.key);
         return i === -1 ? recent.length : i;
       };
-      return [...all].sort((a, b) => rank(a) - rank(b)).map((entry) => ({ entry, matches: undefined as Matches | undefined }));
+      return [...all].sort((a, b) => rank(a) - rank(b)).map((entry) => ({ entry, matches: undefined as Ranges | undefined }));
     }
-    return new Fuse(all, { keys: ['label'], threshold: 0.4, ignoreLocation: true, includeMatches: true })
+    return wordIndex(all, [{ text: (e) => e.label }])
       .search(props.filter)
-      .map((r) => ({ entry: r.item, matches: significant(r.matches?.[0]?.indices, props.filter) }));
+      .map((r) => ({ entry: r.item, matches: r.ranges[0] }));
   });
 
   createEffect(on(() => props.filter, () => setSelected(0)));
@@ -300,11 +289,11 @@ function OutlineList(props: { filter: string }) {
   const minLevel = createMemo(() => Math.min(6, ...(outline()?.items.map((i) => i.level) ?? [])));
 
   const results = createMemo(() => {
-    const all = (outline()?.items ?? []).map((item, index) => ({ item, index, matches: undefined as Matches | undefined }));
+    const all = (outline()?.items ?? []).map((item, index) => ({ item, index, matches: undefined as Ranges | undefined }));
     if (!props.filter) return all;
-    return new Fuse(all, { keys: ['item.text'], threshold: 0.3, ignoreLocation: true, includeMatches: true })
+    return wordIndex(all, [{ text: (r) => r.item.text }])
       .search(props.filter)
-      .map((r) => ({ ...r.item, matches: significant(r.matches?.[0]?.indices, props.filter) }))
+      .map((r) => ({ ...r.item, matches: r.ranges[0] }))
       .sort((a, b) => a.index - b.index); // document order reads like the page
   });
 
@@ -373,28 +362,14 @@ function HistoryList(props: { filter: string }) {
     window.browserAPI.historyGetAll().then(setEntries, () => {});
   });
 
-  const fuse = createMemo(
-    () =>
-      new Fuse(entries(), {
-        keys: [
-          { name: 'title', weight: 0.6 },
-          { name: 'url', weight: 0.4 },
-        ],
-        threshold: 0.4,
-        ignoreLocation: true,
-        includeMatches: true,
-      }),
-  );
+  const index = createMemo(() => wordIndex(entries(), PAGE_FIELDS));
 
   const results = createMemo(() => {
-    if (!props.filter) return entries().slice(0, HISTORY_LIMIT).map((entry) => ({ entry, matches: undefined as Matches | undefined }));
-    return fuse()
-      .search(props.filter, { limit: HISTORY_LIMIT })
-      .map((r) => ({
-        entry: r.item,
-        // Only matches in the title can be highlighted: that is what the label shows.
-        matches: r.item.title ? significant(r.matches?.find((m) => m.key === 'title')?.indices, props.filter) : undefined,
-      }));
+    if (!props.filter) return entries().slice(0, HISTORY_LIMIT).map((entry) => ({ entry, matches: undefined as Ranges | undefined }));
+    return index()
+      .search(props.filter, HISTORY_LIMIT)
+      // The label is the title, or the URL of a page without one.
+      .map((r) => ({ entry: r.item, matches: r.item.title ? r.ranges[0] : r.ranges[1] }));
   });
 
   createEffect(on(() => props.filter, () => setSelected(0)));

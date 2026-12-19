@@ -1,6 +1,6 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo } from 'solid-js';
 import { Search, Clock, ArrowUpRight } from 'lucide-solid';
-import Fuse from 'fuse.js';
+import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import './Omnibar.css';
 
 interface HistoryEntry {
@@ -15,7 +15,7 @@ interface Suggestion {
   type: 'history' | 'search';
   title: string;
   url: string;
-  matchIndices?: { title?: ReadonlyArray<[number, number]>; url?: ReadonlyArray<[number, number]> };
+  matchIndices?: { title?: Ranges; url?: Ranges };
 }
 
 export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'current-tab' }) {
@@ -58,18 +58,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     }
   });
 
-  // Fuse instance for fuzzy matching history
-  const fuse = createMemo(() => {
-    return new Fuse(historyEntries(), {
-      keys: [
-        { name: 'title', weight: 0.6 },
-        { name: 'url', weight: 0.4 },
-      ],
-      threshold: 0.4,
-      includeMatches: true,
-      minMatchCharLength: 1,
-    });
-  });
+  const index = createMemo(() => wordIndex(historyEntries(), PAGE_FIELDS));
 
   // Compute suggestions reactively
   createEffect(() => {
@@ -80,7 +69,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       return;
     }
 
-    const results = fuse().search(query, { limit: 8 });
+    const results = index().search(query, 8);
     
     // Deduplicate by URL
     const seen = new Set<string>();
@@ -88,16 +77,11 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     for (const r of results) {
       if (seen.has(r.item.url)) continue;
       seen.add(r.item.url);
-      const matchInfo: Suggestion['matchIndices'] = {};
-      for (const m of r.matches || []) {
-        if (m.key === 'title') matchInfo.title = m.indices as ReadonlyArray<[number, number]>;
-        if (m.key === 'url') matchInfo.url = m.indices as ReadonlyArray<[number, number]>;
-      }
       historySuggestions.push({
         type: 'history',
         title: r.item.title,
         url: r.item.url,
-        matchIndices: matchInfo,
+        matchIndices: { title: r.ranges[0], url: r.ranges[1] },
       });
     }
 
@@ -177,7 +161,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   });
 
   /** Render text with highlighted match portions */
-  const HighlightedText = (props: { text: string; indices?: ReadonlyArray<[number, number]> }) => {
+  const HighlightedText = (props: { text: string; indices?: Ranges }) => {
     if (!props.indices || props.indices.length === 0) return <>{props.text}</>;
     const parts: Array<string | { match: string }> = [];
     let lastEnd = 0;
