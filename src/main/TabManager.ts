@@ -13,6 +13,7 @@ import { fadeOutAndClose } from './tabCloseFade';
 import { dimPage, undimPage, dimWhileNavigating, PageLoadDim } from './pageLoadDim';
 import { watchLoadErrors, showsLoadError } from './loadErrors';
 import { isCrash, askAboutCrash, askAboutHang, exitHungPage } from './tabCrash';
+import { watchBeforeUnload, markReload } from './beforeUnload';
 import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
 import type { TaskPages } from './tasks';
 
@@ -347,6 +348,10 @@ export class TabManager {
         openInNewTabAndSwitch: (url) => this.openTab(url, true, id),
       });
 
+      // A page whose beforeunload cancels leaving (YouTube Music while it plays) asks, as Chrome
+      // does, instead of silently staying put (beforeUnload.ts).
+      watchBeforeUnload(view.webContents, this.mainWindow);
+
       // window.open and links to a new tab become tabs that show the webContents Chromium created for
       // them, so `window.opener`, postMessage and the popup's window.close() keep working (sign-in
       // and payment popups need them). A popup's window.close() destroys its webContents, and the
@@ -659,6 +664,7 @@ export class TabManager {
     if (!this.activeTabId) return;
     const activeTab = this.tabs.get(this.activeTabId);
     if (activeTab?.view) {
+      markReload(activeTab.view.webContents);
       if (ignoreCache) {
         activeTab.view.webContents.reloadIgnoringCache();
       } else {

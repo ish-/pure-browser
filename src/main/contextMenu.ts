@@ -1,5 +1,6 @@
 import { Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
 import { getExtensionContextMenuItems } from './extensions';
+import { markReload } from './beforeUnload';
 
 export interface ContextMenuLinkHandlers {
   openInNewTab?: (url: string) => void;
@@ -44,6 +45,7 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
       {
         label: 'Reload',
         click: () => {
+          markReload(webContents);
           webContents.reload();
         }
       },
