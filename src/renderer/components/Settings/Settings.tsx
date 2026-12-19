@@ -11,6 +11,7 @@ import {
   Palette,
   RotateCcw,
   KeyRound,
+  Gauge,
 } from 'lucide-solid';
 import type { SitePermissionEntry } from '../../../preload/preload-ui';
 import './Settings.css';
@@ -57,6 +58,18 @@ export interface BrowserSettings {
   // Tabs
   switchToNewTab: boolean;
 
+  // Performance: tabs not on screen (src/main/tabLifecycle.ts)
+  tabSleepAfterMinutes: number; // the page is closed, 0: never
+  tabSleepOnMemoryPressure: boolean; // sooner while the system is short of memory
+  tabSleepWarnAfterMinutes: number; // …after this while macOS reports 'warn'
+  tabFreeze: 'off' | 'battery' | 'always'; // the page stops running
+  tabFreezeAfterMinutes: number;
+  tabArchiveAfterHours: number; // closed into the archive (src/main/tabArchive.ts), 0: never
+  tabKeepAwakeAudioMinutes: number; // after the page last played sound
+  tabKeepAwakeBackgroundActivity: boolean; // a title or icon that changes while hidden
+  tabKeepAwakeUnsavedInput: boolean; // text typed and not sent
+  tabExemptSites: string[]; // hosts left alone, subdomains included
+
   // Content
   enableJavascript: boolean;
   enableImages: boolean;
@@ -92,6 +105,16 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   downloadPath: '',
   askBeforeDownload: true,
   switchToNewTab: true,
+  tabSleepAfterMinutes: 60,
+  tabSleepOnMemoryPressure: true,
+  tabSleepWarnAfterMinutes: 15,
+  tabFreeze: 'off',
+  tabFreezeAfterMinutes: 10,
+  tabArchiveAfterHours: 0,
+  tabKeepAwakeAudioMinutes: 5,
+  tabKeepAwakeBackgroundActivity: true,
+  tabKeepAwakeUnsavedInput: true,
+  tabExemptSites: [],
   enableJavascript: true,
   enableImages: true,
   enableWebGL: true,
@@ -102,17 +125,52 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
 /*  Helpers                                               */
 /* ────────────────────────────────────────────────────── */
 
-type Section = 'general' | 'appearance' | 'privacy' | 'permissions' | 'search' | 'downloads' | 'shortcuts' | 'about';
+type Section = 'general' | 'appearance' | 'performance' | 'privacy' | 'permissions' | 'search' | 'downloads' | 'shortcuts' | 'about';
 
 const NAV_ITEMS: { id: Section; label: string; icon: typeof SettingsIcon }[] = [
   { id: 'general', label: 'General', icon: SettingsIcon },
   { id: 'search', label: 'Search Engine', icon: Search },
   { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'performance', label: 'Performance', icon: Gauge },
   { id: 'privacy', label: 'Privacy & Security', icon: Shield },
   { id: 'permissions', label: 'Site Permissions', icon: KeyRound },
   { id: 'downloads', label: 'Downloads', icon: Download },
   { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
   { id: 'about', label: 'About', icon: Info },
+];
+
+/* Choices of the Performance section (src/main/tabLifecycle.ts). */
+
+/** The settings Reset to defaults in Performance puts back. */
+const PERFORMANCE_KEYS = [
+  'tabSleepAfterMinutes', 'tabSleepOnMemoryPressure', 'tabSleepWarnAfterMinutes', 'tabFreeze', 'tabFreezeAfterMinutes',
+  'tabArchiveAfterHours', 'tabKeepAwakeAudioMinutes', 'tabKeepAwakeBackgroundActivity', 'tabKeepAwakeUnsavedInput', 'tabExemptSites',
+] as const satisfies ReadonlyArray<keyof BrowserSettings>;
+
+type NumericKey = 'tabSleepAfterMinutes' | 'tabSleepWarnAfterMinutes' | 'tabFreezeAfterMinutes' | 'tabArchiveAfterHours' | 'tabKeepAwakeAudioMinutes';
+
+/** "After 15 minutes", "After 1 hour", "After 6 hours". */
+const afterMinutes = (m: number) =>
+  m === 1 ? 'After 1 minute' : m < 60 || m % 60 !== 0 ? `After ${m} minutes` : m === 60 ? 'After 1 hour' : `After ${m / 60} hours`;
+const minutes = (values: number[]) => values.map(m => ({ value: m, label: afterMinutes(m) }));
+
+const SLEEP_OPTIONS = [{ value: 0, label: 'Never' }, ...minutes([15, 30, 60, 120, 360, 720, 1440])];
+const WARN_OPTIONS = minutes([5, 10, 15, 30, 60]);
+const FREEZE_OPTIONS = minutes([5, 10, 15, 30, 60]);
+const ARCHIVE_OPTIONS = [
+  { value: 0, label: 'Never' },
+  { value: 12, label: '12 hours' },
+  { value: 24, label: '1 day' },
+  { value: 72, label: '3 days' },
+  { value: 168, label: '1 week' },
+  { value: 720, label: '30 days' },
+];
+const AUDIO_OPTIONS = [
+  { value: 0, label: 'Not after it stops' },
+  { value: 1, label: 'For 1 minute' },
+  { value: 5, label: 'For 5 minutes' },
+  { value: 15, label: 'For 15 minutes' },
+  { value: 60, label: 'For 1 hour' },
 ];
 
 const SEARCH_ENGINES: { value: string; label: string; url: string }[] = [
@@ -161,6 +219,7 @@ export function Settings() {
   const [section, setSection] = createSignal<Section>('general');
   const [settings, setSettings] = createSignal<BrowserSettings>({ ...DEFAULT_SETTINGS });
   const [permissions, setPermissions] = createSignal<SitePermissionEntry[]>([]);
+  const [archivedCount, setArchivedCount] = createSignal(0);
 
   async function loadPermissions() {
     try {
@@ -170,8 +229,14 @@ export function Settings() {
     }
   }
 
+  /** Put the Performance section's settings back to their defaults. */
+  function resetPerformance() {
+    for (const key of PERFORMANCE_KEYS) update(key, DEFAULT_SETTINGS[key]);
+  }
+
   // Load persisted settings on mount
   onMount(async () => {
+    window.browserAPI?.archivedTabs?.().then(list => setArchivedCount(list.length), () => {});
     if (window.browserAPI?.settingsGet) {
       try {
         const saved = await window.browserAPI.settingsGet();
@@ -211,8 +276,9 @@ export function Settings() {
   }
 
   function handleClearData() {
-    if (confirm('Clear all browsing data? This includes history, cookies, cache and local storage.')) {
+    if (confirm('Clear all browsing data? This includes history, cookies, cache, local storage, downloads and archived tabs.')) {
       window.browserAPI?.settingsClearBrowsingData?.();
+      setArchivedCount(0);
     }
   }
 
@@ -550,7 +616,7 @@ export function Settings() {
         />
       </Row>
 
-      <Row label="Clear data on exit" desc="Automatically clear history, cookies and cache when quitting">
+      <Row label="Clear data on exit" desc="Automatically clear history, cookies, cache, downloads and archived tabs when quitting">
         <Toggle value={settings().clearDataOnExit} onChange={v => update('clearDataOnExit', v)} />
       </Row>
 
@@ -671,6 +737,130 @@ export function Settings() {
     </div>
   );
 
+  /**
+   * A number setting as a select. A value set in settings.json that is not among the choices is
+   * listed too, labelled by `custom`, rather than showing an empty box.
+   */
+  const NumberSelect = (props: { key: NumericKey; options: { value: number; label: string }[]; custom: (value: number) => string }) => {
+    const options = () => {
+      const value = Number(settings()[props.key]);
+      if (props.options.some(o => o.value === value)) return props.options;
+      return [...props.options, { value, label: props.custom(value) }].sort((a, b) => a.value - b.value);
+    };
+    return (
+      <select
+        class="Settings__select"
+        value={String(settings()[props.key])}
+        onChange={e => update(props.key, Number(e.currentTarget.value))}
+      >
+        <For each={options()}>{o => <option value={String(o.value)}>{o.label}</option>}</For>
+      </select>
+    );
+  };
+
+  const PerformanceSection = () => (
+    <div class="Settings__section">
+      <h3 class="Settings__section-title">Performance</h3>
+
+      <h4 class="Settings__subsection-title">Sleep</h4>
+      <Row
+        label="Put inactive tabs to sleep"
+        desc="A sleeping tab gives its memory back and loads again when you switch to it, scrolled where you left it"
+      >
+        <NumberSelect key="tabSleepAfterMinutes" options={SLEEP_OPTIONS} custom={afterMinutes} />
+      </Row>
+      <Row
+        label="Sooner when memory runs low"
+        desc="When memory runs out, the tab unused longest sleeps at once"
+      >
+        <Toggle value={settings().tabSleepOnMemoryPressure} onChange={v => update('tabSleepOnMemoryPressure', v)} />
+      </Row>
+      <Show when={settings().tabSleepOnMemoryPressure}>
+        <Row label="While memory is short" desc="When macOS reports memory pressure (yellow in Activity Monitor)">
+          <NumberSelect key="tabSleepWarnAfterMinutes" options={WARN_OPTIONS} custom={afterMinutes} />
+        </Row>
+      </Show>
+
+      <h4 class="Settings__subsection-title">Freeze</h4>
+      <Row
+        label="Freeze inactive tabs"
+        desc="A frozen tab stops running and wakes at once, but keeps its memory. Its background work stops too: uploads, players, workers"
+      >
+        <select
+          class="Settings__select"
+          value={settings().tabFreeze}
+          onChange={e => update('tabFreeze', e.currentTarget.value as BrowserSettings['tabFreeze'])}
+        >
+          <option value="off">Never</option>
+          <option value="battery">On battery power</option>
+          <option value="always">Always</option>
+        </select>
+      </Row>
+      <Show when={settings().tabFreeze !== 'off'}>
+        <Row label="Freeze after">
+          <NumberSelect key="tabFreezeAfterMinutes" options={FREEZE_OPTIONS} custom={afterMinutes} />
+        </Row>
+      </Show>
+
+      <h4 class="Settings__subsection-title">Archive</h4>
+      <Row
+        label="Archive tabs not opened for"
+        desc="An archived tab is closed with its history; ⌘P finds it below the open tabs and opens it where you left it"
+      >
+        <NumberSelect key="tabArchiveAfterHours" options={ARCHIVE_OPTIONS} custom={h => `${h} hours`} />
+      </Row>
+      <Row label="Archived tabs" desc={archivedCount() === 1 ? '1 tab' : `${archivedCount()} tabs`}>
+        <button
+          class="Settings__btn Settings__btn--danger"
+          disabled={archivedCount() === 0}
+          onClick={() => {
+            window.browserAPI?.clearArchivedTabs?.();
+            setArchivedCount(0);
+          }}
+        >
+          Clear
+        </button>
+      </Row>
+
+      <h4 class="Settings__subsection-title">Keep tabs as they are</h4>
+      <Row label="After a tab played sound" desc="Not while it plays, muted too">
+        <NumberSelect key="tabKeepAwakeAudioMinutes" options={AUDIO_OPTIONS} custom={m => `For ${m} minutes`} />
+      </Row>
+      <Row label="Tabs that update in the background" desc="A title or icon that changes while hidden, like an unread count. Low memory still sleeps them">
+        <Toggle value={settings().tabKeepAwakeBackgroundActivity} onChange={v => update('tabKeepAwakeBackgroundActivity', v)} />
+      </Row>
+      <Row label="Tabs with text you have not sent" desc="Typed into a field or editor of the page, not to sleep or archive">
+        <Toggle value={settings().tabKeepAwakeUnsavedInput} onChange={v => update('tabKeepAwakeUnsavedInput', v)} />
+      </Row>
+      <Row label="These sites" desc="One per line, subdomains included">
+        <textarea
+          class="Settings__input Settings__textarea"
+          rows={3}
+          spellcheck={false}
+          placeholder="mail.example.com"
+          value={settings().tabExemptSites.join('\n')}
+          onChange={e => update('tabExemptSites', e.currentTarget.value.split('\n').map(s => s.trim()).filter(Boolean))}
+        />
+      </Row>
+      <div class="mt-2 px-1">
+        <p class="text-xs text-gray-400">
+          Always kept: tabs using the camera or microphone, with DevTools open, shared with an agent, and a
+          popup under an hour old with the tab that opened it. Put Other Tabs to Sleep in the command
+          palette sleeps the rest at once.
+        </p>
+      </div>
+
+      <div class="mt-6">
+        <button class="Settings__btn Settings__btn--ghost" onClick={resetPerformance}>
+          <span class="inline-flex items-center gap-1.5">
+            <RotateCcw size={14} />
+            Reset to defaults
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+
   const DownloadsSection = () => (
     <div class="Settings__section">
       <h3 class="Settings__section-title">Downloads</h3>
@@ -773,6 +963,7 @@ export function Settings() {
           <Show when={section() === 'general'}><GeneralSection /></Show>
           <Show when={section() === 'search'}><SearchSection /></Show>
           <Show when={section() === 'appearance'}><AppearanceSection /></Show>
+          <Show when={section() === 'performance'}><PerformanceSection /></Show>
           <Show when={section() === 'privacy'}><PrivacySection /></Show>
           <Show when={section() === 'permissions'}><PermissionsSection /></Show>
           <Show when={section() === 'downloads'}><DownloadsSection /></Show>

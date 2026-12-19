@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, session, type WebContents } from 'electron'
 import * as fs from 'fs';
 import * as path from 'path';
 import { writeFileAtomic } from './writeFileAtomic';
+import { noteMediaCapture } from './tabLifecycle';
 
 /*
  * Site permissions: camera, microphone, location and the rest.
@@ -305,7 +306,11 @@ export function setupSitePermissions(h: SitePermissionsHost) {
   host = h;
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
-    decideRequest(wc, permission, details as Record<string, any>).then(callback, (err) => {
+    decideRequest(wc, permission, details as Record<string, any>).then((allowed) => {
+      // A page using the camera or microphone does not freeze, sleep or get archived (tabLifecycle.ts).
+      if (allowed && permission === 'media' && !wc.isDestroyed()) noteMediaCapture(wc);
+      callback(allowed);
+    }, (err) => {
       console.error(`[Permissions] ${permission} request failed:`, err);
       callback(false);
     });

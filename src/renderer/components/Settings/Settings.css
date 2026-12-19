@@ -71,6 +71,11 @@
   @apply text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4;
 }
 
+/* A group of rows within a section (Performance: Sleep, Freeze, Archive…) */
+.Settings__subsection-title {
+  @apply text-sm font-semibold text-gray-700 mt-6 mb-1 first-of-type:mt-0;
+}
+
 /* ─── Row ─── */
 .Settings__row {
   @apply flex items-center justify-between py-3 border-b border-gray-100 last:border-b-0;
@@ -143,6 +148,10 @@
   @apply text-gray-500 hover:bg-gray-100;
 }
 
+.Settings__btn:disabled {
+  @apply opacity-40 cursor-default pointer-events-none;
+}
+
 /* ─── Shortcut table ─── */
 .Settings__shortcut-grid {
   @apply grid grid-cols-[1fr_auto] gap-x-8 gap-y-2;
@@ -184,6 +193,11 @@
 
 .Settings__input--days {
   @apply min-w-0 w-20 text-right;
+}
+
+/* One entry a line (tabExemptSites) */
+.Settings__textarea {
+  @apply min-w-[260px] font-mono text-xs resize-y;
 }
 
 .Settings__range-value {

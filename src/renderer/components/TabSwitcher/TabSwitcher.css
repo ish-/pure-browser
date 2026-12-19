@@ -60,6 +60,15 @@
   @apply text-violet-400 ring-1 ring-inset ring-violet-400/60;
 }
 
+/* Its page is not loaded (src/main/tabLifecycle.ts): a dashed ring and a faded icon, as Chrome marks a discarded tab */
+.TabSwitcher__item-icon.--asleep {
+  @apply outline-dashed outline-1 -outline-offset-1 outline-gray-500;
+}
+
+.TabSwitcher__item-icon.--asleep > * {
+  @apply opacity-50 grayscale;
+}
+
 .TabSwitcher__item-content {
   @apply flex flex-1 flex-col overflow-hidden;
 }
@@ -92,6 +101,11 @@
 
 .TabSwitcher__item-url {
   @apply text-xs text-gray-400 truncate;
+}
+
+/* An archived tab's row (src/main/tabArchive.ts): when it went there */
+.TabSwitcher__item-archived {
+  @apply text-amber-300/80;
 }
 
 .TabSwitcher__empty {

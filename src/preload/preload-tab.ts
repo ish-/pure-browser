@@ -3,10 +3,13 @@ import { watchProtectedContent } from './drmNotice';
 import { holdMediaUntilShown } from './backgroundMedia';
 import { drawLoadErrorPage } from './errorPage';
 import { closedShadow, h } from './shadowDom';
+import { answerLifecycleQuestions } from './tabLifecycle';
 
 watchProtectedContent();
 // A background tab's media waits until the tab is shown (backgroundMedia.ts).
 holdMediaUntilShown();
+// Whether the page holds typed text or Web Locks, before it freezes or sleeps (src/main/tabLifecycle.ts).
+answerLifecycleQuestions();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).
 drawLoadErrorPage();
 

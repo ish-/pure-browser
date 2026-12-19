@@ -16,6 +16,8 @@ import { isCrash, askAboutCrash, askAboutHang, exitHungPage } from './tabCrash';
 import { watchBeforeUnload, markReload } from './beforeUnload';
 import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './httpAuth';
 import type { TaskPages } from './tasks';
+import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
+import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -53,6 +55,12 @@ export interface TabData {
   adopt?: Electron.WebContents;
   /** Referrer and form data for the first load of `url` (a link opened in the background). Cleared in initTabView. */
   load?: Electron.LoadURLOptions;
+  /**
+   * When it was last on screen: set when its view is hidden (syncTabVisibility), none while it
+   * shows. Saved in the session, so tabLifecycle.ts counts toward freezing, sleep and the archive
+   * across restarts.
+   */
+  lastSeenAt?: number;
 }
 
 /** What the tab switcher gets for each tab (`update-tabs`). */
@@ -66,10 +74,12 @@ export interface TabInfo {
   agent?: AgentTabState;
   /** Data URL of the page's icon; none for internal pages and pages without one. */
   favicon?: string;
+  /** Its page is not loaded: put to sleep (tabLifecycle.ts), or restored and not opened since. Loads when switched to. */
+  asleep?: boolean;
 }
 
 export interface TabManagerState {
-  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; openerId?: string; favicon?: string }>;
+  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; openerId?: string; favicon?: string; lastSeenAt?: number }>;
   openOrder: string[];
   switchHistory: string[];
   activeTabId: string | null;
@@ -176,7 +186,7 @@ export class TabManager {
       initialState.tabs.forEach(({ navHistory, navEntries, ...tab }) => {
         const entries = navHistory?.entries.length ? navHistory.entries : [tab.url];
         const currentIndex = Math.min(Math.max(navHistory?.currentIndex ?? 0, 0), entries.length - 1);
-        this.tabs.set(tab.id, { ...tab, navHistory: { entries, currentIndex }, savedEntries: navEntries });
+        this.tabs.set(tab.id, { ...tab, navHistory: { entries, currentIndex }, savedEntries: navEntries, lastSeenAt: tab.lastSeenAt ?? Date.now() });
         const numericId = parseInt(tab.id.replace('tab-', ''));
         if (!isNaN(numericId) && numericId >= this.tabCounter) {
           this.tabCounter = numericId + 1;
@@ -518,9 +528,12 @@ export class TabManager {
     view.webContents.on('audio-state-changed', () => this.broadcastTabsUpdate());
     view.webContents.on('render-process-gone', (_e, details) => void this.tabCrashed(id, details));
     view.webContents.on('unresponsive', () => void this.tabHung(id));
+    // What keeps the page as it is: sound, the camera, an unread count in its title (tabLifecycle.ts).
+    watchTabForLifecycle(view.webContents);
     // A popup's window.close() destroys its webContents: the tab goes with it, back to the tab in
     // MRU order. Registered before trackTab, whose own echo (removeTab) then finds nothing. Not
-    // while the window closes: main.ts has dropped this manager by then.
+    // while the window closes: main.ts has dropped this manager by then, nor for a tab put to
+    // sleep: sleepTab takes its view away first.
     view.webContents.once('destroyed', () => {
       if (!this.windowClosing && this.tabs.get(id)?.view === view) this.closeTab(id);
     });
@@ -1068,7 +1081,66 @@ export class TabManager {
       if (!view || !wc || wc.isDestroyed()) continue;
       const visible = shown.has(id) || agentTabState(wc) !== undefined;
       if (view.getVisible() !== visible) view.setVisible(visible);
+      if (visible) {
+        tab.lastSeenAt = undefined;
+        // Thaws it, and frozen tabs of its origin (tabLifecycle.ts)
+        pageOnScreen(wc);
+      } else {
+        tab.lastSeenAt ??= Date.now();
+      }
     }
+  }
+
+  /** URLs of the tabs whose views show: on screen, waiting to come in front, or an agent's. */
+  public shownTabUrls(): string[] {
+    const urls: string[] = [];
+    for (const tab of this.tabs.values()) {
+      if (tab.view?.webContents && !tab.view.webContents.isDestroyed() && tab.view.getVisible()) urls.push(tab.url);
+    }
+    return urls;
+  }
+
+  /** Tabs tabLifecycle.ts may freeze, put to sleep or archive: those not on screen, loaded or asleep. */
+  public lifecycleCandidates(): LifecycleCandidate[] {
+    const list: LifecycleCandidate[] = [];
+    for (const [id, tab] of this.tabs) {
+      if (id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId) continue;
+      const view = tab.view;
+      const wc = view?.webContents;
+      // Shown (an agent's tab), or its page is going
+      if (view && (!wc || wc.isDestroyed() || view.getVisible())) continue;
+      list.push({ id, url: tab.url, wc, lastSeenAt: tab.lastSeenAt ?? Date.now() });
+    }
+    return list;
+  }
+
+  /**
+   * Put a hidden tab to sleep (tabLifecycle.ts): keep its history with page state (scroll, form
+   * values), as the session does, and close its page. It stays in both orderings and the
+   * timeline, and switching to it loads it again from that history (initTabView), as a tab
+   * restored from the session.
+   */
+  public sleepTab(id: string): boolean {
+    const tab = this.tabs.get(id);
+    const view = tab?.view;
+    const wc = view?.webContents;
+    if (!tab || !view || !wc || wc.isDestroyed() || view.getVisible()) return false;
+    if (id === this.frontTabId() || id === this.pendingShow?.tabId) return false;
+
+    const { navHistory, navEntries } = this.sessionHistory(tab);
+    if (navHistory) tab.navHistory = navHistory;
+    tab.savedEntries = navEntries;
+    // First, so the 'destroyed' handler of initTabView does not close the tab.
+    tab.view = undefined;
+    this.frameWaiters.delete(wc);
+    try {
+      this.mainWindow.contentView.removeChildView(view);
+    } catch (e) {}
+    wc.close();
+
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+    return true;
   }
 
   /** The tab's page drew a frame after it was shown (preload's 'tab:frame'): a hidden tab waiting for that comes to the front. */
@@ -1131,14 +1203,15 @@ export class TabManager {
    * Close any tab. State is updated before the view is destroyed, so the
    * extensions library's 'destroyed' → removeTab echo finds nothing to close.
    * @param keepUi If the active tab is closed, switch to the next one without hiding the overlay.
+   * @param remember Offer it to Cmd+Shift+T (closedTabs); not when it goes to the archive.
    */
-  public closeTab(id: string, keepUi: boolean = false) {
+  public closeTab(id: string, keepUi: boolean = false, remember: boolean = true) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     const wasActive = id === this.activeTabId;
 
     // While the view still lives: its history with page state (scroll, forms), as the session keeps it.
-    closedTabs.push({
+    if (remember) closedTabs.push({
       id, url: tab.url, title: tab.title, openerId: tab.openerId, favicon: tab.favicon,
       ...this.sessionHistory(tab),
       windowId: this.mainWindow.id,
@@ -1231,6 +1304,48 @@ export class TabManager {
     } else {
       this.openOrder.push(id);
     }
+    this.switchToTab(id);
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  /**
+   * Close a tab not on screen into the archive (tabLifecycle.ts, tabArchive.ts), with its history
+   * and page state, as the session keeps them. Not offered to Cmd+Shift+T: Cmd+P finds it.
+   */
+  public archiveTab(id: string): boolean {
+    const tab = this.tabs.get(id);
+    if (!tab || id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId) return false;
+    if (tab.view?.getVisible()) return false;
+    storeArchivedTab({
+      url: tab.url,
+      title: tab.title,
+      favicon: tab.favicon,
+      lastSeenAt: tab.lastSeenAt ?? Date.now(),
+      ...this.sessionHistory(tab),
+    });
+    this.closeTab(id, false, false);
+    return true;
+  }
+
+  /** Open an archived tab again (tabArchive.ts), at the end, where it was in its history and page. */
+  public restoreArchivedTab(archived: ArchivedTab) {
+    if (this.isInternalUrl(archived.url)) {
+      this.openInternalPage(archived.url);
+      return;
+    }
+    const id = `tab-${this.tabCounter++}`;
+    const entries = archived.navHistory?.entries.length ? archived.navHistory.entries : [archived.url];
+    const currentIndex = Math.min(Math.max(archived.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
+    this.tabs.set(id, {
+      id,
+      url: archived.url,
+      title: archived.title,
+      favicon: archived.favicon,
+      navHistory: { entries, currentIndex },
+      savedEntries: archived.navEntries,
+    });
+    this.openOrder.push(id);
     this.switchToTab(id);
     this.broadcastTabsUpdate();
     this.onStateChange();
@@ -1493,6 +1608,7 @@ export class TabManager {
                   muted: t.muted === true,
                   agent: wc ? agentTabState(wc) : undefined,
                   favicon: t.favicon,
+                  asleep: !t.view,
               };
           });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
@@ -1632,6 +1748,7 @@ export class TabManager {
         title: t.title,
         openerId: t.openerId,
         favicon: t.favicon,
+        lastSeenAt: t.view?.getVisible() ? Date.now() : t.lastSeenAt,
         ...this.sessionHistory(t),
       })),
       openOrder: [...this.openOrder],

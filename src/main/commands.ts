@@ -2,6 +2,7 @@ import { BrowserWindow, clipboard, MenuItemConstructorOptions } from 'electron';
 import { CommandId, commandSpec, commandAccelerator } from '../shared/commands';
 import type { TabManager } from './TabManager';
 import { toggleAgentAccess } from './agentAccess';
+import { sleepOtherTabs } from './tabLifecycle';
 
 /**
  * What each command in src/shared/commands.ts does. The menu (main.ts) and the
@@ -52,6 +53,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.next': ({ manager }) => manager?.handleTabNavigate('next'),
   'tab.previous': ({ manager }) => manager?.handleTabNavigate('prev'),
   'tab.toggleMute': ({ manager }) => manager?.toggleActiveTabMute(),
+  'tab.sleepOthers': ({ manager }) => manager && void sleepOtherTabs(manager),
   'agent.shareTab': ({ manager }) => manager && toggleAgentAccess(manager),
 
   'page.openUrl': ({ manager }) => manager?.showOmnibar('current-tab'),

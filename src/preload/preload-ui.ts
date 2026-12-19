@@ -11,12 +11,14 @@ import type { ExtensionDetails } from '../main/installedExtensions';
 import type { ExtensionUpdatesState } from '../main/extensionUpdates';
 import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
+import type { ArchivedTabInfo } from '../main/tabArchive';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
 export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
+export type { ArchivedTabInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 export interface ExtensionInfo {
@@ -114,6 +116,12 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onPermissionsChanged: (callback: () => void) => {
     ipcRenderer.on('permissions:changed', () => callback());
   },
+
+  // Archived tabs (Cmd+P, browser://settings → Performance), see src/main/tabArchive.ts
+  archivedTabs: (): Promise<ArchivedTabInfo[]> => ipcRenderer.invoke('archive:list'),
+  restoreArchivedTab: (id: string) => ipcRenderer.send('archive:restore', id),
+  removeArchivedTab: (id: string) => ipcRenderer.send('archive:remove', id),
+  clearArchivedTabs: () => ipcRenderer.send('archive:clear'),
 
   // Downloads (browser://downloads), see src/main/downloads.ts
   downloadsList: (): Promise<DownloadEntry[]> => ipcRenderer.invoke('downloads:list'),
@@ -227,6 +235,13 @@ declare global {
       permissionsClear: () => void;
       /** A site decided in a prompt, or another page changed the list. */
       onPermissionsChanged: (callback: () => void) => void;
+      // Archived tabs
+      /** Tabs closed into the archive (src/main/tabLifecycle.ts), newest first. */
+      archivedTabs: () => Promise<ArchivedTabInfo[]>;
+      /** Open an archived tab again in this window, where it was. */
+      restoreArchivedTab: (id: string) => void;
+      removeArchivedTab: (id: string) => void;
+      clearArchivedTabs: () => void;
       // Downloads
       /** Every listed download, newest first. */
       downloadsList: () => Promise<DownloadEntry[]>;

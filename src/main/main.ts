@@ -21,6 +21,8 @@ import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
+import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
+import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
 import { sampleTasks, endTaskProcess } from './tasks';
 import { setupAgentAccess } from './agentAccess';
@@ -95,6 +97,17 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   enableWebGL: true,
   hiddenRecommendations: [], // extension IDs whose card the user hid on browser://home (Recommendations.tsx)
   extensionsMinimumReleaseAge: 10, // days an update stays the newest before Auto-update installs it (extensionUpdates.ts)
+  // Tabs not on screen (tabLifecycle.ts); the same defaults in Settings.tsx, whose Performance section resets them
+  tabSleepAfterMinutes: 60,              // the page is closed, 0: never
+  tabSleepOnMemoryPressure: true,        // sooner while the system is short of memory
+  tabSleepWarnAfterMinutes: 15,          // …after this while macOS reports 'warn'
+  tabFreeze: 'off',                      // 'off' | 'battery' | 'always': the page stops running
+  tabFreezeAfterMinutes: 10,
+  tabArchiveAfterHours: 0,               // closed into the archive (tabArchive.ts), 0: never
+  tabKeepAwakeAudioMinutes: 5,           // after the page last played sound
+  tabKeepAwakeBackgroundActivity: true,  // a title or icon that changes while hidden (unread counts)
+  tabKeepAwakeUnsavedInput: true,        // text typed and not sent
+  tabExemptSites: [],                    // hosts left alone, subdomains included
 };
 
 function loadSettings(): Record<string, any> {
@@ -688,6 +701,7 @@ function applySetting(key: string, value: any) {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
   if (key === 'extensionsMinimumReleaseAge') extensionUpdateSettingsChanged();
+  if (key.startsWith('tab') && key in DEFAULT_SETTINGS) tabLifecycleSettingsChanged();
   // The overlay draws the backdrop behind its dialogs itself (App.tsx).
   if (key.startsWith('overlayBackdrop')) {
     for (const manager of windowManagers.values()) manager.sendToUi('settings:changed', key, value);
@@ -718,6 +732,7 @@ ipcMain.on('settings:reset', () => {
   applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   extensionUpdateSettingsChanged();
+  tabLifecycleSettingsChanged();
 });
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
@@ -822,6 +837,7 @@ ipcMain.on('settings:clear-browsing-data', async () => {
     await session.defaultSession.clearAuthCache();
     historyManager.clearAll();
     clearDownloads();
+    clearArchivedTabs();
     console.log('[Main] Browsing data cleared.');
   } catch (err) {
     console.error('[Main] Failed to clear browsing data:', err);
@@ -858,6 +874,19 @@ ipcMain.on('permissions:set', (_event, origin: string, key: string, decision: De
 ipcMain.on('permissions:clear', () => {
   clearSitePermissions();
 });
+
+// Archived tabs (tabArchive.ts): Cmd+P finds them, browser://settings counts and clears them
+ipcMain.handle('archive:list', () => listArchivedTabs());
+
+ipcMain.on('archive:restore', (event, id: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  const archived = manager ? takeArchivedTab(String(id)) : undefined;
+  if (manager && archived) manager.restoreArchivedTab(archived);
+});
+
+ipcMain.on('archive:remove', (_event, id: unknown) => removeArchivedTab(String(id)));
+ipcMain.on('archive:clear', () => clearArchivedTabs());
 
 // Downloads (browser://downloads), see downloads.ts
 ipcMain.handle('downloads:list', () => listDownloads());
@@ -1013,6 +1042,8 @@ app.whenReady().then(async () => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('permissions:changed');
     },
   });
+  // Tabs not looked at for a while freeze, sleep and get archived (tabLifecycle.ts)
+  setupTabLifecycle({ managers: () => windowManagers.values(), settings: () => browserSettings });
   // Agents over MCP: only tabs the user shares (agentAccess.ts), through the socket of mcpServer.ts
   setupAgentAccess(windowManagers);
   void startAgentServer();
@@ -1098,6 +1129,7 @@ app.on('before-quit', async () => {
       await session.defaultSession.clearStorageData();
       await session.defaultSession.clearCache();
       historyManager.clearAll();
+      clearArchivedTabs(); // addresses and form contents; the downloads list clears itself in downloads.ts
       console.log('[Main] Cleared browsing data on exit per settings.');
     } catch (err) {
       console.error('[Main] Failed to clear browsing data on exit:', err);

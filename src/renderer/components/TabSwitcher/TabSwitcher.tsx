@@ -1,14 +1,34 @@
 import { createSignal, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
 import { Search, Globe, X, Volume2, VolumeX, Bot } from 'lucide-solid';
-import type { TabInfo } from '@/preload/preload-ui';
+import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
 
+/** A row: an open tab, or one from the archive (src/main/tabArchive.ts), whose id is `archived:<id>`. */
+type Row = Tab & { archivedAt?: number };
+
+const ARCHIVED_PREFIX = 'archived:';
+/** Archived tabs listed below the open ones, at most. */
+const ARCHIVED_MAX = 20;
+
 function filterTabs(tabs: Tab[], query: string): Tab[] {
   return query.trim() ? searchWords(tabs, query, PAGE_FIELDS) : tabs;
+}
+
+function archivedRow(a: ArchivedTabInfo): Row {
+  return { id: ARCHIVED_PREFIX + a.id, title: a.title, url: a.url, favicon: a.favicon, audible: false, muted: false, asleep: true, archivedAt: a.archivedAt };
+}
+
+/** "today", "yesterday", "3 days ago", "5 weeks ago". */
+function ago(time: number): string {
+  const days = Math.floor((Date.now() - time) / 86_400_000);
+  if (days < 1) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  return `${Math.floor(days / 7)} weeks ago`;
 }
 
 /** The page's icon (a data URL from src/main/favicon.ts), or a globe without one or if it fails to decode. */
@@ -63,6 +83,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [currentIntent, setCurrentIntent] = createSignal(props.intent || 'search');
+  const [archived, setArchived] = createSignal<Row[]>([]);
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -76,6 +97,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
     // mode is already open (tabs list and ordering both change), or Cmd+Shift+P while Cmd+P is.
     setSearchQuery(intent === 'search' ? props.query ?? '' : '');
     setSelectedIndex(intent === 'navigate' && props.tabs.length > 1 ? 1 : 0);
+    // Searching finds archived tabs below the open ones.
+    window.browserAPI?.archivedTabs?.().then((list) => setArchived(list.map(archivedRow)), () => setArchived([]));
     // Focus the search input when switching to search mode
     if (intent === 'search') inputRef?.focus();
   }));
@@ -92,13 +115,24 @@ export function TabSwitcher(props: TabSwitcherProps) {
   createEffect(on(() => props.tabs, (tabs, prevTabs) => {
     if (!prevTabs) return;
     const index = selectedIndex();
-    const selectedId = filterTabs(prevTabs, searchQuery())[index]?.id;
-    const list = filterTabs(tabs, searchQuery());
+    const selectedId = rowsFor(prevTabs)[index]?.id;
+    const list = rowsFor(tabs);
     const kept = list.findIndex(t => t.id === selectedId);
     setSelectedIndex(kept !== -1 ? kept : Math.max(0, Math.min(index, list.length - 1)));
   }, { defer: true }));
 
-  const closeTab = (tabId: string) => window.browserAPI?.closeTab(tabId);
+  /** Close an open tab, or take an archived one out of the archive. */
+  const closeTab = (tabId: string) => {
+    if (!tabId.startsWith(ARCHIVED_PREFIX)) return window.browserAPI?.closeTab(tabId);
+    window.browserAPI?.removeArchivedTab(tabId.slice(ARCHIVED_PREFIX.length));
+    setArchived((list) => list.filter((row) => row.id !== tabId));
+  };
+  /** Switch to an open tab, or open an archived one again where it was. */
+  const activate = (row: Row | undefined) => {
+    if (!row || !window.browserAPI) return;
+    if (row.id.startsWith(ARCHIVED_PREFIX)) window.browserAPI.restoreArchivedTab(row.id.slice(ARCHIVED_PREFIX.length));
+    else window.browserAPI.switchTab(row.id);
+  };
   const toggleMute = (tabId: string) => window.browserAPI?.toggleTabMute(tabId);
 
   onMount(() => {
@@ -126,10 +160,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
             window.browserAPI.openUrl(searchQuery().trim());
           }
         } else {
-          const selectedTab = filteredTabs()[selectedIndex()];
-          if (selectedTab && window.browserAPI) {
-            window.browserAPI.switchTab(selectedTab.id);
-          }
+          activate(filteredTabs()[selectedIndex()]);
         }
       }
     };
@@ -150,12 +181,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
       });
     };
 
-    const handleTabSwitchSelect = () => {
-      const selectedTab = filteredTabs()[selectedIndex()];
-      if (selectedTab && window.browserAPI) {
-        window.browserAPI.switchTab(selectedTab.id);
-      }
-    };
+    const handleTabSwitchSelect = () => activate(filteredTabs()[selectedIndex()]);
 
     if (window.browserAPI && window.browserAPI.onTabSwitcherAction) {
       window.browserAPI.onTabSwitcherAction((action) => {
@@ -188,7 +214,14 @@ export function TabSwitcher(props: TabSwitcherProps) {
     });
   });
 
-  const filteredTabs = () => filterTabs(props.tabs, searchQuery());
+  /** The open tabs that match, then, while searching, the archived ones that do. */
+  const rowsFor = (tabs: Tab[]): Row[] => {
+    const query = searchQuery();
+    const open: Row[] = filterTabs(tabs, query);
+    if (currentIntent() !== 'search' || !query.trim()) return open;
+    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX)];
+  };
+  const filteredTabs = () => rowsFor(props.tabs);
 
   // Scroll active item into view
   createEffect(() => {
@@ -229,12 +262,12 @@ export function TabSwitcher(props: TabSwitcherProps) {
             class={`TabSwitcher__item ${index === selectedIndex() ? '--selected' : ''}`}
             onClick={(e) => {
               e.stopPropagation();
-              if (window.browserAPI) window.browserAPI.switchTab(tab.id);
+              activate(tab);
             }}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              if (window.browserAPI) window.browserAPI.switchTab(tab.id);
+              activate(tab);
             }}
             onAuxClick={(e) => {
               // Middle click closes, as on a tab strip
@@ -245,8 +278,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
             }}
           >
             <div
-              class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''}`}
-              title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : undefined}
+              class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''} ${tab.asleep ? '--asleep' : ''}`}
+              title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
             >
                 <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
                   <Bot size={16} />
@@ -254,17 +287,24 @@ export function TabSwitcher(props: TabSwitcherProps) {
             </div>
             <div class="TabSwitcher__item-content">
               <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
-              <span class="TabSwitcher__item-url">{tab.url}</span>
+              <span class="TabSwitcher__item-url">
+                <Show when={tab.archivedAt}>
+                  <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
+                </Show>
+                {tab.url}
+              </span>
             </div>
             <div class="TabSwitcher__item-actions">
-              <RowAction
-                class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
-                title={tab.muted ? 'Unmute tab' : 'Mute tab'}
-                run={() => toggleMute(tab.id)}
-              >
-                {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-              </RowAction>
-              <RowAction title="Close tab" run={() => closeTab(tab.id)}>
+              <Show when={!tab.archivedAt}>
+                <RowAction
+                  class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
+                  title={tab.muted ? 'Unmute tab' : 'Mute tab'}
+                  run={() => toggleMute(tab.id)}
+                >
+                  {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </RowAction>
+              </Show>
+              <RowAction title={tab.archivedAt ? 'Remove from the archive' : 'Close tab'} run={() => closeTab(tab.id)}>
                 <X size={14} />
               </RowAction>
             </div>
