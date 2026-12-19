@@ -118,8 +118,13 @@ export function showsLoadError(wc: WebContents): boolean {
  * it to the tab's history.
  */
 export function watchLoadErrors(wc: WebContents, onFailed: () => void): void {
-  wc.on('certificate-error', (event, url, error, certificate, callback, isMainFrame) => {
+  wc.on('certificate-error', (event, url, error, certificate, cb, isMainFrame) => {
     event.preventDefault();
+    // Answer only once Electron has emitted the event on app too. It emits on the WebContents
+    // first, then converts the URL again for app from the error handler that the callback owns:
+    // answering here frees the handler, and that second conversion reads freed memory, at worst
+    // a SIGSEGV of the whole browser (Electron 45.8, App::AllowCertificateError).
+    const callback = (allow: boolean) => setImmediate(() => cb(allow));
     const host = hostOf(url);
     if (exceptions.has(exceptionKey(host, certificate.fingerprint, error))) {
       callback(true);
