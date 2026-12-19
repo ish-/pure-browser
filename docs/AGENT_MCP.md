@@ -10,6 +10,8 @@ The browser must be running: the MCP server lives inside it (`src/main/mcpServer
 claude mcp add sygn -- node /path/to/pure-browser/bin/sygn-mcp.cjs
 ```
 
+`browser://home` shows this command with the paths filled in (and `--user-data-dir` when the profile is not the default one), with a Copy button, and says when the server is not running.
+
 Options for the script:
 - `--user-data-dir=<dir>`: the profile the browser runs with, if it is not the default one;
 - `--socket=<path>`: the socket itself. The browser logs it at startup as `[Agent] MCP server listening on …`.

@@ -1,4 +1,4 @@
-import { app, type WebContents } from 'electron';
+import { app, ipcMain, type WebContents } from 'electron';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as net from 'node:net';
@@ -43,6 +43,31 @@ export function agentSocketPath(userData = app.getPath('userData')): string {
   if (Buffer.byteLength(inUserData) <= SOCKET_PATH_MAX) return inUserData;
   // A deep --user-data-dir: the per-user temp folder instead.
   return path.join(os.tmpdir(), `sygn-mcp-${hash}.sock`);
+}
+
+/** How to connect an agent, shown on browser://home (`agent:connect-info`). */
+export interface AgentConnectInfo {
+  /** `claude mcp add …` for this profile, ready to paste into a shell. */
+  command: string;
+  listening: boolean;
+  /** Why the server is not listening. */
+  error?: string;
+}
+
+let serverState: Pick<AgentConnectInfo, 'listening' | 'error'> = { listening: false, error: 'The server has not started yet.' };
+
+function shellArg(arg: string): string {
+  if (/^[\w./=:@%+-]+$/.test(arg)) return arg;
+  return process.platform === 'win32' ? `"${arg}"` : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+export function agentConnectInfo(): AgentConnectInfo {
+  const script = path.join(app.getAppPath(), 'bin', 'sygn-mcp.cjs');
+  const userData = app.getPath('userData');
+  const args = ['claude', 'mcp', 'add', 'sygn', '--', 'node', shellArg(script)];
+  // The script finds the default profile's socket by itself, as Electron names the folder after app.name.
+  if (userData !== path.join(app.getPath('appData'), app.name)) args.push(shellArg(`--user-data-dir=${userData}`));
+  return { command: args.join(' '), ...serverState };
 }
 
 /* ────── JSON-RPC ────── */
@@ -427,6 +452,7 @@ function socketInUse(socketPath: string): Promise<boolean> {
 
 /** Start listening for agents. Call once, after setupAgentAccess. */
 export async function startAgentServer() {
+  ipcMain.handle('agent:connect-info', () => agentConnectInfo());
   onAgentAccessRevoked(detachAgent);
   const socketPath = agentSocketPath();
   const isPipe = process.platform === 'win32';
@@ -439,6 +465,7 @@ export async function startAgentServer() {
     if (fs.existsSync(socketPath)) {
       if (await socketInUse(socketPath)) {
         console.error(`[Agent] Another instance serves ${socketPath}; agents connect to that one.`);
+        serverState = { listening: false, error: `Another instance serves ${socketPath}; agents connect to that one.` };
         return;
       }
       fs.rmSync(socketPath, { force: true });
@@ -446,11 +473,17 @@ export async function startAgentServer() {
   }
 
   const server = net.createServer((socket) => new Session(socket));
-  server.on('error', (err) => console.error('[Agent] MCP server failed:', err));
+  server.on('error', (err) => {
+    console.error('[Agent] MCP server failed:', err);
+    serverState = { listening: false, error: err.message };
+  });
   // Owner-only from the moment the socket exists.
   const umask = isPipe ? undefined : process.umask(0o077);
   try {
-    server.listen(socketPath, () => console.log(`[Agent] MCP server listening on ${socketPath}`));
+    server.listen(socketPath, () => {
+      console.log(`[Agent] MCP server listening on ${socketPath}`);
+      serverState = { listening: true };
+    });
   } finally {
     if (umask !== undefined) process.umask(umask);
   }

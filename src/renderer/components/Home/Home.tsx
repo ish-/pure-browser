@@ -1,4 +1,5 @@
 import { Component } from 'solid-js';
+import { AgentConnect } from '../AgentConnect/AgentConnect';
 import { Hotkeys } from '../Hotkeys/Hotkeys';
 import { Recommendations } from '../Recommendations/Recommendations';
 
@@ -16,6 +17,7 @@ export const Home: Component = () => {
             </p>
         </div>
         <Recommendations />
+        <AgentConnect />
         <Hotkeys />
       </div>
     </div>

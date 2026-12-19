@@ -1,0 +1,51 @@
+/* How to connect an MCP agent, on browser://home – same muted palette as Recommendations.css */
+
+.AgentConnect {
+  @apply flex flex-col gap-2.5 w-full max-w-5xl px-8;
+}
+
+.AgentConnect__title {
+  @apply text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400;
+}
+
+.AgentConnect__card {
+  @apply flex gap-3.5 px-4 py-3 rounded-xl border border-slate-300/60 bg-white/50;
+}
+
+.AgentConnect__icon {
+  @apply flex items-center justify-center w-9 h-9 shrink-0 rounded-lg bg-slate-200/70 text-slate-500;
+}
+
+.AgentConnect__body {
+  @apply flex flex-col gap-2 flex-1 min-w-0;
+}
+
+.AgentConnect__lead {
+  @apply text-[13px] leading-5 text-slate-700;
+}
+
+.AgentConnect__command {
+  @apply flex items-start gap-2;
+}
+
+/* The page is select-none; the command can still be selected by hand. A long path wraps */
+.AgentConnect__code {
+  @apply flex-1 min-w-0 px-3 py-1 rounded-md bg-slate-200/50 font-mono text-[12px] leading-5 text-slate-600 select-text break-all;
+}
+
+.AgentConnect__copy {
+  @apply shrink-0 inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-slate-300/80 bg-white/80 text-[12px] font-medium text-slate-600 transition-colors;
+  box-shadow: 0 1px 0 rgb(15 23 42 / 0.06);
+}
+
+.AgentConnect__copy:hover {
+  @apply bg-white text-slate-800 border-slate-400/70;
+}
+
+.AgentConnect__note {
+  @apply flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] leading-5 text-slate-500;
+}
+
+.AgentConnect__error {
+  @apply text-[12px] leading-5 text-red-600/80;
+}

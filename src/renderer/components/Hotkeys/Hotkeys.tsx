@@ -2,7 +2,8 @@ import { Component, For, Show } from 'solid-js';
 import { HOTKEY_GROUPS, formatAccelerator } from './hotkeyGroups';
 import './Hotkeys.css';
 
-const Keys: Component<{ accelerator: string }> = (props) => (
+/** One key combination as keycaps; also used outside the cheat sheet (AgentConnect). */
+export const Keys: Component<{ accelerator: string }> = (props) => (
   <span class="Hotkeys__combo">
     <For each={formatAccelerator(props.accelerator)}>
       {(key) => <kbd class="Hotkeys__key">{key}</kbd>}

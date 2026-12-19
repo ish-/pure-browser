@@ -11,6 +11,7 @@ import type { ExtensionDetails } from '../main/installedExtensions';
 import type { ExtensionUpdatesState } from '../main/extensionUpdates';
 import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
+import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
@@ -19,6 +20,7 @@ export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
+export type { AgentConnectInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 export interface ExtensionInfo {
@@ -178,6 +180,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   tasksSample: (): Promise<TaskProcess[]> => ipcRenderer.invoke('tasks:sample'),
   tasksOpen: (windowId: number, tabId: string) => ipcRenderer.send('tasks:open', windowId, tabId),
   tasksEnd: (pid: number, created: number): Promise<boolean> => ipcRenderer.invoke('tasks:end', pid, created),
+
+  // Agents over MCP, see src/main/mcpServer.ts
+  agentConnectInfo: (): Promise<AgentConnectInfo> => ipcRenderer.invoke('agent:connect-info'),
 });
 
 // Task manager (src/main/tasks.ts): this process's footprint and V8 heap, which only it can ask for.
@@ -301,6 +306,9 @@ declare global {
       tasksOpen: (windowId: number, tabId: string) => void;
       /** End a process of the last sample; false if it cannot be ended or has changed. */
       tasksEnd: (pid: number, created: number) => Promise<boolean>;
+      // Agents over MCP
+      /** The command that connects Claude Code to this profile, and whether the server listens. */
+      agentConnectInfo: () => Promise<AgentConnectInfo>;
     };
     /** Injected by electron-chrome-extensions/browser-action. Partition '_self' = this page's session. */
     browserAction?: {
