@@ -24,6 +24,7 @@ import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
 import { setupDrmNotice } from './drmNotice';
 import { setupLoadErrors } from './loadErrors';
+import { writeFileAtomic } from './writeFileAtomic';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -105,7 +106,7 @@ function loadSettings(): Record<string, any> {
 
 function saveSettings(settings: Record<string, any>) {
   try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+    writeFileAtomic(SETTINGS_FILE, JSON.stringify(settings, null, 2));
     console.log('[Main] Settings saved.');
   } catch (err) {
     console.error('[Main] Failed to save settings:', err);
@@ -196,7 +197,7 @@ function saveSession() {
 
   const data: SessionData = { windows: windowsState };
   try {
-    fs.writeFileSync(SESSION_FILE, JSON.stringify(data, null, 2));
+    writeFileAtomic(SESSION_FILE, JSON.stringify(data, null, 2));
     console.log('[Main] Session saved.');
   } catch (err) {
     console.error('[Main] Failed to save session:', err);
@@ -225,7 +226,7 @@ async function saveSessionCookies() {
   try {
     const cookies = await session.defaultSession.cookies.get({});
     const sessionCookies = cookies.filter(c => !c.expirationDate);
-    fs.writeFileSync(SESSION_COOKIES_FILE, JSON.stringify(sessionCookies, null, 2));
+    writeFileAtomic(SESSION_COOKIES_FILE, JSON.stringify(sessionCookies, null, 2));
     console.log(`[Main] Saved ${sessionCookies.length} session cookies.`);
   } catch (err) {
     console.error('[Main] Failed to save session cookies:', err);

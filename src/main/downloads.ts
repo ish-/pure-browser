@@ -16,6 +16,7 @@ import { app, BrowserWindow, session, shell } from 'electron';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { writeFileAtomic } from './writeFileAtomic';
 
 export type DownloadState = 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted';
 
@@ -323,7 +324,7 @@ function save() {
   saveTimer = null;
   if (quitting) return;
   try {
-    fs.writeFileSync(listFile(), JSON.stringify(sorted().filter(listed)));
+    writeFileAtomic(listFile(), JSON.stringify(sorted().filter(listed)));
   } catch (err) {
     console.error('[Downloads] Failed to save the list:', err);
   }

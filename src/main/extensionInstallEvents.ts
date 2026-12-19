@@ -1,6 +1,7 @@
 import { app, session } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import { writeFileAtomic } from './writeFileAtomic';
 import { isExtensionInstalled } from './installedExtensions';
 
 /**
@@ -53,7 +54,7 @@ let saving: Promise<void> = Promise.resolve();
 
 function save() {
   saving = saving
-    .then(() => fs.promises.writeFile(recordFile(), JSON.stringify(seen, null, 2)))
+    .then(() => writeFileAtomic(recordFile(), JSON.stringify(seen, null, 2)))
     .catch((err) => console.error('[Extensions] Could not save extension-installs.json:', err));
 }
 

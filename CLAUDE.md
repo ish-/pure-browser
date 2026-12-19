@@ -126,6 +126,8 @@ Go to Heading (`src/main/pageOutline.ts`) is built like find in page: a serializ
 
 ### Persistence (all files in `app.getPath('userData')`)
 
+Every JSON file below is written with `writeFileAtomic` (`src/main/writeFileAtomic.ts`): to `<file>.tmp`, then `rename`. `fs.writeFileSync` truncates first, so a process killed mid-write left an empty `session.json`, and the next start lost every tab. Never write these files with `writeFileSync` directly.
+
 - `session.json` holds windows, bounds, tabs with their `navHistory`, `navEntries` and `favicon`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
 - `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.

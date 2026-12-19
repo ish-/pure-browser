@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, session, type WebContents } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import { writeFileAtomic } from './writeFileAtomic';
 
 /*
  * Site permissions: camera, microphone, location and the rest.
@@ -114,7 +115,7 @@ function load(): DecisionMap {
 
 function save() {
   try {
-    fs.writeFileSync(FILE, JSON.stringify(remembered, null, 2));
+    writeFileAtomic(FILE, JSON.stringify(remembered, null, 2));
   } catch (err) {
     console.error('[Permissions] Failed to save site permissions:', err);
   }
