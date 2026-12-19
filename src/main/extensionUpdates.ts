@@ -4,7 +4,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { readZipFile, unzipTo, verifyCrx, type VerifiedCrx } from './crx';
 import { closeExtensionPopup } from './extensionPopup';
-import { compareVersions, extensionsDir, loadAndStart, withExtensionLock } from './installedExtensions';
+import {
+  compareVersions, disabledExtensions, extensionsDir, loadAndStart, setExtensionEnabled, withExtensionLock,
+} from './installedExtensions';
 import { writeFileAtomic } from './writeFileAtomic';
 
 /**
@@ -15,8 +17,8 @@ import { writeFileAtomic } from './writeFileAtomic';
  * that updater is off (`autoUpdate: false` in extensions.ts). A hijacked developer account or a
  * sold extension reaches users through exactly such an update, correctly signed. Instead:
  *
- * - The Web Store's update server is asked every 5 h (and from "Check for updates") for the
- *   extensions that are on. A newer version becomes an offer: downloaded at once to
+ * - The Web Store's update server is asked every 5 h (and from "Check for updates") about every
+ *   extension installed from it, on or off. For one that is on, a newer version becomes an offer: downloaded at once to
  *   `userData/Extension Updates/`, checked (size and SHA-256 from the server's answer, CRX3
  *   signatures of the developer and of the Web Store, crx.ts), and compared with the installed
  *   manifest for the permissions and sites it adds.
@@ -25,9 +27,13 @@ import { writeFileAtomic } from './writeFileAtomic';
  *   days (a setting, as pnpm's minimumReleaseAge): a newer version in between restarts the
  *   count, and a version the store stopped offering is dropped. An update that adds permissions
  *   or sites, or an extension Google flags, is never installed by itself.
- * - Google's verdicts in the same answer are kept and shown: `_malware`, `_policy_violation`,
- *   `_potentially_uws` (as Chrome reads them, chrome/browser/extensions/omaha_attributes_handler.cc)
- *   and `error-unknownApplication`, an ID the store no longer has.
+ * - Google's verdicts in the same answer are acted on as Chrome does
+ *   (chrome/browser/extensions/omaha_attributes_handler.cc, extension_registrar.cc):
+ *   `_malware` turns the extension off, and it cannot be turned on while the verdict stands;
+ *   `_policy_violation` and `_potentially_uws` turn it off once, and the user may turn it on again
+ *   (the same verdicts then leave it alone). Whatever was turned off comes back on when Google
+ *   drops the verdicts, unless the user turned it off meanwhile. `error-unknownApplication`, an ID
+ *   the store no longer has, is only shown.
  *
  * Requests go through Node's fetch, as the library's did, not the session's network stack, which
  * extensions can observe and block.
@@ -55,6 +61,17 @@ export interface ExtensionFlags {
   notInStore?: boolean;
 }
 
+/** Verdicts that turn an extension off (Omaha attributes `_malware`, `_policy_violation`, `_potentially_uws`). */
+export type GoogleVerdict = 'malware' | 'policyViolation' | 'potentiallyUnwanted';
+const VERDICTS: readonly GoogleVerdict[] = ['malware', 'policyViolation', 'potentiallyUnwanted'];
+
+interface VerdictState {
+  /** Off because of these verdicts: on again when Google drops them all. Cleared when the user switches it. */
+  turnedOff?: GoogleVerdict[];
+  /** Policy or unwanted verdicts already acted on: they do not turn it off again (Chrome's acknowledged states). */
+  actedOn?: GoogleVerdict[];
+}
+
 interface Offer {
   version: string;
   /** When a check first offered this version, ms. */
@@ -79,6 +96,7 @@ interface State {
   autoUpdate: string[];
   offers: Record<string, Offer>;
   flags: Record<string, ExtensionFlags>;
+  verdicts: Record<string, VerdictState>;
 }
 
 /** What the page shows about one extension's update. */
@@ -100,7 +118,24 @@ export interface ExtensionUpdatesState {
   lastError?: string;
   minimumReleaseAgeDays: number;
   /** By extension ID; an ID without an entry has no update, no flags and Auto-update off. */
-  extensions: Record<string, { autoUpdate: boolean; update?: ExtensionUpdateInfo; flags: ExtensionFlags }>;
+  extensions: Record<
+    string,
+    {
+      autoUpdate: boolean;
+      update?: ExtensionUpdateInfo;
+      flags: ExtensionFlags;
+      /** Off because of these verdicts of Google's; on again when Google drops them. */
+      turnedOffBy?: GoogleVerdict[];
+    }
+  >;
+}
+
+/** For the title bar's button (windowControls.ts): what waits on browser://extensions, or null for nothing. */
+export interface ExtensionNotice {
+  /** Offered updates ready to install. */
+  updates: number;
+  /** Extensions off because of Google, or flagged as malware. */
+  flagged: number;
 }
 
 export interface ExtensionUpdatesOptions {
@@ -115,7 +150,7 @@ export interface ExtensionUpdatesOptions {
 const stateFile = () => path.join(app.getPath('userData'), 'extension-updates.json');
 const updatesDir = () => path.join(app.getPath('userData'), 'Extension Updates');
 
-let state: State = { lastCheck: 0, autoUpdate: [], offers: {}, flags: {} };
+let state: State = { lastCheck: 0, autoUpdate: [], offers: {}, flags: {}, verdicts: {} };
 let options: ExtensionUpdatesOptions | null = null;
 let checking: Promise<void> | null = null;
 const installing = new Set<string>();
@@ -129,6 +164,7 @@ function loadState() {
       autoUpdate: Array.isArray(saved.autoUpdate) ? saved.autoUpdate.filter((id: unknown) => typeof id === 'string') : [],
       offers: saved.offers && typeof saved.offers === 'object' ? saved.offers : {},
       flags: saved.flags && typeof saved.flags === 'object' ? saved.flags : {},
+      verdicts: saved.verdicts && typeof saved.verdicts === 'object' ? saved.verdicts : {},
     };
   } catch {
     // First run, or an unreadable file: start empty.
@@ -159,6 +195,9 @@ export function extensionUpdatesState(): ExtensionUpdatesState {
   const entry = (id: string) => (extensions[id] ??= { autoUpdate: state.autoUpdate.includes(id), flags: state.flags[id] ?? {} });
   for (const id of state.autoUpdate) entry(id);
   for (const id of Object.keys(state.flags)) entry(id);
+  for (const [id, verdict] of Object.entries(state.verdicts)) {
+    if (verdict.turnedOff?.length) entry(id).turnedOffBy = verdict.turnedOff;
+  }
   for (const [id, offer] of Object.entries(state.offers)) {
     const auto = state.autoUpdate.includes(id) && !offer.added?.length && !offer.error && !isFlagged(id);
     entry(id).update = {
@@ -173,10 +212,74 @@ export function extensionUpdatesState(): ExtensionUpdatesState {
   return { checking: checking !== null, lastCheck: state.lastCheck, lastError: state.lastError, minimumReleaseAgeDays: days, extensions };
 }
 
-const isFlagged = (id: string) => {
-  const f = state.flags[id];
-  return Boolean(f?.malware || f?.policyViolation || f?.potentiallyUnwanted);
-};
+const isFlagged = (id: string) => VERDICTS.some((v) => state.flags[id]?.[v]);
+
+export function extensionNotice(): ExtensionNotice | null {
+  const updates = Object.values(state.offers).filter((o) => o.file && !o.error).length;
+  const ids = new Set([...Object.keys(state.flags), ...Object.keys(state.verdicts)]);
+  const flagged = [...ids].filter((id) => state.flags[id]?.malware || state.verdicts[id]?.turnedOff?.length).length;
+  return updates || flagged ? { updates, flagged } : null;
+}
+
+/** Refuse to turn on an extension Google marks as malware. */
+export function assertMayEnable(id: string) {
+  if (state.flags[id]?.malware) throw new Error('Google marked this extension as malware. It stays off while Google says so');
+}
+
+/** The user switched it on or off: it is theirs again, verdicts already acted on stay acted on. */
+export function extensionSwitchedByUser(id: string) {
+  const verdict = state.verdicts[id];
+  if (!verdict?.turnedOff?.length) return;
+  delete verdict.turnedOff;
+  changed();
+}
+
+const union = <T,>(a: T[], b: T[]) => [...new Set([...a, ...b])];
+
+/**
+ * Act on Google's verdicts about one extension, as Chrome's ExtensionRegistrar does:
+ * malware turns it off; a policy or unwanted verdict not acted on yet turns it off once; when
+ * every verdict that turned it off is gone, it comes back on.
+ */
+async function applyVerdicts(id: string, flags: ExtensionFlags, on: boolean) {
+  const verdict = (state.verdicts[id] ??= {});
+  const current = VERDICTS.filter((v) => flags[v]);
+  const grey = current.filter((v) => v !== 'malware');
+  // As Chrome: acted-on policy/unwanted verdicts are forgotten once none is left
+  if (!grey.length) delete verdict.actedOn;
+  const fresh = grey.filter((v) => !(verdict.actedOn ?? []).includes(v));
+  const turnOff: GoogleVerdict[] = [...(flags.malware ? (['malware'] as const) : []), ...fresh];
+  // setExtensionEnabled does nothing while the extension is being switched: look, do not assume
+  const isOn = () => Boolean(session.defaultSession.extensions.getExtension(id));
+
+  if (on) {
+    if (turnOff.length) {
+      await setExtensionEnabled(id, false);
+      if (!isOn()) {
+        verdict.turnedOff = turnOff;
+        if (fresh.length) verdict.actedOn = grey;
+        console.warn(`[Extensions] Turned ${id} off: Google's verdict ${turnOff.join(', ')}`);
+      }
+    }
+  } else {
+    // Off already: a new policy/unwanted verdict counts as acted on, as it would have turned it off
+    if (fresh.length) verdict.actedOn = grey;
+    const heldBefore = verdict.turnedOff ?? [];
+    if (heldBefore.length) {
+      const held = union(heldBefore.filter((v) => current.includes(v)), turnOff);
+      if (held.length) verdict.turnedOff = held;
+      else {
+        await setExtensionEnabled(id, true);
+        if (isOn()) {
+          delete verdict.turnedOff;
+          console.log(`[Extensions] Turned ${id} on again: Google dropped its verdict`);
+        }
+      }
+    }
+  }
+  // Off by the user stays off; a malware verdict also keeps it from being turned on (assertMayEnable)
+  if (!verdict.turnedOff?.length && !verdict.actedOn?.length) delete state.verdicts[id];
+}
 
 /* ────── Asking the update server ────── */
 
@@ -191,12 +294,16 @@ interface OmahaApp {
   };
 }
 
+const fromStore = (manifest: unknown) => {
+  const m = manifest as { key?: unknown; update_url?: unknown };
+  return typeof m?.key === 'string' && m.key !== '' && m.update_url === UPDATE_URL;
+};
+
 /** Loaded extensions installed from the Web Store, as the library's updater picked them, in our folder. */
 function storeExtensions(): Electron.Extension[] {
-  return session.defaultSession.extensions.getAllExtensions().filter((ext) => {
-    const manifest = ext.manifest as { key?: string; update_url?: string };
-    return Boolean(manifest.key) && manifest.update_url === UPDATE_URL && path.dirname(ext.path) === path.join(extensionsDir(), ext.id);
-  });
+  return session.defaultSession.extensions
+    .getAllExtensions()
+    .filter((ext) => fromStore(ext.manifest) && path.dirname(ext.path) === path.join(extensionsDir(), ext.id));
 }
 
 const OMAHA_PLATFORMS: Record<string, string> = { darwin: 'mac', win32: 'win' };
@@ -323,11 +430,15 @@ async function runCheck(): Promise<void> {
   const now = Date.now();
   const extensions = storeExtensions();
   const byId = new Map(extensions.map((ext) => [ext.id, ext]));
-  // Off or removed since: forget the offer; flags go too
+  // Off: asked about too, for Google's verdicts; offered nothing
+  const offIds = new Set(disabledExtensions().filter((e) => fromStore(e.manifest)).map((e) => e.id));
+  // Off or removed since: forget the offer; removed: forget everything
   for (const id of Object.keys(state.offers)) if (!byId.has(id)) delete state.offers[id];
-  for (const id of Object.keys(state.flags)) if (!byId.has(id)) delete state.flags[id];
+  for (const record of [state.flags, state.verdicts]) {
+    for (const id of Object.keys(record)) if (!byId.has(id) && !offIds.has(id)) delete record[id];
+  }
   state.lastCheck = now;
-  if (extensions.length === 0) {
+  if (byId.size + offIds.size === 0) {
     state.lastError = undefined;
     await cleanUpdatesDir();
     return;
@@ -335,7 +446,7 @@ async function runCheck(): Promise<void> {
 
   let apps: OmahaApp[];
   try {
-    apps = await askUpdateServer([...byId.keys()]);
+    apps = await askUpdateServer([...byId.keys(), ...offIds]);
     state.lastError = undefined;
   } catch (err) {
     state.lastError = err instanceof Error ? err.message : String(err);
@@ -344,8 +455,8 @@ async function runCheck(): Promise<void> {
   }
 
   for (const app of apps) {
-    const ext = app.appid ? byId.get(app.appid) : undefined;
-    if (!ext) continue;
+    const id = app.appid;
+    if (!id || (!byId.has(id) && !offIds.has(id))) continue;
     const check = app.updatecheck;
     const flags: ExtensionFlags = {
       malware: attributeOn(check, '_malware') || undefined,
@@ -353,8 +464,19 @@ async function runCheck(): Promise<void> {
       potentiallyUnwanted: attributeOn(check, '_potentially_uws') || undefined,
       notInStore: app.status === 'error-unknownApplication' || undefined,
     };
-    if (Object.values(flags).some(Boolean)) state.flags[ext.id] = flags;
-    else delete state.flags[ext.id];
+    if (Object.values(flags).some(Boolean)) state.flags[id] = flags;
+    else delete state.flags[id];
+    try {
+      await applyVerdicts(id, flags, byId.has(id));
+    } catch (err) {
+      console.error(`[Extensions] Could not act on Google's verdict about ${id}:`, err);
+    }
+    // Offers only for what is still on
+    const ext = session.defaultSession.extensions.getExtension(id);
+    if (!ext || !byId.has(id)) {
+      delete state.offers[id];
+      continue;
+    }
 
     const version = check?.status === 'ok' ? check.manifest?.version : undefined;
     const url = check?.urls?.url?.[0]?.codebase;
@@ -471,6 +593,7 @@ export function setupExtensionUpdates(opts: ExtensionUpdatesOptions) {
   };
   setTimeout(due, FIRST_CHECK_DELAY_MS).unref();
   setInterval(due, TIMER_MS).unref();
+  opts.onChange(); // the saved state: the title bar's button
 }
 
 /** The minimum age setting changed: the page's "installs on" dates move. */

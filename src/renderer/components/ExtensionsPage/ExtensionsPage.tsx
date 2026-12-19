@@ -52,6 +52,12 @@ function flagText(flags: ExtensionUpdateEntry['flags'] | undefined): string {
     .join('. ');
 }
 
+/** Listed first, as the title bar's button promises: an update waits, or Google flagged it. */
+function needsAttention(entry: ExtensionUpdateEntry | undefined): boolean {
+  const f = entry?.flags;
+  return Boolean(entry?.update || entry?.turnedOffBy?.length || f?.malware || f?.policyViolation || f?.potentiallyUnwanted);
+}
+
 export function ExtensionsPage() {
   // Reconciled by id, so a card keeps its state (details open, errors) across refreshes
   const [store, setStore] = createStore<{ items: ExtensionDetails[] }>({ items: [] });
@@ -85,10 +91,15 @@ export function ExtensionsPage() {
 
   const visible = createMemo(() => {
     const q = query().trim().toLowerCase();
-    if (!q) return extensions();
-    return extensions().filter(
-      (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) || e.id.includes(q),
-    );
+    const matching = !q
+      ? extensions()
+      : extensions().filter(
+          (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) || e.id.includes(q),
+        );
+    // Updates and Google's verdicts first; by name within each part (the list comes sorted)
+    const entries = updates()?.extensions ?? {};
+    const first = matching.filter((e) => needsAttention(entries[e.id]));
+    return first.length ? [...first, ...matching.filter((e) => !needsAttention(entries[e.id]))] : matching;
   });
 
   async function checkForUpdates() {
@@ -237,8 +248,19 @@ function ExtensionCard(props: {
     }
   }
 
+  /** Google marks it as malware: main refuses to turn it on (extensionUpdates.ts assertMayEnable). */
+  const locked = () => !e().enabled && props.updates?.flags.malware === true;
+
   const toggle = () => {
-    if (!busy()) void run(() => window.browserAPI.extensionsSetEnabled(e().id, !e().enabled));
+    if (!busy() && !locked()) void run(() => window.browserAPI.extensionsSetEnabled(e().id, !e().enabled));
+  };
+
+  const turnedOffText = () => {
+    const by = props.updates?.turnedOffBy;
+    if (e().enabled || !by?.length) return '';
+    return by.includes('malware')
+      ? 'Turned off for this. It cannot be turned on while Google says so, and comes back on if Google withdraws it'
+      : 'Turned off for this. You can turn it on again; it also comes back on if Google withdraws it';
   };
 
   async function installUpdate() {
@@ -314,6 +336,9 @@ function ExtensionCard(props: {
           <Show when={flagText(props.updates?.flags)}>
             {(text) => <div class="ExtensionsPage__flag">{text()}</div>}
           </Show>
+          <Show when={turnedOffText()}>
+            {(text) => <div class="ExtensionsPage__flag-note">{text()}</div>}
+          </Show>
           <Show when={offer()}>
             {(u) => (
               <div class="ExtensionsPage__update">
@@ -349,8 +374,15 @@ function ExtensionCard(props: {
           role="switch"
           aria-checked={e().enabled}
           aria-label={`${e().enabled ? 'Turn off' : 'Turn on'} ${e().name}`}
-          title={e().enabled ? 'On' : 'Off: not loaded, not updated'}
-          class={`ExtensionsPage__toggle${e().enabled ? ' --on' : ''}${busy() ? ' --busy' : ''}`}
+          aria-disabled={locked()}
+          title={
+            locked()
+              ? 'Google marked this extension as malware: it stays off while Google says so'
+              : e().enabled
+                ? 'On'
+                : 'Off: not loaded, not updated'
+          }
+          class={`ExtensionsPage__toggle${e().enabled ? ' --on' : ''}${busy() ? ' --busy' : ''}${locked() ? ' --locked' : ''}`}
           onClick={toggle}
         />
       </div>

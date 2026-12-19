@@ -52,6 +52,9 @@ const ICONS = {
   restore: '<rect width="13" height="13" x="8" y="8" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
   close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   tabs: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  // circle-arrow-up, shield-alert: extension updates waiting, extensions Google flagged
+  update: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
+  alert: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
@@ -151,6 +154,16 @@ const HTML = `<!DOCTYPE html>
   .icon { width: 14px; height: 14px; }
   #reload .icon-stop, #reload.loading .icon-reload { display: none; }
   #reload.loading .icon-stop { display: block; }
+  /* Extension updates waiting, or extensions Google flagged (extensionUpdates.ts): opens browser://extensions */
+  #ext-notice[hidden] { display: none; }
+  #ext-notice { color: var(--fg); }
+  #ext-notice .icon-alert, #ext-notice.alert .icon-update { display: none; }
+  #ext-notice.alert .icon-alert { display: block; }
+  #ext-notice::after {
+    content: ''; position: absolute; top: 1px; right: 5px; width: 6px; height: 6px;
+    border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 1.5px var(--bg);
+  }
+  #ext-notice.alert::after { background: #e5484d; }
   .ext img { width: 16px; height: 16px; }
   .badge {
     position: absolute; right: 0; bottom: 0; min-width: 6px; padding: 0 2px;
@@ -192,6 +205,7 @@ const HTML = `<!DOCTYPE html>
   </div>
   <div id="tools" class="group">
     <div id="actions"></div>
+    ${button('ext-notice', '', 'update', 'alert')}
     ${button('tabs', `Search tabs (${shortcut('tab.search')})`, 'tabs')}
     ${button('history', `History (${shortcut('view.history')})`, 'history')}
     ${button('extensions', `Extensions (${shortcut('view.extensions')})`, 'extensions')}
@@ -224,6 +238,8 @@ const HTML = `<!DOCTYPE html>
   $('forward').onclick = () => send('forward');
   $('reload').onclick = (e) => send(info.loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
   for (const id of ['tabs', 'history', 'extensions', 'settings']) $(id).onclick = () => send(id);
+  $('ext-notice').hidden = true;
+  $('ext-notice').onclick = () => send('extension-notice');
   // Window buttons exist outside macOS only.
   for (const id of ['minimize', 'maximize', 'close']) if ($(id)) $(id).onclick = () => send(id);
   $('url').onclick = () => send('open-url');
@@ -282,9 +298,22 @@ const HTML = `<!DOCTYPE html>
       : 'Shared with agents: they can read and control this tab. ${shortcut('agent.shareTab')} stops sharing.';
   }
 
+  /** { updates, flagged } or null: the button to browser://extensions, which lists those extensions first. */
+  function showExtensionNotice(notice) {
+    const el = $('ext-notice');
+    el.hidden = !notice;
+    if (!notice) return;
+    el.classList.toggle('alert', notice.flagged > 0);
+    const parts = [];
+    if (notice.flagged) parts.push(notice.flagged === 1 ? 'Google flagged an extension' : 'Google flagged ' + notice.flagged + ' extensions');
+    if (notice.updates) parts.push(notice.updates === 1 ? '1 extension update available' : notice.updates + ' extension updates available');
+    el.title = parts.join('. ');
+  }
+
   window.update = (next) => {
     info = next;
     showAgent(info.agent);
+    showExtensionNotice(info.extensionNotice);
     applyColor(info.color);
     showUrl(info.url);
     showTitle(info.title || '');

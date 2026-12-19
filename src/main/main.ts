@@ -13,13 +13,13 @@ import {
 } from './installedExtensions';
 import {
   setupExtensionUpdates, extensionUpdatesState, checkExtensionUpdates, installExtensionUpdate, setExtensionAutoUpdate,
-  extensionUpdateSettingsChanged,
+  extensionUpdateSettingsChanged, assertMayEnable, extensionSwitchedByUser, extensionNotice,
 } from './extensionUpdates';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS } from './windowControls';
+import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
@@ -793,7 +793,12 @@ ipcMain.handle('extensions:remove', async (_event, id: string) => {
 ipcMain.handle('extensions:installed', () => listInstalledExtensions());
 
 ipcMain.handle('extensions:set-enabled', async (_event, id: unknown, enabled: unknown) => {
-  if (isExtensionId(id)) await setExtensionEnabled(id, enabled === true);
+  if (isExtensionId(id)) {
+    // Not while Google marks it as malware (extensionUpdates.ts)
+    if (enabled === true) assertMayEnable(id);
+    await setExtensionEnabled(id, enabled === true);
+    extensionSwitchedByUser(id);
+  }
   return listInstalledExtensions();
 });
 
@@ -1070,6 +1075,8 @@ app.whenReady().then(async () => {
       minimumReleaseAgeDays: () => browserSettings.extensionsMinimumReleaseAge,
       onChange: () => {
         for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
+        // The title bar's button: updates waiting, or extensions Google turned off
+        setExtensionNotice(extensionNotice());
       },
     });
   } catch (err) {

@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
 import type { AgentTabState } from './agentAccess';
+import type { ExtensionNotice } from './extensionUpdates';
 
 /**
  * Optional window controls (setting `showWindowControls`).
@@ -23,12 +24,12 @@ import type { AgentTabState } from './agentAccess';
 
 export type TitleBarAction =
   | 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop' | 'open-url'
-  | 'tabs' | 'history' | 'extensions' | 'settings'
+  | 'tabs' | 'history' | 'extensions' | 'settings' | 'extension-notice'
   | 'minimize' | 'maximize' | 'close';
 
 export const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = [
   'back', 'forward', 'reload', 'hard-reload', 'stop', 'open-url',
-  'tabs', 'history', 'extensions', 'settings',
+  'tabs', 'history', 'extensions', 'settings', 'extension-notice',
   'minimize', 'maximize', 'close',
 ];
 
@@ -130,5 +131,17 @@ function pushTitleBarInfo(win: BrowserWindow) {
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
   const color = titleBarColor(() => info.pageColor);
   const maximized = win.isMaximized();
-  win.webContents.executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized })})`).catch(() => {});
+  win.webContents
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice })})`)
+    .catch(() => {});
+}
+
+/** App-wide, the same in every window: what waits on browser://extensions (extensionUpdates.ts), null for nothing. */
+let extensionNotice: ExtensionNotice | null = null;
+
+/** Show, change or hide the strip's button for extension updates and Google's verdicts ('extension-notice'). */
+export function setExtensionNotice(notice: ExtensionNotice | null) {
+  if (JSON.stringify(notice) === JSON.stringify(extensionNotice)) return;
+  extensionNotice = notice;
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }

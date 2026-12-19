@@ -113,10 +113,11 @@ the update asks for do.
 
 - **Check.** 30 s after startup, then whenever 5 h have passed (a 30-min timer looks, since timers
   stop while the Mac sleeps), and from **Check for updates**. One POST to
-  `update.googleapis.com/service/update2/json` for every loaded extension with the Web Store's
-  `update_url` and a folder in `Extensions/`, sent without `version` (the server then always answers
-  with its newest version). Through Node's `fetch`, as the library did, not the session, which
-  extensions can observe and block. Extensions that are off are not asked about.
+  `update.googleapis.com/service/update2/json` for every extension with the Web Store's
+  `update_url`, loaded from `Extensions/` or off in `Disabled Extensions/`, sent without `version`
+  (the server then always answers with its newest version). Through Node's `fetch`, as the library
+  did, not the session, which extensions can observe and block. Extensions that are off are asked
+  about for Google's verdicts only: they are offered no update.
 - **Offer.** A newer version is downloaded at once into `Extension Updates/<id>_<version>.crx` and
   checked: size and `hash_sha256` from the server's answer, then every CRX3 proof (RSA and ECDSA)
   over the signed data and the archive, the developer's key (its hash is the ID) and the Web Store's
@@ -135,10 +136,24 @@ the update asks for do.
   store still offers that same version and first offered it at least `extensionsMinimumReleaseAge`
   days ago (browser://settings → Privacy & Security, default 10, 0–365), unless it adds anything or
   Google flags the extension. An extension that ships every day therefore never updates by itself.
-- **Google's verdicts.** The same answer carries Omaha attributes, which Chrome acts on
-  (`chrome/browser/extensions/omaha_attributes_handler.cc`): `_malware` unloads the extension for
-  good, `_policy_violation` and `_potentially_uws` disable it until the user turns it on again. Here
-  they, and `error-unknownApplication` (an ID the store does not know), are only shown on the card.
+- **Google's verdicts** (`applyVerdicts`). The same answer carries Omaha attributes, acted on as
+  Chrome does (`chrome/browser/extensions/omaha_attributes_handler.cc`, `ExtensionRegistrar`'s
+  `OnBlocklistStateAdded` / `OnGreylistStateAdded` / `…Removed`):
+  - `_malware` turns the extension off, and `extensions:set-enabled` refuses to turn it on while the
+    verdict stands (`assertMayEnable`; the page greys the switch out). An extension the user had
+    turned off stays off and is locked the same way.
+  - `_policy_violation`, `_potentially_uws`: a verdict not acted on yet turns the extension off once,
+    and all current ones count as acted on (`actedOn`, Chrome's acknowledged states). The user may
+    turn it on again, and the same verdicts leave it alone; once none is left they are forgotten, so a
+    later one turns it off again.
+  - What was turned off (`turnedOff`) comes back on when Google drops every verdict that held it,
+    unless the user switched it meanwhile (`extensionSwitchedByUser` clears the record).
+  - `error-unknownApplication` (an ID the store does not know) is only shown on the card.
+- **Title bar.** While an update is ready or an extension is flagged (malware, or off because of
+  Google), the strip shows a button left of Search Tabs (`setExtensionNotice` in
+  `windowControls.ts`, action `extension-notice`): an arrow with a blue dot, or a shield with a red
+  dot when Google flagged something; its tooltip counts both. It opens `browser://extensions`,
+  which lists those extensions first.
 
 ### The overlay (`Cmd+Shift+E`)
 
@@ -155,7 +170,8 @@ an on/off switch, **Details** (ID with a copy button, version and manifest versi
 permissions, homepage, Web Store link, folder with **Show in Finder**), **Options** (the
 `options_ui`/`options_page` in a new tab, only while on) and **Remove** (click twice). An offered
 update shows under the description ("Version X available since …", what it adds, "Installs by
-itself on …" with Auto-update on) with **Update to X** in the actions; Google's verdicts show in red.
+itself on …" with Auto-update on) with **Update to X** in the actions; Google's verdicts show in red,
+with what was done about them. Extensions with an update or a verdict come first, the rest by name.
 Each card has an **Auto-update after N days** checkbox. The header has a search box, **Check for
 updates** (extensions that are on; installs nothing but what Auto-update allows) and a link to the
 Web Store. The list follows installs, removals and updates live.
@@ -193,6 +209,10 @@ Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated 
 | Same, with `scripting` kept, Auto-update on, wait 10 days | ✅ offered, "Installs by itself on 29 Dec", not installed |
 | Wait set to 0, check | ✅ installed by itself (`Auto-updated … to 2026.1218.1630`) |
 | Update server, unknown ID | ✅ answers `"status":"error-unknownApplication"` (curl) |
+| Title bar with uBOL's update offered (2026-12-19) | ✅ arrow with a blue dot, "1 extension update available"; clicked on `browser://home`, it switched to the open `browser://extensions` tab; uBOL listed above Dark Reader |
+| Verdicts, the server's answer edited in main's `fetch` (Dark Reader 4.9.135) | ✅ `_malware`: turned off, folder in `Disabled Extensions/`, listed first, switch greyed, turning on refused with "Google marked this extension as malware…", shield with a red dot; withdrawn: on again |
+| | ✅ `_policy_violation`: off; turned on by the user; same verdict again: stays on; gone, then `_potentially_uws`: off again; gone: on again |
+| | ✅ turned off by the user, then `_malware`: stays off, not recorded as Google's; withdrawn: stays off |
 | **Remove** an extension that is off | ✅ second click removes it; both folders gone |
 | Web Store install of an extension that is off | ✅ fresh copy loaded, `Disabled Extensions/<id>` deleted, page updated live |
 | Extensions menu with Bitwarden 2026.11.1, Raindrop 6.8.7, Dark Reader, uBOL | ✅ every command listed with its localized description; ⇧⌘Y, ⇧⌘L, ⇧⌘9 (Bitwarden), ⇧⌘S, ⌘. (Raindrop), ⌥⇧D, ⌥⇧A (Dark Reader) bound |
@@ -221,9 +241,9 @@ looking at it. Extension commands were run by clicking their menu items with
 `BrowserWindow.getFocusedWindow` stubbed to the browser window (a background app cannot take focus
 without stealing it), not by real keypresses; a shortcut lost to a taken key was not seen, since none
 of these four collide with ours. On the page, **Copy ID** and **Show in Finder** were not clicked (they would touch the
-real clipboard and open Finder). Updates: not seen with a real flagged extension (`_malware` and the
-other attributes are read as Chrome reads them, not observed in an answer), nor a check racing the
-on/off switch, nor a failed load of a new version (the rollback path).
+real clipboard and open Finder). Updates: no real answer with `_malware` or the other attributes was
+seen (they are read as Chrome reads them, as booleans or "true", and were tested by editing the
+answer), nor a check racing the on/off switch, nor a failed load of a new version (the rollback path).
 
 ---
 
@@ -312,9 +332,9 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 ### Updates
 
-- Offers show only on `browser://extensions`: nothing tells the user elsewhere that one is waiting.
-- `_malware`, `_policy_violation`, `_potentially_uws` are shown, not acted on, unlike Chrome.
-- Extensions that are off are not checked; turned on, they are checked at the next check.
+- Outside the title bar strip (setting `showWindowControls`, off by default) nothing tells the user
+  that an update waits or that Google turned an extension off.
+- Extensions that are off get no update offers; turned on, they are offered at the next check.
 - No going back to the previous version: its folder is deleted after the update loads.
 
 ### Smaller gaps

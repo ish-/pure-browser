@@ -197,6 +197,21 @@ export function listInstalledExtensions(): ExtensionDetails[] {
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Extensions that are off, with the manifest of their newest version folder. */
+export function disabledExtensions(): { id: string; version: string; manifest: Record<string, unknown> }[] {
+  let ids: string[] = [];
+  try {
+    ids = fs.readdirSync(disabledDir()).filter(isExtensionId);
+  } catch {
+    return [];
+  }
+  const loaded = session.defaultSession.extensions;
+  return ids.flatMap((id) => {
+    const found = loaded.getExtension(id) ? null : newestVersionDir(path.join(disabledDir(), id));
+    return found ? [{ id, version: found.manifest.version ?? '', manifest: found.manifest as Record<string, unknown> }] : [];
+  });
+}
+
 /** Installed from the Web Store, on or off: it has a folder in Extensions or Disabled Extensions. */
 export function isExtensionInstalled(id: string): boolean {
   return fs.existsSync(path.join(extensionsDir(), id)) || fs.existsSync(path.join(disabledDir(), id));

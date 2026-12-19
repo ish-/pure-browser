@@ -136,6 +136,10 @@
   @apply opacity-60 cursor-wait;
 }
 
+.ExtensionsPage__toggle.--locked {
+  @apply opacity-40 cursor-not-allowed;
+}
+
 .ExtensionsPage__toggle::after {
   content: '';
   @apply absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform;
@@ -244,6 +248,10 @@
 /* Updates (src/main/extensionUpdates.ts) */
 .ExtensionsPage__flag {
   @apply text-xs font-medium text-red-600 mt-1;
+}
+
+.ExtensionsPage__flag-note {
+  @apply text-xs text-red-600/80;
 }
 
 .ExtensionsPage__update {

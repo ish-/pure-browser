@@ -289,6 +289,8 @@ export class TabManager {
           case 'history': togglePanel('history', () => this.showHistory()); break;
           case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
           case 'settings': this.showSettings(); break;
+          // Updates waiting, or extensions Google turned off: the page lists those first
+          case 'extension-notice': this.openTab('browser://extensions'); break;
           // Window buttons, drawn by the strip outside macOS (titleBarPage.ts).
           case 'minimize': this.mainWindow.minimize(); return;
           case 'maximize':
