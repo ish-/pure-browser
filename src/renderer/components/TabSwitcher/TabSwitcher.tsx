@@ -1,11 +1,12 @@
 import { createSignal, createMemo, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
-import { Search, Globe, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
+import { Search, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
 import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
 import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands';
 import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
 import { pageAddress } from '@/renderer/search/pageAddress';
+import { PageKindIcon } from '@/renderer/components/PageKindIcon/PageKindIcon';
 import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
@@ -68,12 +69,12 @@ function ago(time: number): string {
   return `${Math.floor(days / 7)} weeks ago`;
 }
 
-/** The page's icon (a data URL from src/main/favicon.ts), or a globe without one or if it fails to decode. */
-function Favicon(props: { src?: string }) {
+/** The page's icon (a data URL from src/main/favicon.ts); without one or if it fails to decode, a globe or a local file's kind. */
+function Favicon(props: { src?: string; url: string }) {
   const [failed, setFailed] = createSignal(false);
   createEffect(on(() => props.src, () => setFailed(false), { defer: true }));
   return (
-    <Show when={props.src && !failed()} fallback={<Globe size={16} />}>
+    <Show when={props.src && !failed()} fallback={<PageKindIcon url={props.url} size={16} />}>
       <img class="TabSwitcher__item-favicon" src={props.src} alt="" onError={() => setFailed(true)} />
     </Show>
   );
@@ -455,7 +456,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
       >
           <Show when={!tab.searchUrl} fallback={<Search size={16} />}>
-            <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
+            <Show when={tab.agent} fallback={<Favicon src={tab.favicon} url={tab.url} />}>
               <Bot size={16} />
             </Show>
           </Show>

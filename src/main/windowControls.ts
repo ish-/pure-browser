@@ -7,6 +7,7 @@ import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
 import { isTitleBarButtonId, TitleBarButtonId } from '../shared/titleBarButtons';
+import type { FileKind } from '../shared/address';
 
 /**
  * Window controls: the strip pinned above the page while the setting `showWindowControls` is on
@@ -47,6 +48,8 @@ export interface TitleBarInfo {
   title: string;
   /** The page's icon (favicon.ts), a data URL, shown left of the title; absent without one (a globe then). */
   favicon?: string;
+  /** A local file's kind (src/shared/address.ts): its icon instead of the globe, and the file name bold in the path. */
+  file?: FileKind;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;

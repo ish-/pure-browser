@@ -1,7 +1,8 @@
 import { createSignal, onMount, createMemo, For, Show } from 'solid-js';
-import { Search, Trash2, Clock, Globe } from 'lucide-solid';
+import { Search, Trash2, Clock } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import { pageAddress } from '@/renderer/search/pageAddress';
+import { PageKindIcon } from '@/renderer/components/PageKindIcon/PageKindIcon';
 import { commandKeysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import './History.css';
 
@@ -256,7 +257,7 @@ export function History() {
                           onChange={() => toggleSelect(entry.id)}
                         />
                         <div class="History__favicon">
-                          <Globe size={14} />
+                          <PageKindIcon url={entry.url} size={14} />
                         </div>
                         <div class="History__entry-body">
                           <span class="History__entry-title">

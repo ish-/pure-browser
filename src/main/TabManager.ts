@@ -23,7 +23,7 @@ import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
 import type { FilesAndLinks } from './localFiles';
-import { addressText } from '../shared/address';
+import { addressText, fileKind, titleIsFileName } from '../shared/address';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -353,8 +353,10 @@ export class TabManager {
       setTitleBarInfo(this.mainWindow, {
           // A local file as its path, ~ for the home folder (src/shared/address.ts).
           url: tab ? addressText(tab.url, app.getPath('home')) : '',
-          title: tab?.title ?? '',
+          // A file without a <title> of its own: its name is in the path already.
+          title: tab && !titleIsFileName(tab.url, tab.title) ? tab.title : '',
           favicon: tab?.favicon,
+          file: (tab && fileKind(tab.url)) ?? undefined,
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
           // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.

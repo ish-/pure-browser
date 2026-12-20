@@ -30,3 +30,58 @@ export function addressText(url: string, homeDir?: string): string {
 
 /** Control and invisible characters, bidi marks and overrides (as linkHint.ts keeps encoded). */
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+
+/** What a local file is, for its icon where it has none of its own. */
+export type FileKind = 'video' | 'audio' | 'image' | 'text' | 'file';
+
+const KINDS: Record<Exclude<FileKind, 'file'>, string[]> = {
+  video: ['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ogv', 'wmv', 'flv', 'mpg', 'mpeg', '3gp', 'm2ts', 'mts'],
+  audio: ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'oga', 'opus', 'aac', 'aiff', 'aif', 'wma', 'caf', 'mid', 'midi'],
+  image: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'avif', 'heic', 'heif', 'tiff', 'tif', 'ico'],
+  // Documents and source code; `.ts` is TypeScript here, not an MPEG stream.
+  text: ['txt', 'md', 'markdown', 'json', 'csv', 'tsv', 'log', 'xml', 'yaml', 'yml', 'toml', 'ini', 'conf', 'env',
+    'html', 'htm', 'xhtml', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'c', 'h', 'cpp',
+    'hpp', 'java', 'kt', 'swift', 'sh', 'zsh', 'bash', 'sql', 'srt', 'vtt', 'tex',
+    'pdf', 'doc', 'docx', 'rtf', 'odt', 'pages', 'epub'],
+};
+const KIND_OF = new Map(Object.entries(KINDS).flatMap(([kind, exts]) => exts.map(ext => [ext, kind as FileKind])));
+
+/** The last part of a local file's path, as it was in the URL (percent-escapes kept); null for anything else. */
+function rawFileName(url: string): string | null {
+  if (!url.startsWith('file:')) return null;
+  try {
+    const { host, pathname } = new URL(url);
+    return host ? null : pathname.slice(pathname.lastIndexOf('/') + 1);
+  } catch {
+    return null;
+  }
+}
+
+/** A local file's kind by its extension (`16_9.mov.mp4` is a video); null for anything but a local file. */
+export function fileKind(url: string): FileKind | null {
+  const name = rawFileName(url);
+  if (name === null) return null;
+  const dot = name.lastIndexOf('.');
+  return (dot > 0 && KIND_OF.get(name.slice(dot + 1).toLowerCase())) || 'file';
+}
+
+/**
+ * Whether a local file's title says nothing its path does not: the address itself, or its file
+ * name, which Chromium shows for a page without <title> (with %20 decoded, %23 not:
+ * `my file %231.txt`), and for an image with its size (`i.png (320×240)`). A local .html page's
+ * own <title> and a PDF's title from its metadata say more.
+ */
+export function titleIsFileName(url: string, title: string): boolean {
+  const raw = rawFileName(url);
+  if (raw === null) return false;
+  if (!title || title === url) return true;
+  const names = [raw];
+  for (const decode of [decodeURI, decodeURIComponent]) {
+    try {
+      names.push(decode(raw));
+    } catch {
+      // A malformed escape: the raw name only.
+    }
+  }
+  return names.some(name => title === name || (title.startsWith(name) && /^ \(\d+×\d+\)$/.test(title.slice(name.length))));
+}

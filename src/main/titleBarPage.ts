@@ -4,8 +4,9 @@
  * Left (on macOS, right of the traffic lights): Tabs (the tab switcher, like ⌘P) and
  * Pin Tab (a pin tilted like 📌, filled while the active tab is pinned), then back, forward, reload (stop
  * while the tab loads; Shift+click ignores the cache). Middle, right after those buttons: the active
- * tab's icon (a globe without one, a braille spinner while it loads), its title, at most half of the
- * middle, and its URL, quieter than the title, with the host brighter than the rest. A click on them
+ * tab's icon (a globe without one, a local file's kind, a braille spinner while it loads), its title, at most
+ * half of the middle (none for a local file without a <title> of its own), and its URL, quieter than the title,
+ * with the host brighter than the rest (a local file's name). A click on them
  * opens the omnibar on the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
  * action's title and the first three of the extension's hotkeys, ".." for more), then
  * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧B, the
@@ -14,7 +15,7 @@
  * The buttons, their tooltips (what each is for, with its hotkey) and which of them
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
- * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
+ * Main pushes { url, title, favicon, file, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
  * extensionKeys, framed, stripHeight, fullScreen }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
@@ -74,6 +75,12 @@ const ICONS = {
   'bar-auto': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 9h1"/><path d="M19 9h2"/><path d="M3 9h2"/><path d="M9 9h1"/>',
   'bar-pinned': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4z" fill="currentColor"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  // A local file without an icon of its own, by kind (fileKind in src/shared/address.ts)
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  'file-video': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 11 5 3-5 3v-6Z"/>',
+  'file-audio': '<path d="M17.5 22h.5a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M2 19a2 2 0 1 1 4 0v1a2 2 0 1 1-4 0v-4a6 6 0 0 1 12 0v4a2 2 0 1 1-4 0v-1a2 2 0 1 1 4 0"/>',
+  'file-image': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/>',
+  'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   // circle-arrow-up, shield-alert: extension updates waiting, extensions Google flagged
   update: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
@@ -82,6 +89,9 @@ const ICONS = {
   extensions: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
 };
+
+/** What #page-icon shows without a favicon: a globe, or for a local file its kind's icon. */
+const FALLBACK_ICONS = ['globe', 'file', 'file-video', 'file-audio', 'file-image', 'file-text'] as const;
 
 /** A lucide icon as inline SVG, class `icon icon-<name>`. */
 export const svg = (name: keyof typeof ICONS) =>
@@ -261,14 +271,19 @@ const HTML = `<!DOCTYPE html>
   #title-text:empty + #url { margin-left: 6px; }
   #url b { font-weight: normal; color: color-mix(in srgb, var(--fg) 75%, var(--muted)); }
   #url span { unicode-bidi: isolate; }
+  /* A local file's name stays whole while it fits; its folder gives way from the start (rtl around an isolated ltr run). */
+  #url.file { display: flex; }
+  #url.file .dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+  #url.file b { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .field:hover #url { color: var(--muted); }
   .field:hover #url b { color: var(--fg); }
   /* The page's icon, or a braille spinner in its place while the tab loads. */
   #page-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
   #page-icon img { width: 18px; height: 18px; }
   #page-icon .icon { width: 16px; height: 16px; }
-  #page-icon .icon-globe, #page-icon.globe img, #page-icon.loading img, #page-icon.loading .icon-globe { display: none; }
-  #page-icon.globe:not(.loading) .icon-globe { display: block; color: var(--muted); }
+  #page-icon .icon, #page-icon.globe img, #page-icon.loading img { display: none; }
+  /* Without an icon: a globe, or a local file's kind. */
+  #page-icon.globe:not(.loading) .icon.fallback { display: block; color: var(--muted); }
   #spin { font-size: 16px; line-height: 18px; color: var(--muted); }
   #spin:empty { display: none; }
   /* Shared with agents (agentAccess.ts). Follows the URL, which gives way first when space runs out. */
@@ -291,7 +306,7 @@ const HTML = `<!DOCTYPE html>
   </div>
   <div id="middle">
     <div id="page" class="field" hidden>
-      <span id="page-icon" class="globe"><img alt="" draggable="false">${svg('globe')}<span id="spin"></span></span>
+      <span id="page-icon" class="globe"><img alt="" draggable="false">${FALLBACK_ICONS.map(svg).join('')}<span id="spin"></span></span>
       <span id="title-text"></span><span id="url"></span>
     </div>
     <span id="agent" hidden></span>
@@ -368,7 +383,19 @@ const HTML = `<!DOCTYPE html>
     $('page').title = [title, url, HINTS.openUrl].filter(Boolean).join('\\n');
   }
 
-  function showUrl(url) {
+  /** A web address with its host bright; a local file's path (info.file) with its name bright. */
+  function showUrl(url, file) {
+    urlEl.classList.toggle('file', !!file);
+    if (file) {
+      const dir = document.createElement('span');
+      dir.className = 'dir';
+      dir.append(document.createElement('span'));
+      dir.firstChild.textContent = url.slice(0, url.lastIndexOf('/') + 1);
+      const name = document.createElement('b');
+      name.textContent = url.slice(url.lastIndexOf('/') + 1);
+      urlEl.replaceChildren(dir, name);
+      return;
+    }
     let host = '';
     try { host = new URL(url).host; } catch {}
     const at = host ? url.indexOf(host) : -1;
@@ -390,7 +417,9 @@ const HTML = `<!DOCTYPE html>
   const pageIcon = $('page-icon');
   const faviconImg = pageIcon.querySelector('img');
   faviconImg.onerror = () => pageIcon.classList.add('globe');
-  function showIcon(src) {
+  function showIcon(src, file) {
+    const fallback = file ? (file === 'file' ? 'icon-file' : 'icon-file-' + file) : 'icon-globe';
+    for (const icon of pageIcon.querySelectorAll('.icon')) icon.classList.toggle('fallback', icon.classList.contains(fallback));
     // The same icon again keeps its state: an image that failed stays a globe.
     if ((faviconImg.getAttribute('src') || '') === (src || '')) return;
     if (src) faviconImg.src = src;
@@ -441,9 +470,9 @@ const HTML = `<!DOCTYPE html>
     document.documentElement.classList.toggle('fullscreen', !!info.fullScreen);
     // The auto-hiding strip slides over the page and keeps its full height.
     if (location.hash !== '#autohide' && info.stripHeight) document.documentElement.style.setProperty('--strip-height', info.stripHeight + 'px');
-    showUrl(info.url);
+    showUrl(info.url, info.file);
     showTitle(info.title || '');
-    showIcon(info.favicon);
+    showIcon(info.favicon, info.file);
     // Not :empty with the icon inside: hidden while there is no page.
     $('page').hidden = !info.url && !info.title;
     showTooltip(info.title || '', info.url);
