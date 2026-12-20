@@ -270,7 +270,12 @@ async function restoreSessionCookies() {
           url,
           name: cookie.name,
           value: cookie.value,
-          domain: cookie.domain,
+          // Electron puts a dot before any domain given, so a host-only cookie came back as one
+          // for `.www.site.com`. The site's own cookie of that name then lived beside it and
+          // could neither replace nor delete it, and the stale one went first in every request:
+          // signing in on xvideos.com reloaded the page still signed out. The url alone keeps
+          // the cookie host-only.
+          ...(cookie.hostOnly ? {} : { domain: cookie.domain }),
           path: cookie.path,
           secure: cookie.secure,
           httpOnly: cookie.httpOnly,

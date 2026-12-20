@@ -147,7 +147,7 @@ Go to Heading (`src/main/pageOutline.ts`) is built like find in page: a serializ
 Every JSON file below is written with `writeFileAtomic` (`src/main/writeFileAtomic.ts`): to `<file>.tmp`, then `rename`. `fs.writeFileSync` truncates first, so a process killed mid-write left an empty `session.json`, and the next start lost every tab. Never write these files with `writeFileSync` directly.
 
 - `session.json` holds windows, bounds, tabs with their `navHistory`, `navEntries`, `favicon`, `lastSeenAt`, `pinned` and `keepAwake`, and both orderings. It is saved with a 1-second debounce on every state change and once more in `before-quit`, after which `isQuitting` blocks further saves.
-- `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry.
+- `session-cookies.json`: on quit, cookies with no expiry are written here; on startup they are restored as persistent cookies with a 1-year expiry. A host-only cookie is set again without `domain`: Electron puts a dot before any domain given, and the restored copy then lived beside the site's own cookie of that name, which could not replace it (sign-in on a site failed that way).
 - `settings.json` is merged over `DEFAULT_SETTINGS` in `main.ts`.
 - `extension-installs.json`: id → version of every extension seen, for `runtime.onInstalled` (see Extensions).
 - `extension-updates.json`: offered updates (version, when first offered, what it adds), Google's flags, the extensions with Auto-update on and the last check; the offered packages wait in `Extension Updates/` (see Extensions).
