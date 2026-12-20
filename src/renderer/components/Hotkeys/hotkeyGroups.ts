@@ -74,8 +74,8 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
     title: 'Tabs',
     items: [
       { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs', main: true },
-      { keys: keysOf('tab.togglePin'), label: 'Pin / unpin tab', main: true },
       { keys: keysOf('agent.shareTab'), label: 'Share the tab with AI agents (MCP), or stop', main: true },
+      { keys: keysOf('tab.togglePin'), label: 'Pin / unpin tab', main: true },
       { keys: keysOf('tab.next', 'tab.previous'), label: 'Cycle recent tabs' },
       {
         keys: keysOf('tab.select1', 'tab.select8'),
