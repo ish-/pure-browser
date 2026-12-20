@@ -21,7 +21,7 @@ export const Hotkeys: Component = () => (
           <For each={group.items}>
             {(item) => (
               <div class="Hotkeys__row">
-                <span class="Hotkeys__label">{item.label}</span>
+                <span class="Hotkeys__label" classList={{ '--main': !!item.main }}>{item.label}</span>
                 <span class="Hotkeys__keys">
                   <Show when={item.gesture}>
                     <span class="Hotkeys__gesture">{item.gesture}</span>

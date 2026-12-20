@@ -1,7 +1,8 @@
 /* Shortcut cheat sheet on browser://home – muted, so the page stays calm */
 
+/* The page is select-none; the cheat sheet can be selected and copied */
 .Hotkeys {
-  @apply grid gap-x-12 gap-y-8 w-full max-w-5xl px-8;
+  @apply select-text grid gap-x-12 gap-y-8 w-full max-w-5xl px-8;
   grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
 }
 
@@ -13,12 +14,17 @@
   @apply mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400;
 }
 
+/* One line is as tall as the keycaps' row; a label over several lines is set tighter */
 .Hotkeys__row {
-  @apply flex items-center justify-between gap-4 text-[13px] leading-6;
+  @apply flex items-center justify-between gap-4 min-h-6 text-[13px];
 }
 
 .Hotkeys__label {
-  @apply text-slate-600;
+  @apply text-slate-600 leading-[18px];
+}
+
+.Hotkeys__label.--main {
+  @apply font-semibold text-slate-800;
 }
 
 .Hotkeys__keys {

@@ -43,6 +43,8 @@ export interface Hotkey {
   /** Shown instead of keys for things that are not keys, e.g. a trackpad gesture. */
   gesture?: string;
   label: string;
+  /** One of the keys to learn first: bold, at the top of its group. */
+  main?: boolean;
 }
 
 export interface HotkeyGroup {
@@ -55,8 +57,8 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
   {
     title: 'Go',
     items: [
-      { keys: keysOf('tab.new'), label: 'New tab' },
-      { keys: keysOf('page.openUrl'), label: 'Open URL or search in this tab' },
+      { keys: keysOf('tab.new'), label: 'New tab', main: true },
+      { keys: keysOf('page.openUrl'), label: 'Open URL or search in this tab', main: true },
       { keys: keysOf('tab.openFile'), label: 'Open a file in a new tab (or drop it on the window)' },
       { keys: keysOf('nav.back', 'nav.forward'), label: 'Back / forward' },
       ...(isMac ? [{ keys: [], gesture: 'Two-finger swipe', label: 'Back / forward' }] : []),
@@ -71,31 +73,33 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
   {
     title: 'Tabs',
     items: [
+      { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs', main: true },
+      { keys: keysOf('tab.togglePin'), label: 'Pin / unpin tab', main: true },
+      { keys: keysOf('agent.shareTab'), label: 'Share the tab with AI agents (MCP), or stop', main: true },
       { keys: keysOf('tab.next', 'tab.previous'), label: 'Cycle recent tabs' },
-      { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs' },
       {
         keys: keysOf('tab.select1', 'tab.select8'),
         label: tabNumberModifiers() ? `Tab 1 – 8 (hold ${tabNumberModifiers()} in the tab list to see them)` : 'Tab 1 – 8',
       },
       { keys: keysOf('tab.select9'), label: 'Last tab' },
       { keys: keysOf('tab.close'), label: 'Close tab' },
-      { keys: keysOf('tab.togglePin'), label: 'Pin / unpin tab' },
       { keys: keysOf('tab.reopenClosed'), label: 'Reopen closed tab' },
       { keys: keysOf('window.new'), label: 'New window' },
       // The Window menu's Close role, re-bound in setupMenu (main.ts) off Close Tab's Ctrl+W.
       ...(isMac ? [] : [{ keys: ['Ctrl+Shift+W'], label: 'Close window' }]),
-      { keys: keysOf('agent.shareTab'), label: 'Share the tab with AI agents (MCP), or stop' },
     ],
   },
   {
     title: 'Page',
     items: [
+      { keys: keysOf('view.windowControls'), label: 'Title bar', main: true },
       { keys: keysOf('page.find'), label: 'Find in page' },
+      // A key of the find bar, beside the key that opens it.
+      { keys: ['CmdOrCtrl+Enter'], label: 'Click the match' },
       { keys: keysOf('page.goToHeading'), label: 'Go to heading' },
       { keys: ['CmdOrCtrl+Plus', 'CmdOrCtrl+-'], label: 'Zoom in / out' },
       { keys: ['CmdOrCtrl+0'], label: 'Actual size' },
       { keys: [isMac ? 'Ctrl+Cmd+F' : 'F11'], label: 'Full screen' },
-      { keys: keysOf('view.windowControls'), label: 'Title bar' },
       { keys: keysOf('view.devTools'), label: 'Developer tools' },
       { keys: keysOf('view.console'), label: 'JavaScript console' },
     ],
@@ -103,7 +107,7 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
   {
     title: 'Panels',
     items: [
-      { keys: keysOf('view.commandPalette'), label: 'All commands' },
+      { keys: keysOf('view.commandPalette'), label: 'All commands', main: true },
       { keys: keysOf('view.history'), label: 'History' },
       { keys: keysOf('view.downloads'), label: 'Downloads' },
       { keys: keysOf('view.extensions'), label: 'Extensions' },
@@ -125,10 +129,9 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
   {
     title: 'Find bar',
     items: [
+      { keys: ['CmdOrCtrl+Alt+R'], label: 'Regular expression', main: true },
       { keys: ['Enter', 'CmdOrCtrl+G'], label: 'Next match' },
       { keys: ['Shift+Enter', 'CmdOrCtrl+Shift+G'], label: 'Previous match' },
-      { keys: ['CmdOrCtrl+Enter'], label: 'Click the match' },
-      { keys: ['CmdOrCtrl+Alt+R'], label: 'Regular expression' },
       { keys: ['CmdOrCtrl+Alt+C'], label: 'Match case' },
     ],
   },
