@@ -141,6 +141,8 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
       { keys: ['Up', 'Down'], label: 'Move the selection' },
       { keys: ['Enter'], label: 'Open the selected item' },
       { keys: ['Tab'], label: 'Complete the URL from history' },
+      { keys: ['Tab'], label: 'After a search engine shortcut (go, wi…): search with that engine' },
+      { keys: ['CmdOrCtrl+Enter'], label: 'Omnibar: open in a background tab' },
       { keys: ['/'], label: 'Search in the recent-tabs list' },
       { keys: [removeRowAccelerator(isMac)], label: 'Remove the selected extension' },
     ],

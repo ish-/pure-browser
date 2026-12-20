@@ -65,3 +65,36 @@
 .Omnibar__suggestion-go {
   @apply text-gray-500 shrink-0;
 }
+
+/* ─── Shortcuts (src/shared/searchEngines.ts, chrome.omnibox) ─── */
+
+/* The engine or extension the omnibar is in: left of the text, Backspace at the start leaves it */
+.Omnibar__keyword {
+  @apply flex items-center gap-1.5 shrink-0 -my-1 px-2.5 py-1 rounded-lg bg-blue-500/20 text-blue-200 text-sm font-medium whitespace-nowrap;
+}
+
+/* "Tab Search X" while the text is a shortcut */
+.Omnibar__hint {
+  @apply flex items-center gap-1.5 shrink-0 text-xs text-gray-500 whitespace-nowrap;
+}
+
+.Omnibar__kbd {
+  @apply px-1.5 rounded border border-white/15 text-[11px] leading-[18px] font-sans text-gray-400;
+}
+
+.Omnibar__ext-icon {
+  @apply w-4 h-4 shrink-0;
+}
+
+/* An extension's suggestion: Chrome's <url>, <match> and <dim> */
+.Omnibar__desc.--url {
+  @apply text-blue-300/80;
+}
+
+.Omnibar__desc.--match {
+  @apply font-semibold text-white;
+}
+
+.Omnibar__desc.--dim {
+  @apply text-gray-500;
+}

@@ -5,6 +5,7 @@ import { installChromeWebStore } from 'electron-chrome-web-store';
 import { openExtensionPopup, type PopupAnchorRect } from './extensionPopup';
 import { extensionsDir, uninstallInstalledExtension } from './installedExtensions';
 import { asksForAllSites, prepareOnLoad } from './extensionSiteAccess';
+import { setupExtensionOmnibox } from './extensionOmnibox';
 import type { TabManager } from './TabManager';
 
 /**
@@ -126,6 +127,9 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
       if (!win.isDestroyed()) win.close();
     },
   });
+
+  // chrome.omnibox's calls, before any extension loads: workers call setDefaultSuggestion as they start
+  setupExtensionOmnibox(extensions, host);
 
   // Extension icons in the overlay are served from crx://extension-icon/…
   ElectronChromeExtensions.handleCRXProtocol(ses);

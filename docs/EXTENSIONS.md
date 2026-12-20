@@ -33,6 +33,7 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/extensions.ts` | Creates `ElectronChromeExtensions` and `installChromeWebStore` on `session.defaultSession`. Maps library hooks to `TabManager`. Install confirmation dialog. `crx://` protocol for icons. Exposes `trackTab`, `markActiveTab`, `listExtensions`, `removeExtension`, `getExtensionContextMenuItems`, `openPopupWindow`. |
 | `src/main/extensionCommands.ts` | `chrome.commands`: manifest shortcuts as items of the **Extensions** application menu; `_execute_action` opens the popup, other commands go to `commands.onCommand`; fills in `commands.getAll`. See §2 below. |
 | `src/main/extensionInstallEvents.ts` | `chrome.runtime.onInstalled`, which Electron never fires: `install` for an extension id not seen before, `update` with `previousVersion` for a new version. Versions seen are kept in `userData/extension-installs.json`. See §2 below. |
+| `src/main/extensionOmnibox.ts` | `chrome.omnibox`, which neither Electron nor the library has: an extension's `omnibox.keyword` (Raindrop.io: `rd`) is a shortcut in the omnibar, or with none set by the user its rows come into every search; the router's handlers for `setDefaultSuggestion` and `suggest`, IPC `omnibox:start`, `input`, `enter`, `cancel` for the omnibar. See §2 below. |
 | `src/main/extensionLocale.ts` | `__MSG_key__` lookup in an extension's `_locales`, for names and command descriptions. |
 | `src/main/extensionIcons.ts` | `action.setIcon({ path })` given as the extension's own URLs (`runtime.getURL()`): turned into paths inside the extension before the library's handler sees them, which otherwise finds no file and serves an empty icon. |
 | `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
@@ -47,7 +48,7 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `extensions:click`, `extensions:menu`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `open-options`, `show-in-folder`, `updates`, `check-updates`, `install-update`, `set-auto-update`, `set-site-access`, `add-site`, `remove-site`, `set-hidden`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
 | `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`; for the page `extensionsInstalled`, `extensionsSetEnabled`, `extensionsUninstall`, `extensionsUpdate`, `extensionsOpenOptions`, `extensionsShowInFolder`, `onExtensionsChanged`. |
-| `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome`, forwards `runtime.lastError`, and makes `runtime.onInstalled` an event of the library's router (see §4). |
+| `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome`, forwards `runtime.lastError`, makes `runtime.onInstalled` an event of the library's router (see §4), and gives an extension with `omnibox.keyword` a `chrome.omnibox` (see §2). |
 | `src/renderer/components/Extensions/` | The overlay. |
 | `src/renderer/components/ExtensionsPage/` | The `browser://extensions` page. |
 
@@ -105,6 +106,35 @@ Things to know when changing this code:
   subscribes through `crx-add-listener`, as the library's own events do. The native event gets no
   listeners, so it cannot be delivered twice if Electron starts firing it. The first run without the
   file records what is installed and fires nothing (see §4).
+- **`chrome.omnibox`.** An extension whose manifest names `omnibox.keyword` gets that shortcut in
+  the omnibar, as in Chrome (and is listed on browser://settings → Search Engines, Extensions): the
+  shortcut, then Tab (setting `searchKeywordTrigger`; Space too with `space`), puts a chip with
+  the extension's icon and name in front of the text, Backspace at the start takes it out. The
+  extension hears `onInputStarted`, `onInputChanged(text, suggest)` on every change (not the empty
+  text it starts with), `onInputEntered(text, disposition)` with the typed text or the chosen row's
+  `content`, and `onInputCancelled` when the omnibar leaves the shortcut or closes without Enter.
+  The disposition is `currentTab` from ⌘L, `newForegroundTab` from ⌘T and from ⌘L on a `browser://`
+  page, `newBackgroundTab` with ⌘Enter, a ⌘-click or a middle click (Ctrl elsewhere); the extension
+  then opens what it likes with `chrome.tabs`. The first row is the typed text
+  with `setDefaultSuggestion`'s description (`%s` → the text), then the rows `suggest` gave, their
+  `<url>`, `<match>` and `<dim>` drawn (parsed as XML, `src/renderer/search/omniboxDescription.ts`).
+  `preload-extension-compat.ts` makes the API: its events are of the router's kind, as `onInstalled`
+  is, its calls (`setDefaultSuggestion`, and `suggest` with the request id main sent along with the
+  text) go to handlers `extensionOmnibox.ts` registers on the router (`ctx.router.handle`, not public
+  API) before any extension loads. The library ends its preload with `Object.freeze(chrome)`, but the
+  global binding is writable, so `chrome` becomes a frozen copy with `omnibox` added; the copy holds
+  the same API objects. Main starts a stopped worker and waits up to 3 s for its listener; only the
+  answer to the latest text counts, and one that takes more than 8 s is dropped.
+
+  The shortcut is the user's to change on browser://settings → Search Engines (a row's menu: Edit
+  Shortcut…, its own shortcut back, Suggest in Every Search), saved as `searchExtensionKeywords` in
+  settings.json. An extension left without one gets, unasked, every search typed in the omnibar with
+  a run of 3 characters without a space that the default engine would search (no address, path or
+  engine shortcut), 150 ms after typing stops: `onInputStarted` once per omnibar, `onInputChanged`,
+  and `onInputCancelled` when the omnibar closes unless Enter went to it. Its first 4 rows, without
+  those history already lists, go between the history rows and the Search row, which stays selected;
+  they stay until its next answer. This is ours: Chrome has no such mode, and the extension cannot
+  tell it from its shortcut.
 - **Packaging.** Both packages are `external` in `vite.main.config.ts`. They locate their session
   preload scripts with `require.resolve`, so `node_modules` must ship with the app *(unverified: the
   app is not packaged yet)*.
@@ -313,6 +343,9 @@ Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated 
 | `chrome.permissions` with Web Scrobbler (only `optional_host_permissions`: `http://*/`, `https://*/`) | ❌ `contains` → `false`, so its options page says it was not granted access to all sites; the page's "Click here" (`request`) → `true` at once, no prompt, and the notice goes until restart. Chromium got nothing: `scripting.executeScript` into a tab still fails with "Cannot access contents of the page" |
 | Site access with a probe MV3 extension (2026-12-20; `<all_urls>` host and content script, a second script on `*://localhost/*`; pages on `127.0.0.1:8765` and `localhost:8765`) | ✅ menu as listed above, checkmark on On All Sites. When You Click: manifest `host_permissions: []`, no content scripts, the page in front reloaded without them, `executeScript` refused on both sites. On 127.0.0.1: `*://127.0.0.1/*` (matches port 8765), its script ran there only, `executeScript` allowed there only. A click (no popup) on localhost: extension and page reloaded, `action.onClicked` with the localhost URL 110 ms after the click, both scripts on the page, nothing saved; after a restart the manifest had 127.0.0.1 only. On All Sites: the published manifest back, the kept copy gone. The same through the popup path (`titlebar:extension-popup`), the strip's right click (menu below the icon), the overlay row's right click (at the pointer) |
 | Default, hiding and the page, with three probes (2026-12-20; `<all_urls>`, `*://*/*`, `*://localhost/*` only; fresh profile) | ✅ at the first start the two any-host probes loaded with `host_permissions: []` and no content scripts, the localhost one untouched. A probe loaded at run time with `loadExtension` (as an install does) came up narrowed too. Hide from Title Bar: `extension-title-bar.json` written, the icon gone from the strip; **In title bar** on the page brought it back. On the page: a regex (`.*\.google\.com`) refused with the match-pattern message; `https://127.0.0.1:8765/foo` added as `127.0.0.1`; the localhost-only probe refused `example.com` ("does not ask for") and took `http://localhost:8765/x` as `localhost` after On specific sites; `*.Example.COM` became `*://*.example.com/*`, `bücher.de` `*://xn--bcher-kva.de/*` and its `www.`; × on a click grant dropped it from the manifest; On all sites put the published manifest back, and it stayed so after a restart (`all: true`) |
+| `chrome.omnibox` with a probe MV3 extension (2026-12-20; keyword `tt`, suggests after 150 ms; scratch build, fresh profile) | ✅ `tt` → "Tab Omnibox Test" hint; Tab → chip, `onInputStarted`, default row from `setDefaultSuggestion`; typing `a&b` → `onInputChanged` per keystroke, rows with `<match>`, `<url>`, `<dim>` and `&amp;` drawn as styled text; ↓ + Enter → `onInputEntered(content, 'newForegroundTab')` from ⌘T, and the extension's `tabs.create` opened it in front. `tt` + Space enters as Tab does; Backspace at the start → `tt` back as text and `onInputCancelled`; Escape → `onInputCancelled`. In the worker `Object.isFrozen(chrome)`, `chrome.runtime === browser.runtime`, `onInstalled` still ours |
+| The same probe without a shortcut (2026-12-20; `searchExtensionKeywords` `''`, scratch build) | ✅ `ab`: no rows of it, not started; `abc`, `abc x`, `exam`, `go abc` (trigger `tab`): its two rows between history and `Search "…"`, which stayed selected, one `onInputChanged` per pause; `example.org`, `ab cd`, `/Users/x`: none. ↓ pressed before its answer stayed on the same history row after it. Enter on its row → `onInputEntered(content, 'newForegroundTab')`, no `onInputCancelled` after; ⌘Enter → `newBackgroundTab`, the tab it made read `hidden`; Escape → `onInputCancelled`. On the settings page: Edit Shortcut… refused `go` (Google), `RD` (Raindrop.io), `a b`; took `om`; Use Its Own Shortcut dropped the setting; Suggest in Every Search set `''` and the row showed None; an engine could then take `tt` |
+| Raindrop.io 6.8.7 `rd` (same profile, not signed in to Raindrop) | ✅ `chrome.omnibox` present, its default suggestion "Search" shown; Enter from ⌘L on `browser://home` → `newForegroundTab`, Raindrop opened `app.raindrop.io/…/sygn%20test` (its login page here). Its suggestions (bookmarks found by its server) not seen: without an account its `onInputChanged` never calls `suggest` |
 | `action.setIcon` with `runtime.getURL()` paths (Web Scrobbler's state icons) | ❌ before `extensionIcons.ts`: `crx://extension-icon` answered 200 with 0 bytes, a broken image in the title bar that never changed; ✅ after: paths stored as `/icons/action_playing_*.png`, a 38 × 38 PNG served and drawn by the title bar strip |
 
 Not tested: Bitwarden with an unlocked vault (its inline menu was seen only locked, where the password
@@ -422,6 +455,11 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 ### Smaller gaps
 
+- `chrome.omnibox` (see §2): no `deletable` rows or `onDeleteSuggestion`, and an extension's
+  shortcut, or its rows in every search when it has none, work in the omnibar only, not in the ⌘P
+  box. Rows of an extension without a shortcut are placed, not ranked against history. Raindrop's real suggestions were not seen (no account in the test
+  profile). Loading an extension at run time logs `Failed to create API on Chrome object` from
+  `native_extension_bindings_system.cc` once or twice, with or without `omnibox` in its manifest.
 - `chrome.sidePanel` does not exist (neither the library nor Electron has it): Raindrop's ⌘. ("Open
   sidebar") reaches the extension but cannot open anything.
 - `chrome.permissions` is the library's (`PermissionsAPI`), kept in memory: it starts from the

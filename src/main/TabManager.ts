@@ -785,6 +785,15 @@ export class TabManager {
   }
 
   /**
+   * From the omnibar (⌘Enter, ⌘-click or middle-click on a row): a new tab behind the current one,
+   * as a ⌘-clicked link opens, with the same notice. Typed, so without an opener.
+   */
+  public openUrlInBackground(url: string) {
+    this.openTabInBackground(url);
+    this.toastOpenedInBackground(url);
+  }
+
+  /**
    * Local files and links (localFiles.ts: dropped on the window, chosen with ⌘O, a path typed in
    * the omnibar) open in new tabs right after the current one, in their order, the current tab
    * their opener: back in such a tab closes it and comes back.

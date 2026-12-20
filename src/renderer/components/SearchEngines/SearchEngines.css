@@ -1,0 +1,151 @@
+/* browser://settings → Search Engines; rows and selects are the Settings page's own (Settings.css) */
+
+/* Search engines, Site search, Extensions: as Settings__subsection-title, further from the rows above */
+.SearchEngines__title {
+  @apply text-sm font-semibold text-gray-700 mt-8 mb-1;
+}
+
+.SearchEngines__title-row {
+  @apply flex items-center justify-between mt-8 mb-1;
+}
+
+.SearchEngines__title-row .SearchEngines__title {
+  @apply m-0;
+}
+
+.SearchEngines__add {
+  @apply inline-flex items-center gap-1;
+}
+
+.SearchEngines__intro {
+  @apply text-xs text-gray-400 mb-3 max-w-xl;
+}
+
+.SearchEngines__empty {
+  @apply text-sm text-gray-400 py-2;
+}
+
+/* ─── Tables ─── */
+.SearchEngines__table {
+  @apply w-full text-sm border-collapse table-fixed;
+}
+
+.SearchEngines__head {
+  @apply text-left text-xs font-medium text-gray-400 pb-2 border-b border-gray-200;
+}
+
+.SearchEngines__col.--name {
+  @apply w-[30%];
+}
+
+.SearchEngines__col.--keyword {
+  @apply w-[22%];
+}
+
+.SearchEngines__col.--menu {
+  @apply w-24;
+}
+
+.SearchEngines__row {
+  @apply border-b border-gray-100 last:border-b-0;
+}
+
+.SearchEngines__name {
+  @apply py-2 pr-4 text-gray-800 truncate align-middle;
+}
+
+.SearchEngines__cell {
+  @apply py-2 pr-4 text-gray-700 align-middle;
+}
+
+.SearchEngines__cell.--menu {
+  @apply pr-0 text-right;
+}
+
+.SearchEngines__url {
+  @apply py-2 pr-4 font-mono text-xs text-gray-400 truncate align-middle;
+}
+
+.SearchEngines__tag {
+  @apply ml-2 px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 text-[10px] uppercase tracking-wide;
+}
+
+.SearchEngines__keyword {
+  @apply px-1.5 py-0.5 rounded bg-gray-100 font-mono text-xs text-gray-700;
+}
+
+.SearchEngines__note {
+  @apply text-xs text-amber-600;
+}
+
+/* An extension without a shortcut */
+.SearchEngines__none {
+  @apply text-xs text-gray-400;
+}
+
+.SearchEngines__hint {
+  @apply text-xs text-gray-400;
+}
+
+.SearchEngines__menu {
+  @apply p-1 rounded-md text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
+}
+
+.SearchEngines__ext {
+  @apply inline-flex items-center gap-2;
+}
+
+.SearchEngines__ext-icon {
+  @apply w-4 h-4 shrink-0;
+}
+
+/* ─── Add / Edit dialog ─── */
+.SearchEngines__backdrop {
+  @apply fixed inset-0 z-50 flex items-center justify-center bg-black/30;
+}
+
+.SearchEngines__dialog {
+  @apply w-[460px] max-w-[90vw] flex flex-col gap-1 p-6 rounded-2xl bg-white shadow-2xl;
+}
+
+.SearchEngines__dialog-title {
+  @apply text-lg font-medium text-gray-800 mb-3;
+}
+
+.SearchEngines__field {
+  @apply flex flex-col gap-1.5;
+}
+
+.SearchEngines__label {
+  @apply text-xs font-medium text-gray-500;
+}
+
+.SearchEngines__input {
+  @apply w-full px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-sm text-gray-800 outline-none
+         focus:bg-white focus:ring-2 focus:ring-blue-200 focus:border-blue-300 transition-all;
+}
+
+.SearchEngines__input.--mono {
+  @apply font-mono text-[13px];
+}
+
+.SearchEngines__input.--invalid {
+  @apply border-red-300 focus:ring-red-100 focus:border-red-400;
+}
+
+/* Always one line high, so the dialog does not jump when a problem shows */
+.SearchEngines__error {
+  @apply min-h-[18px] text-xs text-red-500;
+}
+
+.SearchEngines__help {
+  @apply text-xs text-gray-500 mb-4;
+}
+
+.SearchEngines__dialog-buttons {
+  @apply flex justify-end gap-2 mt-3;
+}
+
+.SearchEngines__save {
+  @apply bg-blue-500 text-white hover:bg-blue-600;
+}

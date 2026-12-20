@@ -44,6 +44,8 @@ import { useChromeUserAgent } from './userAgent';
 import { setupDrmNotice } from './drmNotice';
 import { setupLoadErrors } from './loadErrors';
 import { writeFileAtomic } from './writeFileAtomic';
+import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
+import { SEARCH_DEFAULTS } from '../shared/searchEngines';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
@@ -80,8 +82,7 @@ const historyManager = new HistoryManager();
 
 /* ────── Settings persistence ────── */
 const DEFAULT_SETTINGS: Record<string, any> = {
-  searchEngine: 'google',
-  customSearchUrl: '',
+  ...SEARCH_DEFAULTS, // searchEngines, defaultSearchEngine, searchKeywordTrigger, searchExtensionKeywords (src/shared/searchEngines.ts)
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
@@ -135,7 +136,11 @@ function loadSettings(): Record<string, any> {
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const saved = JSON.parse(raw);
+      migrateSearchSettings(saved);
+      const settings = { ...DEFAULT_SETTINGS, ...saved };
+      normalizeSearchSettings(settings);
+      return settings;
     }
   } catch (err) {
     console.error('[Main] Failed to load settings:', err);
@@ -159,23 +164,6 @@ setTitleBarHiddenButtons(browserSettings.titleBarHiddenButtons);
 setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
 setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
 setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
-
-/* ────── Search engine URL map ────── */
-const SEARCH_ENGINE_URLS: Record<string, string> = {
-  google: 'https://www.google.com/search?q=%s',
-  duckduckgo: 'https://duckduckgo.com/?q=%s',
-  bing: 'https://www.bing.com/search?q=%s',
-  brave: 'https://search.brave.com/search?q=%s',
-  ecosia: 'https://www.ecosia.org/search?q=%s',
-  startpage: 'https://www.startpage.com/do/dsearch?query=%s',
-};
-
-function getSearchUrlTemplate(): string {
-  if (browserSettings.searchEngine === 'custom' && browserSettings.customSearchUrl) {
-    return browserSettings.customSearchUrl;
-  }
-  return SEARCH_ENGINE_URLS[browserSettings.searchEngine] || SEARCH_ENGINE_URLS.google;
-}
 
 /* ────── Web-request handlers (DNT, third-party cookie blocking, image blocking) ────── */
 // Any session.webRequest listener makes Electron route requests through its own
@@ -614,6 +602,18 @@ ipcMain.on('open-url', (event, url) => {
   else manager?.openTab(url);
 });
 
+// ⌘Enter, ⌘-click or middle-click in the omnibar: a background tab. Local files and browser:// pages
+// open as with Enter (localFiles.ts brings the first file to the front; an internal page is reused).
+ipcMain.on('open-url-background', (event, url) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  if (!manager || typeof url !== 'string' || !url) return;
+  manager.hideUi();
+  if (url.startsWith('file:')) manager.openFilesAndLinks(fileUrlItems(url));
+  else if (url.startsWith('browser://')) manager.openTab(url);
+  else manager.openUrlInBackground(url);
+});
+
 ipcMain.on('switch-tab', (event, tabId) => {
   const win = BrowserWindow.fromWebContents(event.sender ?? (event as any).sender);
   if (win) windowManagers.get(win.id)?.switchToTab(tabId);
@@ -816,16 +816,12 @@ ipcMain.on('show-settings', (event) => {
 });
 
 // Settings IPC Handlers
-ipcMain.handle('settings:get', () => {
-  return {
-    ...browserSettings,
-    searchUrlTemplate: getSearchUrlTemplate(),
-  };
-});
+ipcMain.handle('settings:get', () => browserSettings);
 
 /** Store a setting and apply what needs applying now. */
 function applySetting(key: string, value: any) {
   browserSettings[key] = value;
+  if (key.startsWith('search')) normalizeSearchSettings(browserSettings);
   saveSettings(browserSettings);
   // Zoom is the only setting that needs immediate application to existing tabs
   if (key === 'pageZoom') {
@@ -1075,9 +1071,8 @@ ipcMain.on('settings:choose-download-path', async (event) => {
   }
 });
 
-ipcMain.handle('settings:search-url-template', () => {
-  return getSearchUrlTemplate();
-});
+// Search engines and shortcuts, the extensions' among them (searchEngines.ts, extensionOmnibox.ts)
+ipcMain.handle('search:engines', () => searchEnginesInfo(browserSettings));
 
 // Site permissions (camera, microphone, location, …), see sitePermissions.ts
 ipcMain.handle('permissions:list', () => listSitePermissions());

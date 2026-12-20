@@ -7,7 +7,7 @@ import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/rende
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
 import { pageAddress } from '@/renderer/search/pageAddress';
 import { PageKindIcon } from '@/renderer/components/PageKindIcon/PageKindIcon';
-import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
+import { DEFAULT_SEARCH, fileUrlOfPath, loadSearchEngines, resolveInput, resolveTyped } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
 
@@ -124,8 +124,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [currentIntent, setCurrentIntent] = createSignal(props.intent || 'search');
   const [archived, setArchived] = createSignal<Row[]>([]);
-  const [searchUrlTemplate, setSearchUrlTemplate] = createSignal(DEFAULT_SEARCH_URL_TEMPLATE);
-  window.browserAPI?.getSearchUrlTemplate?.().then((url) => url && setSearchUrlTemplate(url), () => {});
+  const [search, setSearch] = createSignal(DEFAULT_SEARCH);
+  loadSearchEngines(setSearch);
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -207,11 +207,15 @@ export function TabSwitcher(props: TabSwitcherProps) {
     if (currentIntent() !== 'search' || !query.trim()) return open;
     return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX), searchRow(query.trim())];
   };
-  /** Opens the query in a new tab: a URL as typed, else a search with the engine of the settings. */
+  /**
+   * Opens the query in a new tab: a URL as typed, else a search with the engine of the settings, or
+   * of a shortcut typed first (src/shared/searchEngines.ts; not an extension's, which only the omnibar has).
+   */
   const searchRow = (query: string): Row => {
-    const url = resolveInput(query, searchUrlTemplate(), window.browserAPI?.homeDir());
+    const { url, engine, query: words } = resolveTyped(query, search(), window.browserAPI?.homeDir());
     const verb = fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search';
-    return { id: SEARCH_ID, title: `${verb} "${query}"`, url, searchUrl: url, audible: false, muted: false };
+    const title = engine && words !== query ? (words ? `Search ${engine.name} for "${words}"` : `Go to ${engine.name}`) : `${verb} "${query}"`;
+    return { id: SEARCH_ID, title, url, searchUrl: url, audible: false, muted: false };
   };
   const filteredTabs = () => rowsFor(props.tabs);
   /** The keyboard's row. Highlighted by id, so a row being dragged keeps it. */
@@ -327,7 +331,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         e.preventDefault();
         // Nothing matches in the Ctrl+Tab list (Cmd+P has its Search row): open the query.
         if (filteredTabs().length === 0 && searchQuery().trim() !== '') {
-          window.browserAPI?.openUrl(resolveInput(searchQuery().trim(), searchUrlTemplate(), window.browserAPI?.homeDir()));
+          window.browserAPI?.openUrl(resolveInput(searchQuery().trim(), search(), window.browserAPI?.homeDir()));
         } else {
           activate(filteredTabs()[selectedIndex()]);
         }

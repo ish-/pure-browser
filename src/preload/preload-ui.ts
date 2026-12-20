@@ -15,6 +15,8 @@ import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
+import type { SearchEnginesInfo } from '../shared/searchEngines';
+import type { OmniboxAnswer } from '../main/extensionOmnibox';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { Decision, PermissionDefault, SitePermissionRow, SiteDataInfo, SiteDataKind, SiteDetails };
@@ -24,6 +26,7 @@ export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
 export type { AgentConnectInfo };
+export type { SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 /** The page in the overlay: its inset from the overlay's edges (the page border, 0 without one) and its corner radius, in px. */
@@ -108,6 +111,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   },
 
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
+  openUrlInBackground: (url: string) => ipcRenderer.send('open-url-background', url),
   // The home folder, for paths typed as ~/… (src/renderer/search/resolveInput.ts). Asked once.
   homeDir: (): string => (homeDir ??= ipcRenderer.sendSync('app:home-dir') as string),
   navigateActiveTab: (url: string) => ipcRenderer.send('navigate-active-tab', url),
@@ -143,7 +147,14 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onSettingChanged: (callback: (key: string, value: any) => void) => {
     ipcRenderer.on('settings:changed', (_event, key, value) => callback(key, value));
   },
-  getSearchUrlTemplate: (): Promise<string> => ipcRenderer.invoke('settings:search-url-template'),
+
+  // Search engines and shortcuts (src/shared/searchEngines.ts); an extension's shortcut (src/main/extensionOmnibox.ts)
+  searchEngines: (): Promise<SearchEnginesInfo> => ipcRenderer.invoke('search:engines'),
+  omniboxStart: (extensionId: string): Promise<string | null> => ipcRenderer.invoke('omnibox:start', extensionId),
+  omniboxInput: (extensionId: string, text: string): Promise<OmniboxAnswer> => ipcRenderer.invoke('omnibox:input', extensionId, text),
+  omniboxEnter: (extensionId: string, text: string, intent: 'new-tab' | 'current-tab' | 'background-tab') =>
+    ipcRenderer.send('omnibox:enter', extensionId, text, intent),
+  omniboxCancel: (extensionId: string) => ipcRenderer.send('omnibox:cancel', extensionId),
 
   // Site permissions
   permissionsList: (): Promise<SitePermissionEntry[]> => ipcRenderer.invoke('permissions:list'),
@@ -310,6 +321,8 @@ declare global {
       /** Keys main sends to the open switcher (Ctrl+Tab, Pin / Unpin Tab). Returns the unsubscribe: the switcher mounts on every open. */
       onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;
       openUrl: (url: string) => void;
+      /** A new tab behind the current one, with the background-tab notice; hides the overlay. */
+      openUrlInBackground: (url: string) => void;
       /** The user's home folder, for paths typed as ~/…. */
       homeDir: () => string;
       navigateActiveTab: (url: string) => void;
@@ -343,7 +356,16 @@ declare global {
       onDownloadPathChosen: (callback: (path: string) => void) => void;
       /** A setting changed outside the Settings page, e.g. from the View menu. */
       onSettingChanged: (callback: (key: string, value: any) => void) => void;
-      getSearchUrlTemplate: () => Promise<string>;
+      /** The engines with their shortcuts, the default one, and the extensions' shortcuts. */
+      searchEngines: () => Promise<SearchEnginesInfo>;
+      /** The omnibar went into an extension's shortcut (onInputStarted); its default suggestion's description. */
+      omniboxStart: (extensionId: string) => Promise<string | null>;
+      /** onInputChanged: the extension's suggestions for the text, null when it did not answer or newer text came. */
+      omniboxInput: (extensionId: string, text: string) => Promise<OmniboxAnswer>;
+      /** onInputEntered, with the text or the chosen row's content; hides the overlay. */
+      omniboxEnter: (extensionId: string, text: string, intent: 'new-tab' | 'current-tab' | 'background-tab') => void;
+      /** onInputCancelled: left the shortcut without Enter. */
+      omniboxCancel: (extensionId: string) => void;
       // Site permissions
       permissionsList: () => Promise<SitePermissionEntry[]>;
       /** Change a decision (it is then remembered), or forget it with null. */

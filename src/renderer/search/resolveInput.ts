@@ -1,5 +1,19 @@
-/** The search engine until main answers `settings:search-url-template`. */
-export const DEFAULT_SEARCH_URL_TEMPLATE = 'https://www.google.com/search?q=%s';
+import {
+  SEARCH_DEFAULTS, defaultEngine, engineHome, keywordPrefix, searchUrl, type SearchEngine, type SearchEnginesInfo,
+} from '@/shared/searchEngines';
+
+/** The engines until main answers `search:engines`. */
+export const DEFAULT_SEARCH: SearchEnginesInfo = {
+  engines: SEARCH_DEFAULTS.searchEngines,
+  defaultId: SEARCH_DEFAULTS.defaultSearchEngine,
+  trigger: SEARCH_DEFAULTS.searchKeywordTrigger,
+  extensions: [],
+};
+
+/** The engines and shortcuts from main, asked once per mount of a box (the overlay mounts it on every open). */
+export function loadSearchEngines(set: (info: SearchEnginesInfo) => void) {
+  window.browserAPI?.searchEngines?.().then((info) => info && set(info), () => {});
+}
 
 /**
  * The file:// URL of a local path typed as one, as Chrome takes it: absolute (`/…`, not `//…`) or
@@ -20,20 +34,40 @@ export function fileUrlOfPath(val: string, homeDir?: string): string | null {
   return new URL(`file://${path.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F')}`).href;
 }
 
+/** What typed text opens, and how it came to that. */
+export interface Resolved {
+  url: string;
+  /** A search: the engine, the shortcut's or the default one, and what it searches for. */
+  engine?: SearchEngine;
+  query?: string;
+}
+
 /**
  * What typed text opens, as the omnibar does it: a URL as typed (a scheme, `localhost`, an IP, a
- * host with a dot), a local path as its file:// URL (fileUrlOfPath), otherwise a search with the
- * engine's template, whose `%s` takes the query.
+ * host with a dot), a local path as its file:// URL (fileUrlOfPath), a search with the engine of a
+ * shortcut typed first and a space (unless shortcuts wait for Tab: `trigger`), with nothing after
+ * the shortcut its site; otherwise a search with the default engine.
  */
-export function resolveInput(val: string, searchUrlTemplate: string, homeDir?: string): string {
-  const search = () => searchUrlTemplate.replace('%s', encodeURIComponent(val));
-  if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) return val;
-  if (val.startsWith('browser://')) return val;
+export function resolveTyped(val: string, search: SearchEnginesInfo, homeDir?: string): Resolved {
+  const searchWith = (engine: SearchEngine, query: string): Resolved => ({ url: searchUrl(engine.url, query), engine, query });
+  if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) return { url: val };
+  if (val.startsWith('browser://')) return { url: val };
   // Before the space check: file names have spaces.
   const fileUrl = fileUrlOfPath(val, homeDir);
-  if (fileUrl) return fileUrl;
-  if (val.includes(' ')) return search();
-  if (val.startsWith('localhost') || /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(val)) return `http://${val}`;
-  if (val.includes('.')) return `https://${val}`;
-  return search();
+  if (fileUrl) return { url: fileUrl };
+  const keyword = search.trigger === 'space' ? keywordPrefix(val, search.engines) : null;
+  if (keyword) {
+    const home = keyword.query ? null : engineHome(keyword.match.url);
+    return home ? { url: home, engine: keyword.match } : searchWith(keyword.match, keyword.query);
+  }
+  const engine = defaultEngine(search.engines, search.defaultId);
+  if (val.includes(' ')) return searchWith(engine, val);
+  if (val.startsWith('localhost') || /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(val)) return { url: `http://${val}` };
+  if (val.includes('.')) return { url: `https://${val}` };
+  return searchWith(engine, val);
+}
+
+/** The URL of resolveTyped. */
+export function resolveInput(val: string, search: SearchEnginesInfo, homeDir?: string): string {
+  return resolveTyped(val, search, homeDir).url;
 }

@@ -28,6 +28,8 @@ import { TITLE_BAR_BUTTONS, TitleBarButtonId } from '@/shared/titleBarButtons';
 import { siteSettingsUrl } from '@/shared/siteSettings';
 import { commandKeysText, formatAccelerator } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { KeyBindings } from '@/renderer/components/KeyBindings/KeyBindings';
+import { SearchEngines } from '@/renderer/components/SearchEngines/SearchEngines';
+import { SEARCH_DEFAULTS, type KeywordTrigger, type SearchEngine } from '@/shared/searchEngines';
 import './Settings.css';
 
 /* ────────────────────────────────────────────────────── */
@@ -35,9 +37,11 @@ import './Settings.css';
 /* ────────────────────────────────────────────────────── */
 
 export interface BrowserSettings {
-  // Search
-  searchEngine: string;
-  customSearchUrl: string;
+  // Search (src/shared/searchEngines.ts)
+  searchEngines: SearchEngine[];
+  defaultSearchEngine: string; // an id of searchEngines
+  searchKeywordTrigger: KeywordTrigger; // Space or Tab after a shortcut, or Tab only
+  searchExtensionKeywords: Record<string, string>; // extension id → its shortcut, '' for none
 
   // Startup
   startupBehavior: 'restore' | 'home' | 'blank';
@@ -102,8 +106,7 @@ export interface BrowserSettings {
 }
 
 export const DEFAULT_SETTINGS: BrowserSettings = {
-  searchEngine: 'google',
-  customSearchUrl: '',
+  ...SEARCH_DEFAULTS,
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
@@ -159,7 +162,7 @@ type Section = 'general' | 'appearance' | 'performance' | 'privacy' | 'permissio
 
 const NAV_ITEMS: { id: Section; label: string; icon: typeof SettingsIcon }[] = [
   { id: 'general', label: 'General', icon: SettingsIcon },
-  { id: 'search', label: 'Search Engine', icon: Search },
+  { id: 'search', label: 'Search Engines', icon: Search },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'performance', label: 'Performance', icon: Gauge },
   { id: 'privacy', label: 'Privacy & Security', icon: Shield },
@@ -201,16 +204,6 @@ const AUDIO_OPTIONS = [
   { value: 5, label: 'For 5 minutes' },
   { value: 15, label: 'For 15 minutes' },
   { value: 60, label: 'For 1 hour' },
-];
-
-const SEARCH_ENGINES: { value: string; label: string; url: string }[] = [
-  { value: 'google', label: 'Google', url: 'https://www.google.com/search?q=%s' },
-  { value: 'duckduckgo', label: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
-  { value: 'bing', label: 'Bing', url: 'https://www.bing.com/search?q=%s' },
-  { value: 'brave', label: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
-  { value: 'ecosia', label: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
-  { value: 'startpage', label: 'Startpage', url: 'https://www.startpage.com/do/dsearch?query=%s' },
-  { value: 'custom', label: 'Custom', url: '' },
 ];
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
@@ -400,37 +393,8 @@ export function Settings() {
 
   const SearchSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Search Engine</h3>
-
-      <Row label="Default search engine" desc="Used when typing in the address bar">
-        <select
-          class="Settings__select"
-          value={settings().searchEngine}
-          onChange={e => update('searchEngine', e.currentTarget.value)}
-        >
-          <For each={SEARCH_ENGINES}>
-            {engine => <option value={engine.value}>{engine.label}</option>}
-          </For>
-        </select>
-      </Row>
-
-      <Show when={settings().searchEngine === 'custom'}>
-        <Row label="Custom search URL" desc="Use %s for the query placeholder">
-          <input
-            class="Settings__input"
-            type="text"
-            placeholder="https://example.com/search?q=%s"
-            value={settings().customSearchUrl}
-            onInput={e => update('customSearchUrl', e.currentTarget.value)}
-          />
-        </Row>
-      </Show>
-
-      <div class="mt-4 px-1">
-        <p class="text-xs text-gray-400">
-          Searches are sent to the selected engine when you type a query in the address bar.
-        </p>
-      </div>
+      <h3 class="Settings__section-title">Search Engines</h3>
+      <SearchEngines settings={settings()} update={(key, value) => update(key, value as BrowserSettings[typeof key])} />
     </div>
   );
 
