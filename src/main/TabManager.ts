@@ -5,6 +5,7 @@ import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
 import { onTitleBarFocus, setTitleBarInfo, titleBarContents, titleBarInset, TitleBarAction } from './windowControls';
 import { pageColor } from './pageColor';
+import { pageBounds, pageRadius } from './pageBorder';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
 import { agentTabState, AgentTab, AgentTabState, shareOpenedTab } from './agentAccess';
@@ -260,8 +261,8 @@ export class TabManager {
     this.mainWindow.on('leave-full-screen', () => this.updateBounds());
     this.mainWindow.on('close', () => { this.windowClosing = true; });
 
-    // The window's own webContents (the title bar strip, or about:blank once the strip was hidden
-    // again) has nothing to type into, yet takes the keyboard: when the strip loads, on a click on
+    // The window's own webContents (the title bar strip, or an empty page while the strip is not
+    // pinned, windowControls.ts) has nothing to type into, yet takes the keyboard: when the strip loads, on a click on
     // it, and on macOS whenever the window becomes key (Cmd+Tab back, Cmd+`, a closed sheet).
     // Electron's BrowserWindow::OnWindowFocus calls RestoreFocus on it, which, with no
     // WebContentsViewDelegate to restore from, focuses it. Hand the keyboard back to what is in
@@ -286,11 +287,16 @@ export class TabManager {
       if (wc && !wc.isDestroyed()) wc.focus();
   }
 
-  /** Bounds for every child view: the content area below the optional title bar strip. */
+  /** The views' area: the content area below the optional title bar strip. The overlay takes all of it. */
   private viewBounds(): Electron.Rectangle {
       const { width, height } = this.mainWindow.getContentBounds();
       const top = titleBarInset(this.mainWindow);
       return { x: 0, y: top, width, height: Math.max(0, height - top) };
+  }
+
+  /** Bounds of the tab views: the views' area inside the page border (pageBorder.ts). */
+  private tabBounds(): Electron.Rectangle {
+      return pageBounds(this.mainWindow, this.viewBounds());
   }
 
   /** Show the active tab's URL, load state and back/forward availability in the title bar strip. */
@@ -345,13 +351,15 @@ export class TabManager {
   }
 
   public updateBounds() {
-      const localBounds = this.viewBounds();
-
-      this.uiView.setBounds(localBounds);
-      
+      const area = this.viewBounds();
+      this.uiView.setBounds(area);
+      // The tabs inside the page border (pageBorder.ts), with rounded corners.
+      const bounds = pageBounds(this.mainWindow, area);
+      const radius = pageRadius(this.mainWindow);
       for (const tab of this.tabs.values()) {
           if (tab.view) {
-            tab.view.setBounds(localBounds);
+            tab.view.setBounds(bounds);
+            tab.view.setBorderRadius(radius);
           }
       }
   }
@@ -1041,7 +1049,7 @@ export class TabManager {
     this.syncTabVisibility();
 
     // Ensure bounds are correct after re-adding
-    targetTab.view!.setBounds(this.viewBounds());
+    targetTab.view!.setBounds(this.tabBounds());
     
     markActiveTab(targetTab.view!.webContents);
     // Media its page held back in the background starts now (src/preload/backgroundMedia.ts).

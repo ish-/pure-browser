@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContents } from 'electron';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
+import { hasPageBorder, pageBorderColor, setPageBorderColor } from './pageBorder';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
 
@@ -68,6 +69,14 @@ const focusHandlers = new WeakMap<BrowserWindow, () => void>();
 /** Latest info per window as JSON, kept while the strip is hidden so that showing it starts current. */
 const titleBarInfo = new WeakMap<BrowserWindow, string>();
 
+/**
+ * The window's own page while the strip is not pinned: empty, so the window's background shows,
+ * which is the page border's colour (pageBorder.ts). Not about:blank: Chromium paints that dark
+ * (#121212, measured) while the system is in dark mode, over the background. Without a page there
+ * is no renderer to measure what shows; with one, the border shows the colour (measured).
+ */
+const BACKDROP_URL = 'data:text/html;charset=utf-8,';
+
 /** Windows whose maximize state the strip follows (its maximize button turns into restore). */
 const watched = new WeakSet<BrowserWindow>();
 
@@ -90,9 +99,9 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
     ready.set(win, wc);
     pushTitleBarInfo(win);
   };
-  if (mode === 'pinned' || was === 'pinned') {
+  if (mode !== 'off') {
     win.webContents
-      .loadURL(mode === 'pinned' ? TITLE_BAR_PAGE_URL : 'about:blank')
+      .loadURL(mode === 'pinned' ? TITLE_BAR_PAGE_URL : BACKDROP_URL)
       .then(() => { if (mode === 'pinned') loaded(win.webContents); })
       // A quick off/on supersedes the previous load, which then rejects with ERR_ABORTED.
       .catch(() => {});
@@ -151,15 +160,24 @@ export function setTitleBarInfo(win: BrowserWindow, info: TitleBarInfo) {
 
 function pushTitleBarInfo(win: BrowserWindow) {
   const json = titleBarInfo.get(win);
-  const wc = ready.get(win);
-  if (!json || !wc || wc.isDestroyed() || win.isDestroyed()) return;
+  if (!json || win.isDestroyed()) return;
   const info: TitleBarInfo = JSON.parse(json);
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
   const color = titleBarColor(() => info.pageColor);
+  // The border around the page (pageBorder.ts): this colour, or its own setting's, whether the strip shows or not.
+  setPageBorderColor(win, pageBorderColor(color, () => info.pageColor));
+  const wc = ready.get(win);
+  if (!wc || wc.isDestroyed()) return;
   const maximized = win.isMaximized();
+  const framed = hasPageBorder();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, framed })})`)
     .catch(() => {});
+}
+
+/** The page border changed: every strip follows. */
+export function refreshTitleBars() {
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }
 
 /** App-wide, the same in every window: what waits on browser://extensions (extensionUpdates.ts), null for nothing. */

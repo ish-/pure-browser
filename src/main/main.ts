@@ -19,7 +19,8 @@ import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
+import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars } from './windowControls';
+import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { setTitleBarRevealPx } from './titleBarAutoHide';
@@ -78,6 +79,10 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   titleBarRevealPx: 32, // 4 – 100: how near the top the pointer brings the hidden title bar, in the middle third of the width (titleBarAutoHide.ts)
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
   titleBarCustomColor: '#2e3440',
+  pageBorderWidth: 6,  // 0 – 32 px around the page, 0: none (pageBorder.ts)
+  pageBorderRadius: 8, // 0 – 32 px, the page's corners inside the border
+  pageBorderColor: 'titleBar', // 'titleBar' | 'system' | 'page' | 'custom'
+  pageBorderCustomColor: '#2e3440',
   pageLoadEffect: 'blur', // 'blur' | 'fade' | 'off': the page in front while the next one loads (pageLoadDim.ts)
   pageLoadBlurPx: 8,      // 1 – 40, for 'blur'
   pageLoadTintColor: '#000000', // laid over the blurred page
@@ -137,6 +142,8 @@ function saveSettings(settings: Record<string, any>) {
 let browserSettings = loadSettings();
 setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
 setTitleBarRevealPx(browserSettings.titleBarRevealPx);
+setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
+setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
 
 /* ────── Search engine URL map ────── */
 const SEARCH_ENGINE_URLS: Record<string, string> = {
@@ -730,6 +737,7 @@ function applySetting(key: string, value: any) {
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
   if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarRevealPx') setTitleBarRevealPx(value);
+  if (key.startsWith('pageBorder')) applyPageBorder();
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
@@ -766,9 +774,18 @@ ipcMain.on('settings:reset', () => {
   applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   setTitleBarRevealPx(browserSettings.titleBarRevealPx);
+  applyPageBorder();
   extensionUpdateSettingsChanged();
   tabLifecycleSettingsChanged();
 });
+
+/** Apply the page border settings (pageBorder.ts) to every window: the views, the border's colour and the pinned strip's bottom edge. */
+function applyPageBorder() {
+  setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
+  setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
+  for (const manager of windowManagers.values()) manager.updateBounds();
+  refreshTitleBars();
+}
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
 

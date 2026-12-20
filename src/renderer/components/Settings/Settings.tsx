@@ -35,6 +35,10 @@ export interface BrowserSettings {
   titleBarRevealPx: number; // 4 – 100, the hidden title bar's hover zone in the middle third of the width
   titleBarColor: 'system' | 'page' | 'custom';
   titleBarCustomColor: string; // #rrggbb, for 'custom'
+  pageBorderWidth: number; // 0 – 32 px around the page, 0: none
+  pageBorderRadius: number; // 0 – 32 px, the page's corners inside the border
+  pageBorderColor: 'titleBar' | 'system' | 'page' | 'custom';
+  pageBorderCustomColor: string; // #rrggbb, for 'custom'
   pageLoadEffect: 'blur' | 'fade' | 'off'; // the page in front while the next one loads
   pageLoadBlurPx: number; // 1 – 40, for 'blur'
   pageLoadTintColor: string; // #rrggbb, laid over the blurred page
@@ -90,6 +94,10 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   titleBarRevealPx: 32,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
+  pageBorderWidth: 6,
+  pageBorderRadius: 8,
+  pageBorderColor: 'titleBar',
+  pageBorderCustomColor: '#2e3440',
   pageLoadEffect: 'blur',
   pageLoadBlurPx: 8,
   pageLoadTintColor: '#000000',
@@ -486,6 +494,61 @@ export function Settings() {
           </select>
         </div>
       </Row>
+
+      <Row label="Page border" desc="Space around the page; 0 for none. None in full screen">
+        <div class="flex items-center">
+          <input
+            class="Settings__range"
+            type="range"
+            min="0"
+            max="32"
+            step="1"
+            value={settings().pageBorderWidth}
+            onInput={e => update('pageBorderWidth', parseInt(e.currentTarget.value))}
+          />
+          <span class="Settings__range-value">{settings().pageBorderWidth}px</span>
+        </div>
+      </Row>
+
+      <Show when={settings().pageBorderWidth > 0}>
+        <Row label="Page corners" desc="How round the page's corners are inside the border">
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="32"
+              step="1"
+              value={settings().pageBorderRadius}
+              onInput={e => update('pageBorderRadius', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().pageBorderRadius}px</span>
+          </div>
+        </Row>
+
+        <Row label="Border color">
+          <div class="flex items-center gap-2">
+            <Show when={settings().pageBorderColor === 'custom'}>
+              <input
+                class="Settings__color"
+                type="color"
+                value={settings().pageBorderCustomColor}
+                onInput={e => update('pageBorderCustomColor', e.currentTarget.value)}
+              />
+            </Show>
+            <select
+              class="Settings__select"
+              value={settings().pageBorderColor}
+              onChange={e => update('pageBorderColor', e.currentTarget.value as BrowserSettings['pageBorderColor'])}
+            >
+              <option value="titleBar">Same as the title bar</option>
+              <option value="system">System</option>
+              <option value="page">Match the page</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+        </Row>
+      </Show>
 
       <Row label="While a page loads" desc="The page you are leaving for another site, or the tab a new tab opened from, until the next page appears">
         <select

@@ -10,7 +10,7 @@
  * Search Tabs, History, Extensions and Settings, and outside macOS minimize,
  * maximize (restore while maximized) and close.
  *
- * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, color, maximized }
+ * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, color, maximized, framed }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -68,6 +68,9 @@ const ICONS = {
 export const svg = (name: keyof typeof ICONS) =>
   `<svg class="icon icon-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 
+/** The strip's background in the system colours; the page border (pageBorder.ts) takes it too. */
+export const STRIP_SYSTEM_BG = { light: '#e8e8e8', dark: '#2a2a2a' };
+
 /**
  * Colours of a title bar strip, shared with the extension popups' (popupTitleBarPage.ts): the
  * system's light/dark greys, or a background set by applyColor() with ink that contrasts with it.
@@ -75,12 +78,12 @@ export const svg = (name: keyof typeof ICONS) =>
 export const STRIP_COLOR_CSS = `
   /* System colours. applyColor() sets --bg and a tint class for a custom or page colour. */
   :root {
-    --bg: #e8e8e8; --edge: #d1d1d1; --fg: #262626; --muted: #8a8a8a;
+    --bg: ${STRIP_SYSTEM_BG.light}; --edge: #d1d1d1; --fg: #262626; --muted: #8a8a8a;
     --hover: rgba(0, 0, 0, .08); --sep: rgba(0, 0, 0, .12);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #2a2a2a; --edge: #000; --fg: #e6e6e6; --muted: #8c8c8c;
+      --bg: ${STRIP_SYSTEM_BG.dark}; --edge: #000; --fg: #e6e6e6; --muted: #8c8c8c;
       --hover: rgba(255, 255, 255, .1); --sep: rgba(255, 255, 255, .12);
     }
   }
@@ -140,6 +143,8 @@ const HTML = `<!DOCTYPE html>
   /* Auto-hiding (URL fragment #autohide, titleBarAutoHide.ts): above the view until reveal(true) slides it down over the page. */
   :root.autohide #bar { transform: translateY(-100%); transition: background-color .2s, transform ${TITLE_BAR_SLIDE_MS}ms ease-out; }
   :root.autohide.revealed #bar { transform: none; }
+  /* Pinned above a page border (pageBorder.ts) of the same colour: no edge across it. */
+  :root.framed:not(.autohide) #bar { box-shadow: none; }
   .group { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
   /* On macOS right of the traffic lights, which end at about 70px. */
   #nav { left: ${IS_MAC ? 80 : 8}px; }
@@ -327,6 +332,7 @@ const HTML = `<!DOCTYPE html>
     showAgent(info.agent);
     showExtensionNotice(info.extensionNotice);
     applyColor(info.color);
+    document.documentElement.classList.toggle('framed', !!info.framed);
     showUrl(info.url);
     showTitle(info.title || '');
     $('back').disabled = !info.canGoBack;
