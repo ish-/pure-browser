@@ -12,13 +12,13 @@ export const Home: Component = () => {
                 Sygn
             </h1>
             <div class="h-px w-12 bg-slate-300 mx-auto mb-4"></div>
-            <p class="text-xs font-medium text-slate-400 tracking-[0.3em] uppercase opacity-60">
+            {/* <p class="text-xs font-medium text-slate-400 tracking-[0.3em] uppercase opacity-60">
                 A Minimalist Experience
-            </p>
+            </p> */}
         </div>
         <Recommendations />
-        <AgentConnect />
         <Hotkeys />
+        <AgentConnect />
       </div>
     </div>
   );
