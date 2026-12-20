@@ -157,6 +157,8 @@ const NEW_TAB_MAX_WAIT_MS = 5000;
  * 'tab:frame'), but no longer than this (see TabManager.pendingShow).
  */
 const HIDDEN_TAB_MAX_WAIT_MS = 250;
+/** How far pinch zoom magnifies a page (Chrome's limit on macOS, as remembered; not checked). */
+const PINCH_ZOOM_MAX = 3;
 /** When a new window makes its view for notices (toast.ts). */
 const TOAST_PREPARE_DELAY_MS = 2000;
 /** Links opened in background tabs this close together count up in one notice (shown 2.8 s after the last, toast.ts). */
@@ -629,6 +631,9 @@ export class TabManager {
       if (settings.pageZoom && settings.pageZoom !== 100) {
         view.webContents.setZoomFactor(settings.pageZoom / 100);
       }
+      // Pinch to zoom on the trackpad, which Electron turns off. It outlives reloads and
+      // navigations to other sites (another renderer); tested.
+      view.webContents.setVisualZoomLevelLimits(1, PINCH_ZOOM_MAX).catch(() => {});
 
       const nh = tab.navHistory;
       if (adopted) {

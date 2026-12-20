@@ -71,7 +71,7 @@ document.addEventListener('DOMContentLoaded', () => {
 //   from a shorter travel.
 // ---------------------------------------------------------------------------
 (() => {
-  // Tunables. Distances are CSS px of wheel delta, as the page sees them.
+  // Tunables. Distances are CSS px of wheel delta, as the page sees them unless pinch-zoomed in.
   const GESTURE_GAP_MS = 150;      // silence that ends a gesture and releases a swipe
   const AXIS_DECIDE_PX = 12;       // travel before the axis is decided
   const AXIS_RATIO = 1.5;          // |x| must exceed |y| by this for a horizontal gesture
@@ -219,6 +219,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const indicatorVisible = () => !!host && host.isConnected && host.style.display !== 'none';
 
+  /**
+   * The host covers what is on screen. Pinch zoom moves the visible part over the page and
+   * magnifies what the page draws: zoomed in, the host covers just the visible part, scaled
+   * back down so that the arrow keeps its size. Its transform also makes it the containing
+   * block of the fixed `.overlay`.
+   */
+  function fitIndicator(el: HTMLDivElement) {
+    const vv = window.visualViewport;
+    const box: Record<string, string> = vv && vv.scale > 1
+      ? {
+          left: `${vv.offsetLeft}px`, top: `${vv.offsetTop}px`, right: 'auto', bottom: 'auto',
+          width: `${vv.width * vv.scale}px`, height: `${vv.height * vv.scale}px`,
+          transform: `scale(${1 / vv.scale})`,
+        }
+      : { left: '0', top: '0', right: '0', bottom: '0', width: 'auto', height: 'auto', transform: 'none' };
+    for (const [prop, value] of Object.entries(box)) el.style.setProperty(prop, value, 'important');
+    el.style.setProperty('transform-origin', '0 0', 'important');
+  }
+
   function circleOffset(dir: Dir, ratio: number): number {
     const x = HIDDEN_POS + ratio * (MAX_TRAVEL - HIDDEN_POS);
     return dir === 'back' ? x : -x;
@@ -234,9 +253,11 @@ document.addEventListener('DOMContentLoaded', () => {
   function showIndicator(dir: Dir, travel: number, close: boolean) {
     const ratio = progress(travel);
     // Touch the page DOM only once there is something to show.
-    if (ratio <= 0 && !indicatorVisible()) return;
+    const appearing = !indicatorVisible();
+    if (ratio <= 0 && appearing) return;
     if (!ensureIndicator()) return;
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    if (appearing) fitIndicator(host!);
     host!.style.removeProperty('display');
     overlayEl!.className = `overlay overlay--${dir}`;
     arrowEl!.classList.toggle('arrow--forward', dir === 'forward');
@@ -340,6 +361,15 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    // Pinch-zoomed in, the visible part pans over the page before anything scrolls past it.
+    const vv = window.visualViewport;
+    if (vv && vv.scale > 1) {
+      const maxLeft = vv.width * (vv.scale - 1); // the layout viewport is vv.width * vv.scale wide
+      if (towardLeft ? vv.offsetLeft > SCROLL_EPS : vv.offsetLeft < maxLeft - SCROLL_EPS) {
+        log('page: pinch-zoomed view pans');
+        return true;
+      }
+    }
     const viewportStyle = bodyIsViewport && body ? getComputedStyle(body) : htmlStyle;
     const root = document.scrollingElement ?? html;
     if (!NO_USER_SCROLL.has(viewportStyle.overflowX) && hasRoomX(root, towardLeft, getComputedStyle(root))) {
@@ -357,7 +387,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const shouldCommit = (travel: number, speed: number) =>
     travel >= COMMIT_PX || (travel >= FLICK_MIN_PX && speed >= FLICK_SPEED);
 
-  function startGesture(e: WheelEvent, fresh = false) {
+  function startGesture(e: WheelEvent, dx: number, dy: number, fresh = false) {
     const path = e.composedPath().filter((n): n is Element => (n as Node).nodeType === Node.ELEMENT_NODE);
     gesture = {
       phase: 'pending',
@@ -365,15 +395,15 @@ document.addEventListener('DOMContentLoaded', () => {
       path,
       events: [e],
       last: null,
-      sumX: e.deltaX,
-      sumY: e.deltaY,
+      sumX: dx,
+      sumY: dy,
       nav: null,
       navAsked: false,
       horizontal: false,
       dir: 'back',
       travel: 0,
       shown: 0,
-      decay: newDecay(Math.abs(e.deltaX) + Math.abs(e.deltaY)),
+      decay: newDecay(Math.abs(dx) + Math.abs(dy)),
       fresh,
     };
   }
@@ -455,27 +485,31 @@ document.addEventListener('DOMContentLoaded', () => {
   function onWheel(e: WheelEvent) {
     // Pinch-zoom arrives as ctrl+wheel; line/page deltas come from mouse wheels.
     if (e.ctrlKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return;
+    // Pinch-zoomed in, the page gets the deltas divided by the scale: back to the fingers' travel.
+    const scale = window.visualViewport?.scale ?? 1;
+    const dx = e.deltaX * scale;
+    const dy = e.deltaY * scale;
 
     const g0 = gesture;
     if (!g0 || e.timeStamp - g0.lastTs > GESTURE_GAP_MS) {
       if (g0?.phase === 'swipe') finish(g0, shouldCommit(g0.shown, 0), 'gap');
-      startGesture(e);
+      startGesture(e, dx, dy);
     } else {
       const dt = e.timeStamp - g0.lastTs;
       g0.lastTs = e.timeStamp;
-      const toward = g0.phase === 'swipe' ? (g0.dir === 'back' ? -e.deltaX : e.deltaX) : 0;
-      const mag = g0.phase === 'swipe' ? Math.abs(e.deltaX) : Math.abs(e.deltaX) + Math.abs(e.deltaY);
+      const toward = g0.phase === 'swipe' ? (g0.dir === 'back' ? -dx : dx) : 0;
+      const mag = g0.phase === 'swipe' ? Math.abs(dx) : Math.abs(dx) + Math.abs(dy);
       trackDecay(g0.decay, mag, dt, toward < 0);
 
       const settled = g0.phase === 'page' || g0.phase === 'done';
       // Inertia never speeds up and never turns back: either means the fingers are on the pad again.
-      const turnedBack = g0.horizontal && Math.abs(e.deltaX) >= 2 && Math.sign(e.deltaX) === -Math.sign(g0.sumX);
+      const turnedBack = g0.horizontal && Math.abs(dx) >= 2 && Math.sign(dx) === -Math.sign(g0.sumX);
       if (settled && ((g0.decay.inertia && g0.decay.rises >= 2) || turnedBack)) {
         log('fingers back on the pad: new gesture');
-        startGesture(e, true);
+        startGesture(e, dx, dy, true);
       } else if (g0.phase === 'pending') {
-        g0.sumX += e.deltaX;
-        g0.sumY += e.deltaY;
+        g0.sumX += dx;
+        g0.sumY += dy;
         g0.events.push(e);
         decide(g0);
       } else if (g0.phase === 'swipe') {
