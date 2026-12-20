@@ -1,7 +1,7 @@
 import { BrowserWindow, WebContents } from 'electron';
-import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, titleBarTips } from './titleBarPage';
+import { STRIP_PADDING, TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, titleBarTips } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
-import { hasPageBorder, pageBorderColor, setPageBorderColor } from './pageBorder';
+import { hasPageBorder, pageBorderColor, pageBorderWidth, setPageBorderColor } from './pageBorder';
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
@@ -16,8 +16,8 @@ import { isTitleBarButtonId, TitleBarButtonId } from '../shared/titleBarButtons'
  * macOS traffic lights can be shown on a frameless one with
  * setWindowButtonVisibility. Elsewhere the strip draws its own minimize,
  * maximize and close buttons (the 'minimize' / 'maximize' / 'close' actions).
- * While the strip is shown, TabManager lays every child view out below its
- * TITLE_BAR_HEIGHT. The strip is the window's own webContents, which sits under
+ * While the strip is shown, TabManager lays every child view out below it
+ * (titleBarInset: TITLE_BAR_HEIGHT, less up to STRIP_PADDING above a page border). The strip is the window's own webContents, which sits under
  * all child views; it loads TITLE_BAR_PAGE_URL (titleBarPage.ts), whose
  * `app-region: drag` makes the strip the handle for moving the window. Nothing
  * overlaps the strip, so the drag region cannot swallow clicks meant for a tab.
@@ -121,7 +121,17 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
 
 /** Space above the child views. In full screen macOS shows its own title bar on hover. */
 export function titleBarInset(win: BrowserWindow): number {
-  return modes.get(win) === 'pinned' && !win.isFullScreen() ? TITLE_BAR_HEIGHT : 0;
+  return modes.get(win) === 'pinned' && !win.isFullScreen() ? pinnedStripHeight() : 0;
+}
+
+/**
+ * The pinned strip's height: TITLE_BAR_HEIGHT, less the room under its buttons that a page border
+ * below takes, as far as it reaches. The buttons stay where they are, level with the traffic
+ * lights, which cannot move on a frameless window (setWindowButtonPosition did nothing, measured).
+ * Whatever the border's colour, so the page does not move when the colour follows the page.
+ */
+function pinnedStripHeight(): number {
+  return TITLE_BAR_HEIGHT - Math.min(STRIP_PADDING, pageBorderWidth());
 }
 
 /** The webContents hosting `win`'s strip, the only one whose 'titlebar:*' messages count; undefined while off. */
@@ -198,8 +208,9 @@ function pushTitleBarInfo(win: BrowserWindow) {
   // Tooltips carry the hotkeys, which the user may have rebound since the strip loaded (keyBindings.ts).
   const tips = titleBarTips();
   const framed = hasPageBorder();
+  const stripHeight = pinnedStripHeight();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed, stripHeight })})`)
     .catch(() => {});
 }
 

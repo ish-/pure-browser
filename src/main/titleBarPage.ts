@@ -15,7 +15,7 @@
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
  * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
- * extensionKeys, framed }
+ * extensionKeys, framed, stripHeight }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -29,6 +29,10 @@ import { TITLE_BAR_BUTTONS, TitleBarButtonSpec } from '../shared/titleBarButtons
 
 /** Height of a standard macOS title bar; the traffic lights are centred in it. */
 export const TITLE_BAR_HEIGHT = 28;
+
+/** Height of the strip's buttons, and the room above and below them, centred as the traffic lights are. */
+const BUTTON_HEIGHT = 20;
+export const STRIP_PADDING = (TITLE_BAR_HEIGHT - BUTTON_HEIGHT) / 2;
 
 /** How long the auto-hiding strip (titleBarAutoHide.ts) takes to slide in or out. */
 export const TITLE_BAR_SLIDE_MS = 120;
@@ -173,10 +177,12 @@ const HTML = `<!DOCTYPE html>
   ${STRIP_COLOR_CSS}
   #bar {
     position: relative;
-    height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
+    /* The buttons stay level with the traffic lights. Pinned above a page border, the strip ends
+       sooner (--strip-height, from update()): the border takes the room under the buttons. */
+    height: var(--strip-height, ${TITLE_BAR_HEIGHT}px); box-sizing: border-box;
     /* On macOS the left buttons go right of the traffic lights, which end at about 70px. */
-    padding: 0 ${IS_MAC ? 8 : 4}px 0 ${IS_MAC ? 80 : 8}px;
-    display: flex; align-items: center; gap: 6px;
+    padding: ${STRIP_PADDING}px ${IS_MAC ? 8 : 4}px 0 ${IS_MAC ? 80 : 8}px;
+    display: flex; align-items: flex-start; gap: 6px;
     app-region: drag; user-select: none; cursor: default;
     font: 12px -apple-system, system-ui, sans-serif; color: var(--muted);
     background: var(--bg); box-shadow: inset 0 -1px var(--edge);
@@ -187,7 +193,7 @@ const HTML = `<!DOCTYPE html>
   :root.autohide.revealed #bar { transform: none; }
   /* Pinned above a page border (pageBorder.ts) of the same colour: no edge across it. */
   :root.framed:not(.autohide) #bar { box-shadow: none; }
-  .group { flex: none; height: 100%; display: flex; align-items: center; gap: 2px; }
+  .group { flex: none; height: ${BUTTON_HEIGHT}px; display: flex; align-items: center; gap: 2px; }
   /* Buttons unchecked in Settings (update's info.hidden), and ext-notice and agent while there is nothing to show. */
   [hidden] { display: none !important; }
   #extension-icons { display: flex; align-items: center; gap: 2px; }
@@ -232,7 +238,7 @@ const HTML = `<!DOCTYPE html>
     border-radius: 3px; color: #fff; font: 600 8px/10px -apple-system, system-ui, sans-serif;
   }
   /* Between the button groups: the page's icon, title and URL, then the agent badge. Sized by the bar, so the title can take half of it. */
-  #middle { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; container-type: inline-size; }
+  #middle { flex: 1; min-width: 0; height: ${BUTTON_HEIGHT}px; display: flex; align-items: center; container-type: inline-size; }
   /* Opens the omnibar (⌘L). Only the field is no-drag: the rest of the middle still moves the window. */
   .field {
     app-region: no-drag; min-width: 0; padding: 0 6px; border-radius: 5px; line-height: 20px;
@@ -430,6 +436,8 @@ const HTML = `<!DOCTYPE html>
     showExtensionTips();
     applyColor(info.color);
     document.documentElement.classList.toggle('framed', !!info.framed);
+    // The auto-hiding strip slides over the page and keeps its full height.
+    if (location.hash !== '#autohide' && info.stripHeight) document.documentElement.style.setProperty('--strip-height', info.stripHeight + 'px');
     showUrl(info.url);
     showTitle(info.title || '');
     showIcon(info.favicon);
