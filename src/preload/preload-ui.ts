@@ -26,6 +26,18 @@ export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extens
 /** What main asks the open switcher to do: Ctrl+Tab's moves, and Cmd+D / Keep Awake on the selected row. */
 export type TabSwitcherAction = 'next' | 'prev' | 'select' | 'toggle-pin' | 'toggle-keep-awake';
 
+/** An item of a list's own right-click menu (browserAPI.showContextMenu). */
+export type ContextMenuItem =
+  | { type: 'separator' }
+  | {
+      type?: undefined;
+      id: string;
+      label: string;
+      enabled?: boolean;
+      /** Shown only: the list handles its keys itself */
+      accelerator?: string;
+    };
+
 export interface ExtensionInfo {
   id: string;
   name: string;
@@ -201,6 +213,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   tasksSample: (): Promise<TaskProcess[]> => ipcRenderer.invoke('tasks:sample'),
   tasksOpen: (windowId: number, tabId: string) => ipcRenderer.send('tasks:open', windowId, tabId),
   tasksEnd: (pid: number, created: number): Promise<boolean> => ipcRenderer.invoke('tasks:end', pid, created),
+  // A list's own right-click menu (the overlay shows no default one, see src/main/contextMenu.ts)
+  showContextMenu: (items: ContextMenuItem[]): Promise<string | null> => ipcRenderer.invoke('ui:context-menu', items),
 
   // Agents over MCP, see src/main/mcpServer.ts
   agentConnectInfo: (): Promise<AgentConnectInfo> => ipcRenderer.invoke('agent:connect-info'),
@@ -345,6 +359,8 @@ declare global {
       tasksOpen: (windowId: number, tabId: string) => void;
       /** End a process of the last sample; false if it cannot be ended or has changed. */
       tasksEnd: (pid: number, created: number) => Promise<boolean>;
+      /** A native menu at the pointer; resolves with the chosen item's id, or null. */
+      showContextMenu: (items: ContextMenuItem[]) => Promise<string | null>;
       // Agents over MCP
       /** The command that connects Claude Code to this profile, and whether the server listens. */
       agentConnectInfo: () => Promise<AgentConnectInfo>;

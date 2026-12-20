@@ -2,7 +2,7 @@ import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
-import { registerContextMenu } from './contextMenu';
+import { registerContextMenu, popupListMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
 import { setupExtensionCommands, extensionCommandsMenu } from './extensionCommands';
@@ -883,6 +883,9 @@ ipcMain.on('tasks:open', (event, windowId: unknown, tabId: unknown) => {
   target.focus();
   manager.switchToTab(String(tabId));
 });
+
+// A list's own right-click menu (the overlay shows no default one outside text fields, see contextMenu.ts)
+ipcMain.handle('ui:context-menu', (event, items: unknown) => popupListMenu(event.sender, items));
 
 ipcMain.on('show-extensions', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
