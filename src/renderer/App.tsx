@@ -1,5 +1,5 @@
 import { batch, createSignal, onMount, onCleanup, Show } from 'solid-js';
-import type { UiMode, AuthPromptInfo } from '../preload/preload-ui';
+import type { UiMode, AuthPromptInfo, PageFrame } from '../preload/preload-ui';
 import { Omnibar } from './components/Omnibar/Omnibar';
 import { TabSwitcher, Tab } from './components/TabSwitcher/TabSwitcher';
 import { History } from './components/History/History';
@@ -25,6 +25,8 @@ export function App() {
   const [findOpenCount, setFindOpenCount] = createSignal(0);
   /** Settings overlayBackdropType / Color / Opacity / Ms: the shade behind the dialogs (the blur is main's, TabManager.syncOverlayBlur). */
   const [backdrop, setBackdrop] = createSignal({ type: 'shade', color: '#000000', opacity: 30, ms: 150 });
+  /** The page inside the border (pageBorder.ts): the shade covers it, not the border. */
+  const [pageFrame, setPageFrame] = createSignal<PageFrame>({ inset: 0, radius: 0 });
   /** The HTTP authentication request the sign-in prompt shows; a new object for each request, so the form starts empty. */
   const [authRequest, setAuthRequest] = createSignal<AuthPromptInfo | null>(null);
 
@@ -59,6 +61,7 @@ export function App() {
           setOmnibarIntent('new-tab');
         }
       });
+      window.browserAPI.onPageFrame(setPageFrame);
       window.browserAPI.onTabsUpdated((newTabs: Tab[]) => {
         setTabs(newTabs);
       });
@@ -101,9 +104,10 @@ export function App() {
 
   return (
     <div class="App" onClick={handleBackdropClick}>
-      {/* Behind every dialog but the find bar, which must leave the page readable. It fades in
-          when the overlay opens and stays while it moves from one dialog to another. Clicks go
-          through it to .App, which hides the overlay. */}
+      {/* Behind every dialog but the find bar, which must leave the page readable. Over the page
+          only, as the blur is: the border and the title bar keep their colour. It fades in when
+          the overlay opens and stays while it moves from one dialog to another. Clicks go through
+          it to .App, which hides the overlay, on the border too. */}
       <Show when={mode() !== 'hidden' && mode() !== 'find' && (backdrop().type === 'shade' || backdrop().type === 'both')}>
         <div
           class="App__backdrop"
@@ -111,6 +115,8 @@ export function App() {
             'background-color': backdrop().color,
             opacity: Math.min(100, Math.max(0, backdrop().opacity)) / 100,
             'animation-duration': `${Math.max(0, backdrop().ms)}ms`,
+            inset: `${pageFrame().inset}px`,
+            'border-radius': `${pageFrame().radius}px`,
           }}
         />
       </Show>

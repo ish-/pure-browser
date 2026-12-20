@@ -8,8 +8,8 @@ import { STRIP_SYSTEM_BG } from './titleBarPage';
  * in the gap is the window's own background, which BrowserWindow.setBackgroundColor sets in the
  * colour of the setting pageBorderColor: the title bar's (windowControls.ts), the system grey, the
  * active page's (made lighter or darker by pageColorTone, as the title bar's is) or
- * pageBorderCustomColor. The overlay keeps the whole area, so its shade covers the border too. None
- * in full screen.
+ * pageBorderCustomColor. The overlay keeps the whole area, but its shade covers the page only
+ * (TabManager.sendPageFrame). None in full screen.
  *
  * Not a View of its own under the tabs: the window's own webContents (the pinned strip's page, else
  * an empty one, windowControls.ts) lies over every plain View and paints the window's background,

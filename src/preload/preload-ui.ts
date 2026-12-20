@@ -23,6 +23,12 @@ export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
 export type { AgentConnectInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
+
+/** The page in the overlay: its inset from the overlay's edges (the page border, 0 without one) and its corner radius, in px. */
+export interface PageFrame {
+  inset: number;
+  radius: number;
+}
 /** What main asks the open switcher to do: Ctrl+Tab's moves, and Cmd+D / Keep Awake on the selected row. */
 export type TabSwitcherAction = 'next' | 'prev' | 'select' | 'toggle-pin' | 'toggle-keep-awake';
 
@@ -84,6 +90,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   // Receives state from Main
   onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => {
     ipcRenderer.on('update-ui-mode', (_event, mode, payload) => callback(mode, payload));
+  },
+  onPageFrame: (callback: (frame: PageFrame) => void) => {
+    ipcRenderer.on('page-frame', (_event, frame) => callback(frame));
   },
   onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => {
     ipcRenderer.on('update-tabs', (_event, tabs) => callback(tabs));
@@ -241,6 +250,8 @@ declare global {
   interface Window {
     browserAPI: {
       onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => void;
+      /** Where the page lies in the overlay, inside the page border (TabManager.sendPageFrame). */
+      onPageFrame: (callback: (frame: PageFrame) => void) => void;
       onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => void;
       /** Keys main sends to the open switcher (Ctrl+Tab, Cmd+D). Returns the unsubscribe: the switcher mounts on every open. */
       onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;

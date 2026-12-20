@@ -403,6 +403,24 @@ export class TabManager {
             tab.view.setBorderRadius(radius);
           }
       }
+      this.sendPageFrame();
+  }
+
+  /** The last page frame sent to the overlay (sendPageFrame), as JSON. */
+  private sentPageFrame = '';
+
+  /**
+   * Where the page lies in the overlay, which covers the border too: its inset from the overlay's
+   * edges and its corner radius. The overlay's shade (App.tsx) covers the page only. Sent when it
+   * changes, and on every open of the overlay (`force`), which may have reloaded meanwhile.
+   */
+  private sendPageFrame(force = false) {
+      const area = this.viewBounds();
+      const frame = { inset: pageBounds(this.mainWindow, area).x - area.x, radius: pageRadius(this.mainWindow) };
+      const json = JSON.stringify(frame);
+      if (!force && json === this.sentPageFrame) return;
+      this.sentPageFrame = json;
+      if (!this.uiView.webContents.isDestroyed()) this.uiView.webContents.send('page-frame', frame);
   }
 
   /** Check if a URL is an internal browser:// page */
@@ -1824,6 +1842,7 @@ export class TabManager {
           payload = this.authTarget ? nextAuthRequest(this.authTarget) : undefined;
       }
 
+      if (mode !== 'hidden') this.sendPageFrame(true);
       this.uiView.webContents.send('update-ui-mode', mode, payload);
       
       try {
