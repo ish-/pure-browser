@@ -558,6 +558,10 @@ export class TabManager {
             iconRequest++;
           }
           t.url = url;
+          // Until the page names itself (page-title-updated), what Chromium shows for it: the
+          // entry's title, else its file name or address. A page without <title> (an image, a
+          // text file, a video) never does, and kept the title of the page before it.
+          t.title = view.webContents.getTitle();
           this.syncNavHistory(t);
           if (id === this.activeTabId) this.recordLocation();
           this.broadcastTabsUpdate();
