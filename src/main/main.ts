@@ -477,7 +477,7 @@ function setupMenu() {
           label: 'Source Code',
           click: async () => {
             const { shell } = require('electron');
-            await shell.openExternal('https://github.com/vlavad/pure-browser');
+            await shell.openExternal('https://github.com/ish-/sygn-browser');
           }
         }
       ]

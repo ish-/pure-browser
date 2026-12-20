@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Sygn is a keyboard-first browser with no tab bar or address bar, built on Electron 45, SolidJS and Tailwind 3. All browser UI (omnibar, tab switcher, history, extensions) lives in transparent overlays that appear on a hotkey and disappear after the action. Until 2026-12-19 it was called pure-browser, which the repository and its folder are still called. The design rationale is in `docs/1-concept.md` … `docs/4-advanced-features.md`. Chrome extension support, its wiring, verified behaviour and known gaps are in `docs/EXTENSIONS.md`.
+Sygn is a keyboard-first browser with no tab bar or address bar, built on Electron 45, SolidJS and Tailwind 3. All browser UI (omnibar, tab switcher, history, extensions) lives in transparent overlays that appear on a hotkey and disappear after the action. The design rationale is in `docs/1-concept.md` … `docs/4-advanced-features.md`. Chrome extension support, its wiring, verified behaviour and known gaps are in `docs/EXTENSIONS.md`.
 
 ## Commands
 

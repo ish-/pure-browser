@@ -1057,7 +1057,7 @@ export function Settings() {
         <div class="Settings__about-row mt-3">
           <a
             class="Settings__about-link"
-            onClick={() => window.browserAPI?.openUrl('https://github.com/vlavad/pure-browser')}
+            onClick={() => window.browserAPI?.openUrl('https://github.com/ish-/sygn-browser')}
           >
             View source on GitHub ↗
           </a>

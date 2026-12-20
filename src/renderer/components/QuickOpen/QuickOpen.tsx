@@ -155,13 +155,11 @@ function QuickPick(props: {
 /* ────── > Commands ────── */
 
 const RECENT_KEY = 'sygn.recent-commands';
-/** The key from before the app was renamed to Sygn (2026-12-19), read until the first new write. */
-const LEGACY_RECENT_KEY = 'pure-browser.recent-commands';
 const RECENT_MAX = 5;
 
 function recentCommands(): string[] {
   try {
-    const value = JSON.parse(localStorage.getItem(RECENT_KEY) ?? localStorage.getItem(LEGACY_RECENT_KEY) ?? '[]');
+    const value = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
   } catch {
     return [];
@@ -171,7 +169,6 @@ function recentCommands(): string[] {
 function rememberCommand(key: string) {
   const next = [key, ...recentCommands().filter((k) => k !== key)].slice(0, RECENT_MAX);
   localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-  localStorage.removeItem(LEGACY_RECENT_KEY);
 }
 
 interface PaletteEntry {

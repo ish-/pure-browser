@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * stdio MCP server for agents, e.g.:
- *   claude mcp add sygn -- node /path/to/pure-browser/bin/sygn-mcp.cjs
+ *   claude mcp add sygn -- node /path/to/sygn-browser/bin/sygn-mcp.cjs
  *
  * The server itself runs inside the browser (src/main/mcpServer.ts). This script
  * only pipes stdin and stdout to the browser's socket, so the browser must be

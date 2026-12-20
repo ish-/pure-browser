@@ -7,7 +7,7 @@ Sygn lets an AI agent (Claude Code or any other MCP client) read and control tab
 The browser must be running: the MCP server lives inside it (`src/main/mcpServer.ts`). Register the stdio script with the agent:
 
 ```sh
-claude mcp add sygn -- node /path/to/pure-browser/bin/sygn-mcp.cjs
+claude mcp add sygn -- node /path/to/sygn-browser/bin/sygn-mcp.cjs
 ```
 
 `browser://home` shows this command with the paths filled in (and `--user-data-dir` when the profile is not the default one), with a Copy button, and says when the server is not running.
@@ -85,7 +85,7 @@ What an input (`click`, `hover`, `type`, `select_option`, `press_key`, `upload_f
 
 ## Verified, and known gaps
 
-Verified on macOS on 2026-12-17, with an isolated profile at 125 % page zoom. An MCP client drove the browser through `bin/pure-browser-mcp.cjs` (now `bin/sygn-mcp.cjs`), and the prompts were answered by replacing `dialog.showMessageBox` through the main-process inspector. These worked:
+Verified on macOS on 2026-12-17, with an isolated profile at 125 % page zoom. An MCP client drove the browser through `bin/sygn-mcp.cjs`, and the prompts were answered by replacing `dialog.showMessageBox` through the main-process inspector. These worked:
 - the greeting with and without shared tabs;
 - open with deny and allow;
 - snapshot, type, click (on a plain element, an element far down that needed scrolling, a covered element, and a checkbox through its label), press_key, evaluate (value, promise and exception), and screenshot (also of a background tab in a window that was not focused);
