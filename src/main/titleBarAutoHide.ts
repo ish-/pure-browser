@@ -1,6 +1,7 @@
 import { app, BrowserWindow, screen, WebContents, WebContentsView } from 'electron';
 import * as path from 'path';
 import { altKeyDown } from './altKey';
+import { inPageFullScreen } from './pageFullScreen';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, TITLE_BAR_SLIDE_MS } from './titleBarPage';
 
 /**
@@ -163,8 +164,9 @@ function tick() {
     const across = x >= 0 && x < area.width;
     const middle = x >= area.width / 3 && x < (area.width * 2) / 3;
     const atTop = across && y >= 0 && y < (middle ? revealPx : revealPx / 2);
-    // In full screen macOS brings its own title bar and menu bar down over the top.
-    const usable = win.isVisible() && !win.isMinimized() && !win.isFullScreen();
+    // In full screen too, as outside it (macOS's menu bar slides over the top only from the very
+    // edge), but not while a page is in full screen of its own.
+    const usable = win.isVisible() && !win.isMinimized() && !inPageFullScreen(win);
     if (!strip.shown) {
       if (!atTop) strip.held = false;
       else if (altKeyDown()) strip.held = true;

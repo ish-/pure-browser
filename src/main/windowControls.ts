@@ -2,6 +2,7 @@ import { BrowserWindow, WebContents } from 'electron';
 import { STRIP_PADDING, TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, titleBarTips } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
 import { pageBorderColor, pageBorderWidth, setPageBorderColor } from './pageBorder';
+import { inPageFullScreen, watchPageFullScreen } from './pageFullScreen';
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
@@ -89,13 +90,6 @@ const BACKDROP_URL = 'data:text/html;charset=utf-8,';
 
 /** Windows whose maximize and full screen states the strip follows (its maximize button turns into restore). */
 const watched = new WeakSet<BrowserWindow>();
-/**
- * Windows where a page is in full screen of its own (requestFullscreen, a video): it takes the whole
- * window, strip included. The window emits enter-html-full-screen before enter-full-screen, and
- * leave-html-full-screen before leave-full-screen (measured), so TabManager, which lays out on all
- * four and listens after this file, finds the flag current.
- */
-const pageFullScreen = new WeakSet<BrowserWindow>();
 
 /** Show, hide or auto-hide the drag strip, and on macOS the traffic lights. The caller re-lays out the views. */
 export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
@@ -103,6 +97,8 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
   if (win.isDestroyed() || was === mode) return;
   modes.set(win, mode);
   ready.delete(win);
+  // Before TabManager's listeners: main.ts sets the controls of a new window first.
+  watchPageFullScreen(win);
   if (was === 'auto') stopAutoHide(win);
   // While auto, the traffic lights come and go with the strip (titleBarAutoHide.ts).
   if (process.platform === 'darwin') win.setWindowButtonVisibility(mode === 'pinned');
@@ -112,13 +108,7 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
     win.on('unmaximize', () => pushTitleBarInfo(win));
     // No traffic lights and no page border in full screen: the strip starts at the left edge and is whole.
     win.on('enter-full-screen', () => pushTitleBarInfo(win));
-    win.on('leave-full-screen', () => {
-      // Without leave-html-full-screen when the window left full screen first (measured once): no page stays in it.
-      pageFullScreen.delete(win);
-      pushTitleBarInfo(win);
-    });
-    win.on('enter-html-full-screen', () => pageFullScreen.add(win));
-    win.on('leave-html-full-screen', () => pageFullScreen.delete(win));
+    win.on('leave-full-screen', () => pushTitleBarInfo(win));
   }
   const loaded = (wc: WebContents) => {
     if (modes.get(win) !== mode) return;
@@ -140,7 +130,7 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
  * there (macOS slides its menu bar over it at the top edge). None while a page is in full screen.
  */
 export function titleBarInset(win: BrowserWindow): number {
-  return modes.get(win) === 'pinned' && !pageFullScreen.has(win) ? pinnedStripHeight(win) : 0;
+  return modes.get(win) === 'pinned' && !inPageFullScreen(win) ? pinnedStripHeight(win) : 0;
 }
 
 /**

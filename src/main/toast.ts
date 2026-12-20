@@ -1,6 +1,6 @@
 import { BrowserWindow, WebContents, WebContentsView } from 'electron';
 import { TITLE_BAR_HEIGHT } from './titleBarPage';
-import { titleBarInset } from './windowControls';
+import { inPageFullScreen } from './pageFullScreen';
 
 /**
  * A short notice at the top right of a window, for actions whose effect the window does not show
@@ -35,8 +35,8 @@ const PAD = 12;
 /**
  * From the right edge of the window, and from the bottom of the title bar strip, to the notice.
  * The strip's height is kept free in both of its modes, so the notice stays in one place and the
- * auto-hiding strip, raised on top of every view, never slides over it. Not in full screen without
- * the pinned strip.
+ * auto-hiding strip, raised on top of every view, never slides over it. Not while a page is in full
+ * screen of its own (pageFullScreen.ts).
  */
 const MARGIN = 12;
 const MAX_WIDTH = 480;
@@ -175,7 +175,7 @@ function create(win: BrowserWindow): ToastView {
   };
   const closed = () => dispose(win);
   win.on('resize', relayout);
-  // In full screen the strip's place is kept free only while the pinned strip shows (layout).
+  // A page's own full screen takes the strip's place (layout); it may come with these or without.
   win.on('enter-full-screen', relayout);
   win.on('leave-full-screen', relayout);
   win.on('closed', closed);
@@ -208,8 +208,8 @@ function create(win: BrowserWindow): ToastView {
 /** At the top right, under the title bar strip's place: the notice and its shadow only. */
 function layout(win: BrowserWindow, t: ToastView) {
   const { width } = win.getContentBounds();
-  // In full screen the auto-hiding strip does not come, and the pinned one goes while a page is in full screen.
-  const top = (win.isFullScreen() && !titleBarInset(win) ? 0 : TITLE_BAR_HEIGHT) + MARGIN;
+  // Both strips show in full screen too, but neither while a page is in full screen of its own.
+  const top = (inPageFullScreen(win) ? 0 : TITLE_BAR_HEIGHT) + MARGIN;
   const w = t.size.width + 2 * PAD;
   const h = t.size.height + 2 * PAD;
   t.view.setBounds({ x: Math.max(0, width - MARGIN - t.size.width - PAD), y: top - PAD, width: w, height: h });
