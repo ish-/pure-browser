@@ -1,5 +1,6 @@
-import { app, BrowserWindow, screen, WebContents, webContents, WebContentsView } from 'electron';
+import { app, BrowserWindow, screen, WebContents, WebContentsView } from 'electron';
 import * as path from 'path';
+import { altKeyDown } from './altKey';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, TITLE_BAR_SLIDE_MS } from './titleBarPage';
 
 /**
@@ -14,9 +15,7 @@ import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, TITLE_BAR_SLIDE_MS } from './titl
  * its iframes or over the overlay, so main polls screen.getCursorScreenPoint every POLL_MS while a
  * window with this strip is focused or shows it.
  *
- * ⌥/Alt held keeps the strip from coming, so that the top of the page stays at hand. Electron
- * cannot ask the keyboard for its modifiers either: the key is followed through the key events of
- * every webContents of the app (`before-input-event`), which come only while the app is in front.
+ * ⌥/Alt held keeps the strip from coming, so that the top of the page stays at hand (altKey.ts).
  *
  * Electron 45 takes draggable regions from the frontmost visible view at the point
  * (NativeWindow::NonClientHitTest), so the shown strip moves the window, and the hidden one
@@ -67,27 +66,12 @@ export function setTitleBarRevealPx(px: unknown) {
   if (Number.isFinite(n)) revealPx = Math.min(REVEAL_PX_MAX, Math.max(REVEAL_PX_MIN, Math.round(n)));
 }
 
-/** ⌥/Alt is down, as the key events of the app's pages last told. */
-let altDown = false;
-const altWatched = new WeakSet<WebContents>();
-
-function watchAlt(wc: WebContents) {
-  if (altWatched.has(wc)) return;
-  altWatched.add(wc);
-  wc.on('before-input-event', (_event, input) => {
-    altDown = input.key === 'Alt' ? input.type === 'keyDown' : input.alt;
-  });
-}
-
 /** App-wide listeners, once: the poll wakes with a window, ⌥ is followed in every page. */
 function startOnce() {
   if (started) return;
   started = true;
   app.on('browser-window-focus', wake);
-  for (const wc of webContents.getAllWebContents()) watchAlt(wc);
-  app.on('web-contents-created', (_event, wc) => watchAlt(wc));
-  // Its release may come while another app has the keyboard.
-  app.on('browser-window-blur', () => { altDown = false; });
+  altKeyDown();
 }
 
 /**
@@ -183,7 +167,7 @@ function tick() {
     const usable = win.isVisible() && !win.isMinimized() && !win.isFullScreen();
     if (!strip.shown) {
       if (!atTop) strip.held = false;
-      else if (altDown) strip.held = true;
+      else if (altKeyDown()) strip.held = true;
       else if (usable && focused && !strip.held) show(win, strip);
     } else if (!usable) {
       hide(win, strip);

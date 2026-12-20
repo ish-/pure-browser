@@ -65,6 +65,8 @@ export interface TaskPages {
   titleBars: WebContents[];
   /** The view of the window's notices (toast.ts), once made */
   notices?: WebContents;
+  /** The view of the window's link hint (linkHint.ts), once made */
+  linkHint?: WebContents;
   tabs: { id: string; title: string; url: string; favicon?: string; webContents: WebContents }[];
 }
 
@@ -255,6 +257,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
     if (liveContents(pages.overlay)) browserUi.add(addPage(pages.overlay, { kind: 'ui', title: 'Overlay' }, true));
     for (const wc of pages.titleBars) if (liveContents(wc)) browserUi.add(addPage(wc, { kind: 'ui', title: 'Title bar' }, true));
     if (liveContents(pages.notices)) browserUi.add(addPage(pages.notices, { kind: 'ui', title: 'Notices' }, true));
+    if (liveContents(pages.linkHint)) browserUi.add(addPage(pages.linkHint, { kind: 'ui', title: 'Link hint' }, true));
     for (const tab of pages.tabs) {
       if (!liveContents(tab.webContents)) continue;
       const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
@@ -352,8 +355,8 @@ export function endTaskProcess(pid: number, created: number, managers: ReadonlyM
   if (!known || known.created !== created || !known.endable) return false;
   // The browser's UI may have moved into this process since the sample
   for (const manager of managers.values()) {
-    const { overlay, titleBars, notices } = manager.taskPages();
-    if ([overlay, ...titleBars, ...(notices ? [notices] : [])].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
+    const { overlay, titleBars, notices, linkHint } = manager.taskPages();
+    if ([overlay, ...titleBars, ...(notices ? [notices] : []), ...(linkHint ? [linkHint] : [])].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
   }
   const host = webContents.getAllWebContents().find((wc) => liveContents(wc) && wc.getOSProcessId() === pid);
   if (host) {

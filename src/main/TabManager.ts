@@ -21,6 +21,7 @@ import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLif
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
+import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -281,6 +282,19 @@ export class TabManager {
     });
     // The notices' view (toast.ts), once the window's own pages have started.
     setTimeout(() => prepareToast(this.mainWindow), TOAST_PREPARE_DELAY_MS);
+    // Where the link under the pointer goes, while ⌥ is held (linkHint.ts).
+    watchLinkHint(this.mainWindow, {
+      front: () => {
+        if (this.currentMode !== 'hidden') return undefined;
+        const id = this.frontTabId();
+        const wc = id ? this.tabs.get(id)?.view?.webContents : undefined;
+        return wc && !wc.isDestroyed() ? wc : undefined;
+      },
+      area: () => this.tabBounds(),
+      handBackFocus: () => {
+        if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+      },
+    });
   }
 
   /** Give the keyboard to what is in front: the open overlay, else the active tab. */
@@ -1072,6 +1086,7 @@ export class TabManager {
       this.hideUi();
     }
     this.syncOverlayBlur();
+    refreshLinkHint(this.mainWindow);
     this.onStateChange();
   }
 
@@ -1281,6 +1296,7 @@ export class TabManager {
     if (!pending) return;
     this.pendingShow = null;
     clearTimeout(pending.timer);
+    refreshLinkHint(this.mainWindow);
     const coverWc = this.tabs.get(pending.coverId)?.view?.webContents;
     if (coverWc && pending.dimmed && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');
     const view = this.tabs.get(pending.tabId)?.view;
@@ -1769,6 +1785,7 @@ export class TabManager {
       if (this.outlineTarget && mode !== 'tab-switcher') this.outlineCancel();
       this.currentMode = mode;
       this.syncOverlayBlur();
+      refreshLinkHint(this.mainWindow);
 
       let payload: any = undefined;
       if (mode === 'omnibar') {
@@ -2032,7 +2049,13 @@ export class TabManager {
     // The window's own webContents, and the auto-hiding strip's while there is one
     const strip = titleBarContents(this.mainWindow);
     const titleBars = [this.mainWindow.webContents, ...(strip && strip !== this.mainWindow.webContents ? [strip] : [])];
-    return { overlay: this.uiView.webContents, titleBars, notices: toastContents(this.mainWindow), tabs };
+    return {
+      overlay: this.uiView.webContents,
+      titleBars,
+      notices: toastContents(this.mainWindow),
+      linkHint: linkHintContents(this.mainWindow),
+      tabs,
+    };
   }
 
   /** Web tabs with a live view, in open order. browser:// pages are never offered to agents. */
