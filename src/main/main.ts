@@ -745,13 +745,14 @@ function applySetting(key: string, value: any) {
   }
 }
 
-/** Flip a boolean setting from the menu or the command palette; an open browser://settings follows. */
-function toggleSetting(key: string) {
+/** Flip a boolean setting from the menu or the command palette; an open browser://settings follows. Returns the new value. */
+function toggleSetting(key: string): boolean {
   const value = !browserSettings[key];
   applySetting(key, value);
   for (const manager of windowManagers.values()) {
     manager.sendToInternalPages('settings:changed', key, value);
   }
+  return value;
 }
 
 ipcMain.on('settings:set', (_event, key: string, value: any) => {

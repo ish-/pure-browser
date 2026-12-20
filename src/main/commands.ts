@@ -1,12 +1,17 @@
 import { BrowserWindow, clipboard, MenuItemConstructorOptions } from 'electron';
 import { CommandId, commandSpec, commandAccelerator } from '../shared/commands';
 import type { TabManager } from './TabManager';
-import { stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
+import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
 import { sleepOtherTabs } from './tabLifecycle';
 
 /**
  * What each command in src/shared/commands.ts does. The menu (main.ts) and the
  * command palette (`commands:run` IPC) both run commands through here.
+ *
+ * A command whose effect the window does not show says what it did in a notice at the
+ * bottom of the window (TabManager.showToast, toast.ts): what it copied, a tab flag or a
+ * setting it flipped, and that there was nothing to do (Back with no page to go back to).
+ * Commands that open something, or change what is on screen, say nothing.
  */
 
 const isMac = process.platform === 'darwin';
@@ -15,8 +20,8 @@ const isMac = process.platform === 'darwin';
 export interface CommandHost {
   managerFor(win: BrowserWindow): TabManager | undefined;
   createWindow(): void;
-  /** Flip a boolean setting and apply it, as the Settings page would. */
-  toggleSetting(key: string): void;
+  /** Flip a boolean setting and apply it, as the Settings page would. Returns the new value. */
+  toggleSetting(key: string): boolean;
 }
 
 interface CommandContext {
@@ -30,10 +35,20 @@ export function setupCommands(h: CommandHost) {
   host = h;
 }
 
-function copy(text: string) {
+/** Copy `text`, then show it under `what`. */
+function copy(manager: TabManager, text: string, what: string) {
   // Electron 44+: clipboard.writeText returns a Promise
-  clipboard.writeText(text).catch((err) => console.error('[commands] copy failed:', err));
+  clipboard.writeText(text).then(
+    () => manager.showToast(what, text),
+    (err) => {
+      console.error('[commands] copy failed:', err);
+      manager.showToast('Could not copy to the clipboard');
+    },
+  );
 }
+
+/** "1 tab", "3 tabs". */
+const tabs = (n: number) => `${n} ${n === 1 ? 'tab' : 'tabs'}`;
 
 /** `[title](url)`, with the characters that would end the text or the URL escaped. */
 function markdownLink(title: string, url: string) {
@@ -43,21 +58,58 @@ function markdownLink(title: string, url: string) {
 
 const toggle = (key: string) => () => host?.toggleSetting(key);
 
+/**
+ * A setting that changes nothing on screen: flip it (the command's `setting`), then say its
+ * new state and what it applies to.
+ */
+const toggleQuietSetting = (id: CommandId, appliesTo: string) => ({ manager }: CommandContext) => {
+  const spec = commandSpec(id);
+  if (!host || !spec.setting) return;
+  const on = host.toggleSetting(spec.setting);
+  manager?.showToast(`${spec.title}: ${on ? 'on' : 'off'}`, appliesTo);
+};
+
 const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.new': ({ manager }) => manager?.showOmnibar('new-tab'),
   // Browser windows close a tab; other windows (extension popups) close themselves.
   'tab.close': ({ win, manager }) => (manager ? manager.closeCurrentTab() : win?.close()),
-  'tab.reopenClosed': ({ manager }) => manager?.reopenClosedTab(),
+  'tab.reopenClosed': ({ manager }) => {
+    if (manager && !manager.reopenClosedTab()) manager.showToast('No closed tabs to reopen');
+  },
   'tab.switch': ({ manager }) => manager?.showTabSwitcher('search'),
   'tab.search': ({ manager }) => manager?.showTabSwitcher('search'),
   'tab.next': ({ manager }) => manager?.handleTabNavigate('next'),
   'tab.previous': ({ manager }) => manager?.handleTabNavigate('prev'),
-  'tab.toggleMute': ({ manager }) => manager?.toggleActiveTabMute(),
-  'tab.togglePin': ({ manager }) => manager?.toggleTabFlag('pin'),
-  'tab.toggleKeepAwake': ({ manager }) => manager?.toggleTabFlag('keep-awake'),
-  'tab.sleepOthers': ({ manager }) => manager && void sleepOtherTabs(manager),
-  'agent.shareTab': ({ manager }) => manager && toggleAgentAccess(manager),
-  'agent.stopAll': () => stopAllAgentAccess(),
+  'tab.toggleMute': ({ manager }) => {
+    const muted = manager?.toggleActiveTabMute();
+    if (muted !== undefined) manager!.showToast(muted ? 'Tab muted' : 'Tab unmuted');
+  },
+  // Undefined while the switcher is open: its selected row took the command and shows it.
+  'tab.togglePin': ({ manager }) => {
+    const pinned = manager?.toggleTabFlag('pin');
+    if (pinned !== undefined) manager!.showToast(pinned ? 'Tab pinned' : 'Tab unpinned');
+  },
+  'tab.toggleKeepAwake': ({ manager }) => {
+    const awake = manager?.toggleTabFlag('keep-awake');
+    if (awake !== undefined) manager!.showToast(awake ? 'Tab kept awake' : 'Tab can sleep again');
+  },
+  'tab.sleepOthers': ({ manager }) => {
+    if (!manager) return;
+    void sleepOtherTabs(manager).then((n) =>
+      manager.showToast(n ? `${tabs(n)} put to sleep` : 'No other tabs can sleep now'),
+    );
+  },
+  'agent.shareTab': ({ manager }) => {
+    if (!manager) return;
+    const shared = toggleAgentAccess(manager);
+    if (shared.result === 'shared') manager.showToast('Tab shared with agents', siteLabel(shared.site));
+    else if (shared.result === 'stopped') manager.showToast('Tab no longer shared with agents');
+    else manager.showToast('This page cannot be shared with agents');
+  },
+  'agent.stopAll': ({ manager }) => {
+    const n = stopAllAgentAccess();
+    manager?.showToast(n ? `Stopped sharing ${tabs(n)} with agents` : 'No tabs are shared with agents');
+  },
 
   'page.openUrl': ({ manager }) => manager?.showOmnibar('current-tab'),
   'page.find': ({ manager }) => manager?.showFind(),
@@ -66,17 +118,26 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'page.hardReload': ({ manager }) => manager?.reloadActiveTab(true),
   'page.copyUrl': ({ manager }) => {
     const tab = manager?.activeTabInfo();
-    if (tab) copy(tab.url);
+    if (tab) copy(manager!, tab.url, 'URL copied');
   },
   'page.copyMarkdownLink': ({ manager }) => {
     const tab = manager?.activeTabInfo();
-    if (tab) copy(markdownLink(tab.title, tab.url));
+    if (tab) copy(manager!, markdownLink(tab.title, tab.url), 'Markdown link copied');
   },
 
-  'nav.back': ({ manager }) => manager?.goBack(),
-  'nav.forward': ({ manager }) => manager?.goForward(),
-  'nav.backAcrossTabs': ({ manager }) => manager?.moveInTimeline(-1),
-  'nav.forwardAcrossTabs': ({ manager }) => manager?.moveInTimeline(1),
+  // The title bar, hidden by default, is the only place that shows Back disabled.
+  'nav.back': ({ manager }) => {
+    if (manager && !manager.goBack()) manager.showToast('No page to go back to');
+  },
+  'nav.forward': ({ manager }) => {
+    if (manager && !manager.goForward()) manager.showToast('No page to go forward to');
+  },
+  'nav.backAcrossTabs': ({ manager }) => {
+    if (manager && !manager.moveInTimeline(-1)) manager.showToast('Nothing further back across tabs');
+  },
+  'nav.forwardAcrossTabs': ({ manager }) => {
+    if (manager && !manager.moveInTimeline(1)) manager.showToast('Nothing further forward across tabs');
+  },
 
   'view.commandPalette': ({ manager }) => manager?.showTabSwitcher('search', '>'),
   'view.history': ({ manager }) => manager?.showHistory(),
@@ -92,10 +153,11 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
 
   'window.new': () => host?.createWindow(),
 
-  'settings.images': toggle('enableImages'),
-  'settings.javascript': toggle('enableJavascript'),
-  'settings.doNotTrack': toggle('doNotTrack'),
-  'settings.thirdPartyCookies': toggle('blockThirdPartyCookies'),
+  // webRequest listeners (syncWebRequestHandlers in main.ts) see only new requests; initTabView reads enableJavascript.
+  'settings.images': toggleQuietSetting('settings.images', 'Pages loaded from now on'),
+  'settings.javascript': toggleQuietSetting('settings.javascript', 'Tabs opened from now on'),
+  'settings.doNotTrack': toggleQuietSetting('settings.doNotTrack', 'Pages loaded from now on'),
+  'settings.thirdPartyCookies': toggleQuietSetting('settings.thirdPartyCookies', 'Pages loaded from now on'),
 };
 
 /** Run a command for a window (the focused one for the menu, the sender's for the palette). */

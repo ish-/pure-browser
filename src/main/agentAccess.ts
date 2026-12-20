@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, shell, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, type WebContents } from 'electron';
 import type { TabManager } from './TabManager';
 
 /*
@@ -166,29 +166,35 @@ function refreshIndicators() {
 
 /* ────── The hotkey ────── */
 
+/** What Share Tab with Agent did: the command (commands.ts) tells it in a notice. */
+export type AgentShareResult =
+  | { result: 'shared'; site: string }
+  | { result: 'stopped' }
+  /** A browser:// page, which is never shared, or a page without a site (about:blank, data:). */
+  | { result: 'unavailable' };
+
 /**
  * Share Tab with Agent, on the tab in front: stop sharing a tab the agent can use;
  * share a tab that is not shared, or allow the site a paused tab moved to.
  */
-export function toggleAgentAccess(manager: TabManager) {
+export function toggleAgentAccess(manager: TabManager): AgentShareResult {
   const tab = manager.agentTabs().find((t) => t.active);
   const site = tab ? siteOf(tab.webContents.getURL()) : null;
-  if (!tab) {
-    shell.beep(); // browser:// pages are never shared
-    return;
-  }
+  if (!tab) return { result: 'unavailable' };
   if (agentTabState(tab.webContents) === 'on') {
     revoke(tab.webContents);
-  } else if (site) {
-    allow(tab.webContents, site);
-  } else {
-    shell.beep();
+    return { result: 'stopped' };
   }
+  if (!site) return { result: 'unavailable' };
+  allow(tab.webContents, site);
+  return { result: 'shared', site };
 }
 
-/** Stop Sharing All Tabs with Agents (command `agent.stopAll`). */
-export function stopAllAgentAccess() {
-  for (const wc of [...grants.keys()]) revoke(wc);
+/** Stop Sharing All Tabs with Agents (command `agent.stopAll`). Returns how many tabs were shared. */
+export function stopAllAgentAccess(): number {
+  const shared = [...grants.keys()];
+  for (const wc of shared) revoke(wc);
+  return shared.length;
 }
 
 /**

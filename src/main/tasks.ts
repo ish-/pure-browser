@@ -63,6 +63,8 @@ export interface TaskPages {
   overlay: WebContents;
   /** The window's own webContents (the pinned strip, or blank), and the auto-hiding strip's view */
   titleBars: WebContents[];
+  /** The view of the window's notices (toast.ts), once made */
+  notices?: WebContents;
   tabs: { id: string; title: string; url: string; favicon?: string; webContents: WebContents }[];
 }
 
@@ -252,6 +254,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
     const pages = manager.taskPages();
     if (liveContents(pages.overlay)) browserUi.add(addPage(pages.overlay, { kind: 'ui', title: 'Overlay' }, true));
     for (const wc of pages.titleBars) if (liveContents(wc)) browserUi.add(addPage(wc, { kind: 'ui', title: 'Title bar' }, true));
+    if (liveContents(pages.notices)) browserUi.add(addPage(pages.notices, { kind: 'ui', title: 'Notices' }, true));
     for (const tab of pages.tabs) {
       if (!liveContents(tab.webContents)) continue;
       const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
@@ -349,8 +352,8 @@ export function endTaskProcess(pid: number, created: number, managers: ReadonlyM
   if (!known || known.created !== created || !known.endable) return false;
   // The browser's UI may have moved into this process since the sample
   for (const manager of managers.values()) {
-    const { overlay, titleBars } = manager.taskPages();
-    if ([overlay, ...titleBars].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
+    const { overlay, titleBars, notices } = manager.taskPages();
+    if ([overlay, ...titleBars, ...(notices ? [notices] : [])].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
   }
   const host = webContents.getAllWebContents().find((wc) => liveContents(wc) && wc.getOSProcessId() === pid);
   if (host) {

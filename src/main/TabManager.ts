@@ -19,6 +19,7 @@ import type { TaskPages } from './tasks';
 import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 import { keepPageFocused } from './tabKeepAwake';
+import { prepareToast, showToast, toastContents } from './toast';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -151,6 +152,10 @@ const NEW_TAB_MAX_WAIT_MS = 5000;
  * 'tab:frame'), but no longer than this (see TabManager.pendingShow).
  */
 const HIDDEN_TAB_MAX_WAIT_MS = 250;
+/** When a new window makes its view for notices (toast.ts). */
+const TOAST_PREPARE_DELAY_MS = 2000;
+/** Links opened in background tabs this close together count up in one notice (shown 2.8 s after the last, toast.ts). */
+const BACKGROUND_TOAST_COUNT_MS = 2500;
 
 /** A number setting, clamped to its range; `def` when unset or not a number. */
 function numberSetting(v: unknown, min: number, max: number, def: number): number {
@@ -201,6 +206,8 @@ export class TabManager {
   private authTarget: Electron.WebContents | null = null;
   /** Set on the window's 'close': its tabs' pages are destroyed with it, not closed one by one. */
   private windowClosing = false;
+  /** Links opened in background tabs lately, for toastOpenedInBackground's count. */
+  private openedInBackground: { count: number; at: number } | null = null;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
     this.mainWindow = mainWindow;
@@ -269,6 +276,8 @@ export class TabManager {
     onTitleBarFocus(this.mainWindow, () => {
       if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
     });
+    // The notices' view (toast.ts), once the window's own pages have started.
+    setTimeout(() => prepareToast(this.mainWindow), TOAST_PREPARE_DELAY_MS);
   }
 
   /** Give the keyboard to what is in front: the open overlay, else the active tab. */
@@ -388,7 +397,10 @@ export class TabManager {
     if (!isInternal) {
       // ── Regular web-tab event handlers ──
       registerContextMenu(view.webContents, {
-        openInNewTab: (url) => this.openTabInBackground(url, id),
+        openInNewTab: (url) => {
+          this.openTabInBackground(url, id);
+          this.toastOpenedInBackground(url);
+        },
         openInNewTabAndSwitch: (url) => this.openTab(url, true, id),
       });
 
@@ -419,6 +431,7 @@ export class TabManager {
           // A shared tab's page shares the tabs it opens (agentAccess.ts).
           const opened = this.tabs.get(newId)?.view?.webContents;
           if (opened) shareOpenedTab(view.webContents, opened);
+          this.toastOpenedInBackground(url);
           return { action: 'deny' };
         }
         return {
@@ -677,6 +690,20 @@ export class TabManager {
   }
 
   /**
+   * The user opened a link in a background tab (⌘-click, middle-click, the context menu), which
+   * nothing on screen shows: a notice says so, and counts the tabs opened while it shows. Ctrl+Tab
+   * goes to the newest one, second in MRU order (openTabInBackground).
+   */
+  private toastOpenedInBackground(url: string) {
+    const now = Date.now();
+    const recent = this.openedInBackground && now - this.openedInBackground.at < BACKGROUND_TOAST_COUNT_MS;
+    const count = recent ? this.openedInBackground!.count + 1 : 1;
+    this.openedInBackground = { count, at: now };
+    const address = url.replace(/^https?:\/\//, '');
+    this.showToast(count === 1 ? 'Opened in a background tab' : `${count} links opened in background tabs`, address);
+  }
+
+  /**
    * initTabView put a background tab's view on top: put back the view that was in front (the
    * active tab's, or the one a new tab waits under) and keep the keyboard on the active tab.
    */
@@ -822,14 +849,17 @@ export class TabManager {
     return target && !target.isDestroyed() ? target : undefined;
   }
 
-  public goBack() {
+  /** Back in the active tab, or to its opener (backClosesTab). False when there is nothing to go back to. */
+  public goBack(): boolean {
     const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
     if (this.backClosesTab(tab)) {
       this.closeToOpener(tab!);
-      return;
+      return true;
     }
     const history = this.liveHistory(tab);
-    if (history?.canGoBack()) history.goBack();
+    if (!history?.canGoBack()) return false;
+    history.goBack();
+    return true;
   }
 
   /**
@@ -852,9 +882,12 @@ export class TabManager {
     return this.tabs.get(openerId)?.view?.webContents ?? null;
   }
 
-  public goForward() {
+  /** False when there is nothing to go forward to. */
+  public goForward(): boolean {
     const history = this.liveHistory(this.activeTabId ? this.tabs.get(this.activeTabId) : undefined);
-    if (history?.canGoForward()) history.goForward();
+    if (!history?.canGoForward()) return false;
+    history.goForward();
+    return true;
   }
 
   /** Move a tab to an entry of its history (the timeline does). A no-op for a tab without a view. */
@@ -919,7 +952,7 @@ export class TabManager {
    * timeline, switching tabs and moving within a tab's history as needed. Skips
    * places that no longer exist (tab closed, or its history entry replaced).
    */
-  public moveInTimeline(direction: -1 | 1) {
+  public moveInTimeline(direction: -1 | 1): boolean {
     for (let i = this.timelinePos + direction; i >= 0 && i < this.timeline.length; i += direction) {
       const loc = this.timeline[i];
       const tab = this.tabs.get(loc.tabId);
@@ -931,8 +964,9 @@ export class TabManager {
       loc.index = index;
       this.timelinePos = i;
       this.goToLocation(tab, index);
-      return;
+      return true;
     }
+    return false;
   }
 
   private goToLocation(tab: TabData, index: number) {
@@ -1399,9 +1433,9 @@ export class TabManager {
    * history and scroll position are restored by initTabView, as for a tab from the session. In the
    * window it was closed in it returns to its place and keeps its opener, if that is still open.
    */
-  public reopenClosedTab() {
+  public reopenClosedTab(): boolean {
     const closed = closedTabs.pop();
-    if (!closed) return;
+    if (!closed) return false;
     const sameWindow = closed.windowId === this.mainWindow.id;
     const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
     const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
@@ -1420,12 +1454,12 @@ export class TabManager {
       this.switchToTab(pinnedTab.id);
       this.broadcastTabsUpdate();
       this.onStateChange();
-      return;
+      return true;
     }
 
     if (this.isInternalUrl(closed.url)) {
       this.openInternalPage(closed.url);
-      return;
+      return true;
     }
 
     const id = `tab-${this.tabCounter++}`;
@@ -1448,6 +1482,7 @@ export class TabManager {
     this.switchToTab(id);
     this.broadcastTabsUpdate();
     this.onStateChange();
+    return true;
   }
 
   /**
@@ -1594,7 +1629,12 @@ export class TabManager {
     this.hideUi();
     if (!wc || wc.isDestroyed() || wc !== this.activeWebContents()) return;
     const link = await commitOutline(wc, index, copyLink);
-    if (link) clipboard.writeText(link).catch((err) => console.error('[outline] copy failed:', err));
+    if (link) {
+      clipboard.writeText(link).then(
+        () => this.showToast('Link to heading copied', link),
+        (err) => console.error('[outline] copy failed:', err),
+      );
+    }
   }
 
   /** End the session without choosing a heading: the page scrolls back. */
@@ -1610,8 +1650,11 @@ export class TabManager {
     return tab ? { url: tab.url, title: tab.title } : undefined;
   }
 
-  public toggleActiveTabMute() {
-    if (this.activeTabId) this.toggleTabMute(this.activeTabId);
+  /** Returns whether the active tab is muted now; undefined without one. */
+  public toggleActiveTabMute(): boolean | undefined {
+    if (!this.activeTabId) return undefined;
+    this.toggleTabMute(this.activeTabId);
+    return !!this.tabs.get(this.activeTabId)?.muted;
   }
 
   /** Open an internal browser:// page as a tab (reuse existing if found) */
@@ -1831,16 +1874,20 @@ export class TabManager {
     this.onStateChange();
   }
 
-  /** Commands `tab.togglePin` / `tab.toggleKeepAwake`: the switcher's selected row while it is open, else the active tab. */
-  public toggleTabFlag(flag: 'pin' | 'keep-awake') {
+  /**
+   * Commands `tab.togglePin` / `tab.toggleKeepAwake`: the switcher's selected row while it is open, else the active tab.
+   * Returns the active tab's new state; undefined when the switcher's row, which shows it, took the command, or without a tab.
+   */
+  public toggleTabFlag(flag: 'pin' | 'keep-awake'): boolean | undefined {
     if (this.currentMode === 'tab-switcher') {
       this.uiView.webContents.send('tab-switcher-action', flag === 'pin' ? 'toggle-pin' : 'toggle-keep-awake');
-      return;
+      return undefined;
     }
     const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
-    if (!tab) return;
+    if (!tab) return undefined;
     if (flag === 'pin') this.setPinned(tab.id, !tab.pinned);
     else this.setKeepAwake(tab.id, !tab.keepAwake);
+    return flag === 'pin' ? !!tab.pinned : !!tab.keepAwake;
   }
 
   /**
@@ -1947,7 +1994,7 @@ export class TabManager {
     // The window's own webContents, and the auto-hiding strip's while there is one
     const strip = titleBarContents(this.mainWindow);
     const titleBars = [this.mainWindow.webContents, ...(strip && strip !== this.mainWindow.webContents ? [strip] : [])];
-    return { overlay: this.uiView.webContents, titleBars, tabs };
+    return { overlay: this.uiView.webContents, titleBars, notices: toastContents(this.mainWindow), tabs };
   }
 
   /** Web tabs with a live view, in open order. browser:// pages are never offered to agents. */
@@ -1979,6 +2026,14 @@ export class TabManager {
   public closeTabByWebContentsId(wcId: number) {
     const id = this.findTabIdByWebContentsId(wcId);
     if (id) this.closeTab(id);
+  }
+
+  /** A notice at the bottom of the window (toast.ts), for an action the window does not show otherwise. */
+  public showToast(text: string, detail?: string) {
+    if (this.mainWindow.isDestroyed()) return;
+    showToast(this.mainWindow, { text, detail }, () => {
+      if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+    });
   }
 
   /** Send a message to the UI view of this window. */
