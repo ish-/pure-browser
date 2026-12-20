@@ -83,7 +83,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
-  showWindowControls: false,
+  showWindowControls: true,
   titleBarRevealPx: 32, // 4 – 100: how near the top the pointer brings the hidden title bar, in the middle third of the width (titleBarAutoHide.ts)
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
   titleBarCustomColor: '#2e3440',

@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
-  showWindowControls: false,
+  showWindowControls: true,
   titleBarRevealPx: 32,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
