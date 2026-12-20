@@ -1,4 +1,4 @@
-import { WebContentsView, BrowserWindow, clipboard } from 'electron';
+import { app, WebContentsView, BrowserWindow, clipboard } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -23,6 +23,7 @@ import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
 import type { FilesAndLinks } from './localFiles';
+import { addressText } from '../shared/address';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -350,7 +351,8 @@ export class TabManager {
       const nh = tab?.navHistory;
       const history = this.liveHistory(tab);
       setTitleBarInfo(this.mainWindow, {
-          url: tab?.url ?? '',
+          // A local file as its path, ~ for the home folder (src/shared/address.ts).
+          url: tab ? addressText(tab.url, app.getPath('home')) : '',
           title: tab?.title ?? '',
           favicon: tab?.favicon,
           // browser:// pages get no load listeners (initTabView), so they never spin.

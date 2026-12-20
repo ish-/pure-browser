@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Rectangle, screen, WebContents, webContents, WebContentsView } from 'electron';
+import { addressText } from '../shared/address';
 import { altKeyDown, onAltKey, onlyAltDown } from './altKey';
 import { probeAt, Probe, ProbedForm, ProbedHeading, ProbedImage, ProbeRect } from './elementProbe';
 
@@ -479,6 +480,8 @@ function findOpenTab(url: string, win: BrowserWindow) {
  * reorder what the address says. The host stays as the URL parser gives it (punycode).
  */
 export function displayUrl(raw: string): string {
+  // A local file as its path, ~ for the home folder, as the title bar shows it.
+  if (raw.startsWith('file:')) return addressText(raw, app.getPath('home')).slice(0, MAX_TEXT);
   let url: URL;
   try {
     url = new URL(raw);

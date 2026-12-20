@@ -21,6 +21,7 @@ import type { ContextMenuItem, TaskEntry, TaskKind, TaskProcess } from '@/preloa
 import { PARTITION } from '@/renderer/components/Extensions/extensionActions';
 import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { isRemoveRowKey, removeRowAccelerator } from '@/shared/commands';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import './TaskManager.css';
 
 /*
@@ -515,7 +516,7 @@ export function TaskManager() {
                     <Show when={expanded() === task.id}>
                       <div class="TaskManager__details">
                         <Show when={task.url && task.url !== task.title}>
-                          <div class="TaskManager__details-url">{task.url}</div>
+                          <div class="TaskManager__details-url">{pageAddress(task.url!)}</div>
                         </Show>
                         <div>{processDetails(p)}</div>
                       </div>

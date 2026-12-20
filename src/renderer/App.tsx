@@ -7,6 +7,7 @@ import { Extensions } from './components/Extensions/Extensions';
 import { FindBar } from './components/FindBar/FindBar';
 import { AuthPrompt } from './components/AuthPrompt/AuthPrompt';
 import { TaskManager } from './components/TaskManager/TaskManager';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import './App.css';
 
 export function App() {
@@ -49,7 +50,8 @@ export function App() {
         setMode(newMode);
         if (newMode === 'omnibar' && payload) {
           if (typeof payload.url === 'string') {
-            setOmnibarInitialUrl(payload.url);
+            // A local file as its path (~/…), which the omnibar takes back.
+            setOmnibarInitialUrl(pageAddress(payload.url));
           } else {
             setOmnibarInitialUrl(''); // reset
           }

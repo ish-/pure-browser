@@ -27,6 +27,8 @@
  * for history, table order for commands).
  */
 
+import { pageAddress } from './pageAddress';
+
 /** Matched ranges in a text, `[start, end]` with `end` included, sorted and disjoint. */
 export type Ranges = ReadonlyArray<[number, number]>;
 
@@ -36,10 +38,10 @@ export interface WordField<T> {
   url?: boolean;
 }
 
-/** A page's title, then its URL: `ranges[0]` and `ranges[1]` of a match. */
+/** A page's title, then its address as shown (pageAddress): `ranges[0]` and `ranges[1]` of a match. */
 export const PAGE_FIELDS: ReadonlyArray<WordField<{ title?: string; url: string }>> = [
   { text: (page) => page.title },
-  { text: (page) => page.url, url: true },
+  { text: (page) => pageAddress(page.url), url: true },
 ];
 
 export interface WordMatch<T> {

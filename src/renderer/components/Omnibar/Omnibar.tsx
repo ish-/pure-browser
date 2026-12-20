@@ -1,6 +1,7 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo } from 'solid-js';
 import { Search, Clock, ArrowUpRight } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
 import './Omnibar.css';
 
@@ -132,7 +133,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
         // Autocomplete from selected suggestion
         const idx = selectedIndex();
         if (idx >= 0 && idx < sugs.length && sugs[idx].type === 'history') {
-          setInputUrl(sugs[idx].url);
+          setInputUrl(pageAddress(sugs[idx].url));
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -210,7 +211,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
                   </span>
                   <Show when={sug.type === 'history'}>
                     <span class="Omnibar__suggestion-url">
-                      <HighlightedText text={sug.url} indices={sug.matchIndices?.url} />
+                      <HighlightedText text={pageAddress(sug.url)} indices={sug.matchIndices?.url} />
                     </span>
                   </Show>
                 </div>

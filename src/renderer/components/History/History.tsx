@@ -1,6 +1,7 @@
 import { createSignal, onMount, createMemo, For, Show } from 'solid-js';
 import { Search, Trash2, Clock, Globe } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import { commandKeysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import './History.css';
 
@@ -260,13 +261,13 @@ export function History() {
                         <div class="History__entry-body">
                           <span class="History__entry-title">
                             <HighlightedText
-                              text={entry.title || entry.url}
+                              text={entry.title || pageAddress(entry.url)}
                               indices={matches()?.title}
                             />
                           </span>
                           <span class="History__entry-url">
                             <HighlightedText
-                              text={entry.url}
+                              text={pageAddress(entry.url)}
                               indices={matches()?.url}
                             />
                           </span>

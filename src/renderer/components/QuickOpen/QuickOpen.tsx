@@ -6,6 +6,7 @@ import { accelerator as commandKeys } from '@/renderer/keyBindings';
 import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { PARTITION, runExtensionAction } from '@/renderer/components/Extensions/extensionActions';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import './QuickOpen.css';
 
 /**
@@ -381,9 +382,9 @@ function HistoryList(props: { filter: string }) {
   const items = () =>
     results().map(({ entry, matches }): QuickItem => ({
       key: entry.id,
-      label: entry.title || entry.url,
+      label: entry.title || pageAddress(entry.url),
       matches,
-      detail: entry.title ? entry.url : undefined,
+      detail: entry.title ? pageAddress(entry.url) : undefined,
       icon: <Clock size={14} />,
     }));
 

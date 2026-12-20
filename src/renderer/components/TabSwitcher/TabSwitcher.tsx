@@ -5,6 +5,7 @@ import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands'
 import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
+import { pageAddress } from '@/renderer/search/pageAddress';
 import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
@@ -463,12 +464,12 @@ export function TabSwitcher(props: TabSwitcherProps) {
           </Show>
       </div>
       <div class="TabSwitcher__item-content">
-        <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
+        <span class="TabSwitcher__item-title">{tab.title || pageAddress(tab.url)}</span>
         <span class="TabSwitcher__item-url">
           <Show when={tab.archivedAt}>
             <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
           </Show>
-          {tab.url}
+          {pageAddress(tab.url)}
         </span>
       </div>
       <div class="TabSwitcher__item-actions">

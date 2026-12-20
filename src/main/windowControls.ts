@@ -41,6 +41,7 @@ export const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = [
 ];
 
 export interface TitleBarInfo {
+  /** The active tab's address as shown: a local file as its path (src/shared/address.ts). */
   url: string;
   /** The page's title, shown right of the URL. */
   title: string;
