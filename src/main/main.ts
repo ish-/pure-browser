@@ -266,6 +266,18 @@ async function saveSessionCookies() {
 }
 
 /**
+ * Delete the saved session cookies. They are mostly sign-ins, kept in plain JSON, and the next
+ * start would restore them: clearing browsing data must not leave them behind.
+ */
+function forgetSessionCookies() {
+  try {
+    fs.rmSync(SESSION_COOKIES_FILE, { force: true });
+  } catch (err) {
+    console.error('[Main] Failed to delete saved session cookies:', err);
+  }
+}
+
+/**
  * Restore previously saved session cookies, converting them to persistent
  * cookies with a 1-year expiry so they survive future restarts.
  */
@@ -1042,6 +1054,7 @@ ipcMain.on('extensions:show-in-folder', (_event, id: unknown) => {
 });
 
 ipcMain.on('settings:clear-browsing-data', async () => {
+  forgetSessionCookies();
   try {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();
@@ -1409,7 +1422,20 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', async () => {
+// Electron does not wait for a listener's promise: the process exited ~0.5 s after app.quit()
+// with the work below still running, and clearDataOnExit left the history and the session
+// cookies on disk (measured). So the first before-quit holds the quit, and once the work is done,
+// or QUIT_WORK_TIMEOUT_MS have passed, app.quit() goes again and is let through. The other
+// before-quit listeners (downloads.ts, tabCrash.ts) run on both.
+const QUIT_WORK_TIMEOUT_MS = 5000;
+let quitWork: 'none' | 'running' | 'done' = 'none';
+
+app.on('before-quit', event => {
+  if (quitWork === 'done') return;
+  event.preventDefault();
+  if (quitWork === 'running') return; // ⌘Q again meanwhile
+  quitWork = 'running';
+
   // Clear any pending debounced save
   if (saveTimeout) clearTimeout(saveTimeout);
 
@@ -1417,20 +1443,35 @@ app.on('before-quit', async () => {
   saveSession();
   isQuitting = true;
 
-  // Persist session cookies so users stay logged in
-  await saveSessionCookies();
+  const timeout = new Promise<void>(resolve =>
+    setTimeout(() => {
+      console.warn(`[Main] Quitting before the quit work finished (${QUIT_WORK_TIMEOUT_MS} ms).`);
+      resolve();
+    }, QUIT_WORK_TIMEOUT_MS).unref(),
+  );
+  void Promise.race([finishBeforeQuit(), timeout]).then(() => {
+    historyManager.flush();
+    quitWork = 'done';
+    app.quit();
+  });
+});
 
-  // If user elected to clear data on exit, do it now
+async function finishBeforeQuit() {
   if (browserSettings.clearDataOnExit) {
+    // The synchronous part first, so that it is done even if the rest runs out of time
+    forgetSessionCookies();
+    historyManager.clearAll();
+    clearArchivedTabs(); // addresses and form contents; the downloads list clears itself in downloads.ts
     try {
       await session.defaultSession.clearStorageData();
       await session.defaultSession.clearCache();
-      historyManager.clearAll();
-      clearArchivedTabs(); // addresses and form contents; the downloads list clears itself in downloads.ts
       console.log('[Main] Cleared browsing data on exit per settings.');
     } catch (err) {
       console.error('[Main] Failed to clear browsing data on exit:', err);
     }
+  } else {
+    // Persist session cookies so users stay logged in
+    await saveSessionCookies();
   }
 
   // Flush all browsing data to disk
@@ -1440,6 +1481,4 @@ app.on('before-quit', async () => {
   } catch (err) {
     console.error('[Main] Failed to flush cookies:', err);
   }
-
-  historyManager.flush();
-});
+}
