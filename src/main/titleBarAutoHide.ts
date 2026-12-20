@@ -5,7 +5,7 @@ import { inPageFullScreen } from './pageFullScreen';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, TITLE_BAR_SLIDE_MS } from './titleBarPage';
 
 /**
- * The auto-hiding title bar, the window's title bar while `showWindowControls` is off (mode 'auto'
+ * The auto-hiding title bar, the window's title bar while it is not pinned (⌘⇧D; mode 'auto'
  * in windowControls.ts): the strip of titleBarPage.ts in a transparent WebContentsView of its own,
  * which slides down over the page while the pointer is at the top of the window and slides away
  * once the pointer has left it for a while. The pinned strip is the window's own webContents,

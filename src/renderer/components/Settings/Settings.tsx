@@ -50,7 +50,6 @@ export interface BrowserSettings {
   // Appearance
   theme: 'system' | 'light' | 'dark';
   pageZoom: number; // 50 – 200, percentage
-  showWindowControls: boolean; // macOS: traffic lights + drag strip
   titleBarRevealPx: number; // 4 – 100, the hidden title bar's hover zone in the middle third of the width
   titleBarColor: 'system' | 'page' | 'custom';
   titleBarCustomColor: string; // #rrggbb, for 'custom'
@@ -111,7 +110,6 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
-  showWindowControls: true,
   titleBarRevealPx: 32,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
@@ -436,30 +434,24 @@ export function Settings() {
         </div>
       </Row>
 
-      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${commandKeysText('view.windowControls') ? `${commandKeysText('view.windowControls')} or ` : ''}the pin at the right end of the title bar`}>
-        <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
+      <Row
+        label="Title bar hover zone"
+        desc={`In a window whose title bar is hidden (${commandKeysText('view.windowControls') ? `${commandKeysText('view.windowControls')} or ` : ''}the pin at the right end of the title bar, for that window only): how near the top of the window the pointer brings it, in the middle third of its width; the outer thirds take half`}
+        title={`Hold ${isMac ? '⌥' : 'Alt'} to reach the top of the page without the title bar. After you let go, it comes once the pointer leaves the top and returns.`}
+      >
+        <div class="flex items-center">
+          <input
+            class="Settings__range"
+            type="range"
+            min="4"
+            max="100"
+            step="2"
+            value={settings().titleBarRevealPx}
+            onInput={e => update('titleBarRevealPx', parseInt(e.currentTarget.value))}
+          />
+          <span class="Settings__range-value">{settings().titleBarRevealPx}px</span>
+        </div>
       </Row>
-
-      <Show when={!settings().showWindowControls}>
-        <Row
-          label="Title bar hover zone"
-          desc="How near the top of the window the pointer brings the title bar, in the middle third of its width; the outer thirds take half"
-          title={`Hold ${isMac ? '⌥' : 'Alt'} to reach the top of the page without the title bar. After you let go, it comes once the pointer leaves the top and returns.`}
-        >
-          <div class="flex items-center">
-            <input
-              class="Settings__range"
-              type="range"
-              min="4"
-              max="100"
-              step="2"
-              value={settings().titleBarRevealPx}
-              onInput={e => update('titleBarRevealPx', parseInt(e.currentTarget.value))}
-            />
-            <span class="Settings__range-value">{settings().titleBarRevealPx}px</span>
-          </div>
-        </Row>
-      </Show>
 
       <Row label="Title bar color" desc="Text and icons switch to dark or white, whichever reads better on it">
         <div class="flex items-center gap-2">

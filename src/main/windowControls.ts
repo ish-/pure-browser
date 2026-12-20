@@ -10,9 +10,9 @@ import { isTitleBarButtonId, TitleBarButtonId } from '../shared/titleBarButtons'
 import type { FileKind } from '../shared/address';
 
 /**
- * Window controls: the strip pinned above the page while the setting `showWindowControls` is on
- * (mode 'pinned'), otherwise the strip of titleBarAutoHide.ts (mode 'auto'), which slides over
- * the page from the top on hover. Mode 'off' is only where a window starts.
+ * Window controls: the strip pinned above the page (mode 'pinned'), or the strip of
+ * titleBarAutoHide.ts (mode 'auto'), which slides over the page from the top on hover. Each window
+ * has its own, flipped by ⌘⇧D (toggleTitleBar in main.ts). Mode 'off' is only where a window starts.
  *
  * The window stays frameless: `frame` cannot change on a live window, but on
  * macOS traffic lights can be shown on a frameless one with
@@ -145,6 +145,11 @@ export function titleBarInset(win: BrowserWindow): number {
  */
 function pinnedStripHeight(win: BrowserWindow): number {
   return TITLE_BAR_HEIGHT - Math.min(STRIP_PADDING, pageBorderWidth(win));
+}
+
+/** `win`'s title bar now: 'off' until setWindowControls first runs for it. */
+export function titleBarModeOf(win: BrowserWindow): TitleBarMode {
+  return modes.get(win) ?? 'off';
 }
 
 /** The webContents hosting `win`'s strip, the only one whose 'titlebar:*' messages count; undefined while off. */

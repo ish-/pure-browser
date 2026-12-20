@@ -9,8 +9,8 @@
  * with the host brighter than the rest (a local file's name). A click on them
  * opens the omnibar on the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
  * action's title and the first three of the extension's hotkeys, ".." for more), then
- * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧D, the
- * setting showWindowControls: a window whose top band is solid in the pinned strip,
+ * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧D, for this
+ * window only: a window whose top band is solid in the pinned strip,
  * dashed in the auto-hiding one), and outside macOS minimize, maximize (restore while maximized) and close.
  * The buttons, their tooltips (what each is for, with its hotkey) and which of them
  * Settings can hide are in src/shared/titleBarButtons.ts.

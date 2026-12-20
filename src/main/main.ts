@@ -23,10 +23,10 @@ import {
 } from './extensionUpdates';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
-import { setupCommands, runCommand, commandMenuItem } from './commands';
+import { setupCommands, runCommand, commandMenuItem, commandStates } from './commands';
 import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
-import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone } from './windowControls';
+import { setWindowControls, titleBarModeOf, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, sitePermissionRows, resetSitePermissions, Decision } from './sitePermissions';
 import { clearSiteData, siteDataInfo, SiteDataKind, SiteDetails } from './siteData';
@@ -50,6 +50,8 @@ import { SEARCH_DEFAULTS } from '../shared/searchEngines';
 
 interface WindowState extends TabManagerState {
   bounds: Electron.Rectangle;
+  /** The window's own title bar (⌘⇧D). Absent in sessions from before, whose windows take newWindowTitleBar's. */
+  titleBar?: 'pinned' | 'auto';
 }
 
 interface SessionData {
@@ -87,6 +89,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   startupBehavior: 'restore',
   theme: 'system',
   pageZoom: 100,
+  // Not on the Settings page: the title bar last chosen with ⌘⇧D, for a new window with no browser window in front (newWindowTitleBar).
   showWindowControls: true,
   titleBarRevealPx: 32, // 4 – 100: how near the top the pointer brings the hidden title bar, in the middle third of the width (titleBarAutoHide.ts)
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
@@ -223,7 +226,8 @@ function saveSession() {
     if (window && !window.isDestroyed()) {
       windowsState.push({
         ...manager.getState(),
-        bounds: window.getBounds()
+        bounds: window.getBounds(),
+        titleBar: titleBarModeOf(window) === 'auto' ? 'auto' : 'pinned',
       });
     }
   }
@@ -445,11 +449,11 @@ function setupMenu() {
           { role: 'zoomOut' },
           { type: 'separator' },
           { role: 'togglefullscreen' },
-          // A checkbox: Electron flips `checked` before the click, then applyWindowControls sets it from the setting.
+          // A checkbox: Electron flips `checked` before the click, then toggleTitleBar sets it from the window.
           cmd('view.windowControls', {
             id: WINDOW_CONTROLS_MENU_ID,
             type: 'checkbox',
-            checked: browserSettings.showWindowControls === true,
+            checked: titleBarMenuChecked,
           })
       ]
     },
@@ -532,6 +536,7 @@ function setupMenu() {
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
+  syncTitleBarMenuItem(BrowserWindow.getFocusedWindow());
   // The keys the extensions got, for their icons' tooltips in the title bar.
   setExtensionKeys(extensionKeys());
 }
@@ -569,7 +574,7 @@ function createWindow(initialState?: WindowState) {
 
   mainWindow.contentView.addChildView(uiView);
   // Before the TabManager, so that its first layout already leaves room for the strip.
-  setWindowControls(mainWindow, titleBarMode());
+  setWindowControls(mainWindow, newWindowTitleBar(initialState?.titleBar));
 
   registerContextMenu(uiView.webContents);
   
@@ -579,6 +584,8 @@ function createWindow(initialState?: WindowState) {
 
   const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, () => browserSettings, initialState);
   windowManagers.set(mainWindow.id, manager);
+  // A new window comes to the front: the View menu's checkbox shows its title bar.
+  syncTitleBarMenuItem(mainWindow);
 
   uiView.webContents.on('did-finish-load', () => {
     manager.broadcastTabsUpdate();
@@ -695,7 +702,7 @@ ipcMain.on('tab:move', (event, tabId: unknown, beforeId: unknown, pinned: unknow
 ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || event.sender !== titleBarContents(win) || !TITLE_BAR_ACTIONS.includes(action)) return;
-  // The pin at the right: ⌘⇧D, which flips the setting for every window.
+  // The pin at the right: ⌘⇧D, for this window.
   if (action === 'pin-title-bar') runCommand('view.windowControls', win);
   else windowManagers.get(win.id)?.titleBarAction(action);
 });
@@ -771,6 +778,9 @@ ipcMain.on('commands:run', (event, id: unknown) => {
   windowManagers.get(win.id)?.hideUi();
   runCommand(id, win);
 });
+
+// The palette's On / Off: settings, and the title bar of the palette's own window.
+ipcMain.handle('commands:states', (event) => commandStates(BrowserWindow.fromWebContents(event.sender)));
 
 // The user's hotkeys (keyBindings.ts), set in browser://settings → Keyboard Shortcuts
 ipcMain.handle('keybindings:get', () => keyBindings());
@@ -869,7 +879,6 @@ function applySetting(key: string, value: any) {
     }
   }
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
-  if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarRevealPx') setTitleBarRevealPx(value);
   if (key === 'titleBarHiddenButtons') setTitleBarHiddenButtons(value);
   if (key.startsWith('pageBorder')) applyPageBorder();
@@ -907,7 +916,6 @@ ipcMain.on('settings:reset', () => {
   browserSettings = { ...DEFAULT_SETTINGS };
   saveSettings(browserSettings);
   syncWebRequestHandlers();
-  applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   setTitleBarRevealPx(browserSettings.titleBarRevealPx);
   setTitleBarHiddenButtons(browserSettings.titleBarHiddenButtons);
@@ -927,24 +935,50 @@ function applyPageBorder() {
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
 
-/** `showWindowControls` pins the title bar above the page; without it the bar slides over the page on hover (titleBarAutoHide.ts). */
-function titleBarMode(): TitleBarMode {
-  return browserSettings.showWindowControls === true ? 'pinned' : 'auto';
+/**
+ * The title bar of a window about to open: its own from the session; else that of the browser
+ * window in front (⌘N, an extension's windows.create); else the one last chosen with ⌘⇧D.
+ * 'pinned' puts it above the page; 'auto' slides it over the page on hover (titleBarAutoHide.ts).
+ */
+function newWindowTitleBar(saved?: unknown): TitleBarMode {
+  if (saved === 'pinned' || saved === 'auto') return saved;
+  const front = BrowserWindow.getFocusedWindow();
+  const mode = front && windowManagers.has(front.id) ? titleBarModeOf(front) : 'off';
+  if (mode !== 'off') return mode;
+  return browserSettings.showWindowControls === false ? 'auto' : 'pinned';
 }
 
-/** Apply `showWindowControls` to every open window and re-lay out its views; sync the View menu checkbox. */
-function applyWindowControls() {
-  const show = browserSettings.showWindowControls === true;
-  const mode = titleBarMode();
-  for (const [id, manager] of windowManagers) {
-    const win = BrowserWindow.fromId(id);
-    if (!win) continue;
-    setWindowControls(win, mode);
+/**
+ * ⌘⇧D, the pin at the right end of the title bar: pin or hide the title bar of `win` only, and
+ * remember the choice for new windows opened with no browser window in front.
+ */
+function toggleTitleBar(win: BrowserWindow | null) {
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  if (win && manager) {
+    const pinned = titleBarModeOf(win) !== 'pinned';
+    setWindowControls(win, pinned ? 'pinned' : 'auto');
     manager.updateBounds();
+    browserSettings.showWindowControls = pinned;
+    saveSettings(browserSettings);
+    debouncedSaveSession();
+  }
+  // Also from an extension popup's window, which has no title bar: Electron flipped the checkbox anyway.
+  syncTitleBarMenuItem(win);
+}
+
+/** The View menu's checkbox: the title bar of the last browser window in front (kept while an extension popup is). */
+let titleBarMenuChecked = true;
+
+/** Show `win`'s title bar in the View menu's checkbox, if it is a browser window; otherwise put back the last one shown. */
+function syncTitleBarMenuItem(win: BrowserWindow | null | undefined) {
+  if (win && !win.isDestroyed() && windowManagers.has(win.id) && titleBarModeOf(win) !== 'off') {
+    titleBarMenuChecked = titleBarModeOf(win) === 'pinned';
   }
   const item = Menu.getApplicationMenu()?.getMenuItemById(WINDOW_CONTROLS_MENU_ID);
-  if (item) item.checked = show;
+  if (item) item.checked = titleBarMenuChecked;
 }
+
+app.on('browser-window-focus', (_event, win) => syncTitleBarMenuItem(win));
 
 // Extensions IPC Handlers
 // Task manager (overlay mode 'tasks'), see tasks.ts
@@ -1319,6 +1353,8 @@ app.whenReady().then(async () => {
     managerFor: (win) => windowManagers.get(win.id),
     createWindow: () => createWindow(),
     toggleSetting,
+    setting: (key) => browserSettings[key],
+    toggleTitleBar,
   });
   // A page's right-click → Open Link in New Window
   setupContextMenu({ openInNewWindow: (url) => createWindowWithUrls([url]) });

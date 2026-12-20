@@ -232,6 +232,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
 
   // Command palette: ids of src/shared/commands.ts
   runCommand: (id: string) => ipcRenderer.send('commands:run', id),
+  commandStates: (): Promise<Record<string, boolean>> => ipcRenderer.invoke('commands:states'),
 
   // The user's hotkeys (src/main/keyBindings.ts)
   keyBindingsGet: (): Promise<KeyBindings> => ipcRenderer.invoke('keybindings:get'),
@@ -451,6 +452,8 @@ declare global {
       // Command palette
       /** Close the overlay and run a command of src/shared/commands.ts. */
       runCommand: (id: string) => void;
+      /** On or off for the toggles among the commands: their settings, and the state of this window's own (the title bar). */
+      commandStates: () => Promise<Record<string, boolean>>;
       // Hotkeys (browser://settings → Keyboard Shortcuts)
       /** The commands whose keys differ from the defaults: accelerator, or null for none. */
       keyBindingsGet?: () => Promise<KeyBindings>;

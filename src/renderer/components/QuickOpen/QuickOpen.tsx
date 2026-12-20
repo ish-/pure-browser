@@ -175,19 +175,19 @@ interface PaletteEntry {
   key: string;
   label: string;
   accelerator?: string;
-  /** For toggles: the setting whose state is shown. */
-  setting?: string;
+  /** A toggle: its state is shown (commandStates). */
+  toggle?: boolean;
   extension?: boolean;
   run: () => void;
 }
 
 function CommandList(props: { filter: string; anchor: () => { x: number; y: number } }) {
-  const [settings, setSettings] = createSignal<Record<string, any>>({});
+  const [states, setStates] = createSignal<Record<string, boolean>>({});
   const [extensions, setExtensions] = createSignal<Array<{ id: string; name: string }>>([]);
   const [selected, setSelected] = createSignal(0);
 
   onMount(async () => {
-    window.browserAPI.settingsGet().then(setSettings, () => {});
+    window.browserAPI.commandStates().then(setStates, () => {});
     const list = await window.browserAPI.extensionsList().catch(() => []);
     setExtensions(list.filter((e) => e.hasAction).map((e) => ({ id: e.id, name: e.name })));
   });
@@ -204,7 +204,7 @@ function CommandList(props: { filter: string; anchor: () => { x: number; y: numb
         key: id,
         label: `${spec.category}: ${spec.title}`,
         accelerator: commandKeys(id),
-        setting: spec.setting,
+        toggle: !!(spec.setting || spec.windowToggle),
         run: () => window.browserAPI.runCommand(id),
       };
     }),
@@ -241,11 +241,11 @@ function CommandList(props: { filter: string; anchor: () => { x: number; y: numb
       matches,
       icon: entry.extension ? <Puzzle size={14} /> : <ChevronRight size={14} />,
       hint:
-        entry.setting || entry.accelerator ? (
+        entry.toggle || entry.accelerator ? (
           <>
-            <Show when={entry.setting}>
-              <span class={`QuickOpen__state ${settings()[entry.setting!] ? '--on' : ''}`}>
-                {settings()[entry.setting!] ? 'On' : 'Off'}
+            <Show when={entry.toggle}>
+              <span class={`QuickOpen__state ${states()[entry.key] ? '--on' : ''}`}>
+                {states()[entry.key] ? 'On' : 'Off'}
               </span>
             </Show>
             <Show when={entry.accelerator}>

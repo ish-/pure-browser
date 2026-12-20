@@ -449,7 +449,7 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 ### Updates
 
-- Outside the title bar strip (setting `showWindowControls`, off by default) nothing tells the user
+- Outside the title bar strip (hidden in a window with ⌘⇧D, until it slides down) nothing tells the user
   that an update waits or that Google turned an extension off.
 - Extensions that are off get no update offers; turned on, they are offered at the next check.
 - No going back to the previous version: its folder is deleted after the update loads.

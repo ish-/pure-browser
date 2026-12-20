@@ -4,6 +4,7 @@ import type { TabManager } from './TabManager';
 import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
 import { sleepOtherTabs } from './tabLifecycle';
 import { localPaths } from './localFiles';
+import { titleBarModeOf } from './windowControls';
 
 /**
  * What each command in src/shared/commands.ts does. The menu (main.ts) and the
@@ -23,6 +24,10 @@ export interface CommandHost {
   createWindow(): void;
   /** Flip a boolean setting and apply it, as the Settings page would. Returns the new value. */
   toggleSetting(key: string): boolean;
+  /** A setting's value now. */
+  setting(key: string): unknown;
+  /** Pin or hide the title bar of `win` only (⌘⇧D). */
+  toggleTitleBar(win: BrowserWindow | null): void;
 }
 
 interface CommandContext {
@@ -58,8 +63,6 @@ function markdownLink(title: string, url: string) {
   const text = (title || url).replace(/[\\[\]]/g, '\\$&');
   return `[${text}](${url.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/ /g, '%20')})`;
 }
-
-const toggle = (key: string) => () => host?.toggleSetting(key);
 
 /**
  * Close the DevTools that have the keyboard, docked in a tab or in a window of their own, for ⌘W.
@@ -192,7 +195,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'view.home': ({ manager }) => manager?.showHome(),
   'view.devTools': ({ manager }) => manager?.toggleDevTools(),
   'view.console': ({ manager }) => manager?.showConsole(),
-  'view.windowControls': toggle('showWindowControls'),
+  'view.windowControls': ({ win }) => host?.toggleTitleBar(win),
 
   'window.new': () => host?.createWindow(),
 
@@ -202,6 +205,23 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'settings.doNotTrack': toggleQuietSetting('settings.doNotTrack', 'Pages loaded from now on'),
   'settings.thirdPartyCookies': toggleQuietSetting('settings.thirdPartyCookies', 'Pages loaded from now on'),
 };
+
+/** The state in a window of the commands that flip something of it (`windowToggle`). */
+const WINDOW_STATES: Partial<Record<CommandId, (win: BrowserWindow) => boolean>> = {
+  'view.windowControls': (win) => titleBarModeOf(win) === 'pinned',
+};
+
+/** On or off, for the palette in `win`: the setting of each `setting` command, the window's own state of each `windowToggle` one. */
+export function commandStates(win: BrowserWindow | null): Partial<Record<CommandId, boolean>> {
+  const states: Partial<Record<CommandId, boolean>> = {};
+  for (const id of Object.keys(HANDLERS) as CommandId[]) {
+    const { setting } = commandSpec(id);
+    const windowState = WINDOW_STATES[id];
+    if (setting) states[id] = !!host?.setting(setting);
+    else if (windowState) states[id] = !!win && windowState(win);
+  }
+  return states;
+}
 
 /**
  * Run a command for a window (the focused one for the menu, the sender's for the palette).

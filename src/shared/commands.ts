@@ -24,6 +24,8 @@ export interface CommandSpec {
   macOnly?: boolean;
   /** The boolean setting this command flips; the palette shows its state. */
   setting?: string;
+  /** Flips something of the window it runs in; the palette shows its state there (commandStates in src/main/commands.ts). */
+  windowToggle?: boolean;
 }
 
 export const COMMANDS = {
@@ -96,11 +98,12 @@ export const COMMANDS = {
   'view.devTools': { title: 'Toggle Developer Tools', category: 'View', accelerator: 'CmdOrCtrl+Alt+I' },
   // Chrome's keys: ⌥⌘J on macOS, Ctrl+Shift+J elsewhere
   'view.console': { title: 'JavaScript Console', category: 'View', accelerator: { mac: 'Cmd+Alt+J', other: 'Ctrl+Shift+J' } },
+  // Each window's own (toggleTitleBar in src/main/main.ts).
   'view.windowControls': {
     title: 'Show Title Bar',
     category: 'View',
     accelerator: 'CmdOrCtrl+Shift+D',
-    setting: 'showWindowControls',
+    windowToggle: true,
   },
 
   'window.new': { title: 'New Window', category: 'Window', accelerator: 'CmdOrCtrl+N' },
