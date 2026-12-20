@@ -7,6 +7,7 @@ import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
 import { setupExtensionCommands, extensionCommandsMenu, extensionKeys } from './extensionCommands';
 import { setupExtensionInstallEvents } from './extensionInstallEvents';
+import { setupExtensionIconPaths } from './extensionIcons';
 import {
   setupExtensionMenu, showExtensionMenu, ensureClickAccess, sendActionClick, clickExtensionAction, setSiteAccessModeFromPage,
   addSiteFromPage, removeSiteFromPage,
@@ -1304,6 +1305,8 @@ app.whenReady().then(async () => {
     });
     // chrome.runtime.onInstalled, which Electron never fires
     setupExtensionInstallEvents(extensionsLibrary);
+    // action.setIcon with runtime.getURL() paths, which the library cannot find (extensionIcons.ts)
+    setupExtensionIconPaths(extensionsLibrary);
     // Offered on browser://extensions, installed only when asked or after the wait
     setupExtensionUpdates({
       minimumReleaseAgeDays: () => browserSettings.extensionsMinimumReleaseAge,
