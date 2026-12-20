@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron';
 import { AgentError } from './agentAccess';
+import { debuggerReleased } from './tabKeepAwake';
 
 /*
  * An agent's Chrome DevTools Protocol session with one shared tab: the tab's own
@@ -120,6 +121,8 @@ export class AgentSession {
     } catch {
       /* already detached */
     }
+    // A tab kept awake gets its focus emulation back (tabKeepAwake.ts).
+    debuggerReleased(this.wc);
   }
 
   private forget() {

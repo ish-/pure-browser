@@ -18,6 +18,7 @@ import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './htt
 import type { TaskPages } from './tasks';
 import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
+import { keepPageFocused } from './tabKeepAwake';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -61,6 +62,24 @@ export interface TabData {
    * across restarts.
    */
   lastSeenAt?: number;
+  /**
+   * Pinned, as in Arc: first in openOrder (the switcher's Pinned section), never archived, and
+   * closing it (Cmd+W, the switcher's ×) takes it back to this page, unloaded, instead of removing
+   * it (closePinnedTab). Saved in the session.
+   */
+  pinned?: PinnedPage;
+  /**
+   * Kept awake: it runs as the tab in front does, its view visible (syncTabVisibility) and its page
+   * focused (tabKeepAwake.ts), and it is never frozen, put to sleep or archived. Saved in the session.
+   */
+  keepAwake?: boolean;
+}
+
+/** The page a tab was pinned at, which closing it goes back to. */
+export interface PinnedPage {
+  url: string;
+  title: string;
+  favicon?: string;
 }
 
 /** What the tab switcher gets for each tab (`update-tabs`). */
@@ -76,10 +95,16 @@ export interface TabInfo {
   favicon?: string;
   /** Its page is not loaded: put to sleep (tabLifecycle.ts), or restored and not opened since. Loads when switched to. */
   asleep?: boolean;
+  /** Pinned (TabData.pinned): listed first, in open order. */
+  pinned?: boolean;
+  /** Kept awake (TabData.keepAwake). */
+  keepAwake?: boolean;
+  /** The window's active tab: Cmd+P opens with it selected. */
+  active?: boolean;
 }
 
 export interface TabManagerState {
-  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; openerId?: string; favicon?: string; lastSeenAt?: number }>;
+  tabs: Array<{ id: string; url: string; title: string; navHistory?: { entries: string[]; currentIndex: number }; navEntries?: Electron.NavigationEntry[]; openerId?: string; favicon?: string; lastSeenAt?: number; pinned?: PinnedPage; keepAwake?: boolean }>;
   openOrder: string[];
   switchHistory: string[];
   activeTabId: string | null;
@@ -102,6 +127,8 @@ type ClosedTab = TabManagerState['tabs'][number] & {
   windowId: number;
   /** Its place in that window's openOrder. */
   openIndex: number;
+  /** A pinned tab's page, closed while the tab stayed (closePinnedTab): it comes back into that tab. */
+  pinnedId?: string;
 };
 
 /**
@@ -200,6 +227,7 @@ export class TabManager {
       } else {
         this.openOrder = initialState.tabs.map(t => t.id);
       }
+      this.sortPinnedFirst();
 
       // Restore switch history (MRU order)
       if (initialState.switchHistory && initialState.switchHistory.length > 0) {
@@ -415,6 +443,8 @@ export class TabManager {
         const t = this.tabs.get(id);
         if (t) {
           t.title = title;
+          // At its pinned page: the title it shows when unloaded there (closePinnedTab).
+          if (t.pinned && t.url === t.pinned.url) t.pinned.title = title;
           if (id === this.activeTabId) this.updateTitleBar();
           this.broadcastTabsUpdate();
           this.onStateChange();
@@ -432,6 +462,7 @@ export class TabManager {
           const t = this.tabs.get(id);
           if (!t || request !== iconRequest || t.favicon === icon) return;
           t.favicon = icon;
+          if (t.pinned && t.url === t.pinned.url) t.pinned.favicon = icon;
           this.broadcastTabsUpdate();
           this.onStateChange();
         });
@@ -540,12 +571,14 @@ export class TabManager {
     view.webContents.on('unresponsive', () => void this.tabHung(id));
     // What keeps the page as it is: sound, the camera, an unread count in its title (tabLifecycle.ts).
     watchTabForLifecycle(view.webContents);
+    // Runs as if in front, focused too (tabKeepAwake.ts).
+    if (tab.keepAwake) keepPageFocused(view.webContents, true);
     // A popup's window.close() destroys its webContents: the tab goes with it, back to the tab in
-    // MRU order. Registered before trackTab, whose own echo (removeTab) then finds nothing. Not
-    // while the window closes: main.ts has dropped this manager by then, nor for a tab put to
-    // sleep: sleepTab takes its view away first.
+    // MRU order (a pinned one stays, at its pinned page). Registered before trackTab, whose own
+    // echo (removeTab) then finds nothing. Not while the window closes: main.ts has dropped this
+    // manager by then, nor for a tab put to sleep: sleepTab takes its view away first.
     view.webContents.once('destroyed', () => {
-      if (!this.windowClosing && this.tabs.get(id)?.view === view) this.closeTab(id);
+      if (!this.windowClosing && this.tabs.get(id)?.view === view) this.closeTabOrUnload(id);
     });
 
     tab.view = view;
@@ -585,7 +618,9 @@ export class TabManager {
     } else {
       this.openOrder.push(id);
     }
-    
+    // Opened from a pinned tab: first after the Pinned section.
+    this.sortPinnedFirst();
+
     // switchToTab handles adding to switchHistory
     const settings = this.getSettings();
     if (settings.switchToNewTab === false && this.activeTabId && !afterCurrent) {
@@ -623,7 +658,8 @@ export class TabManager {
     } else {
       this.openOrder.push(id);
     }
-    
+    this.sortPinnedFirst();
+
     // Add to switch history at position 1 (behind current, so closing
     // current tab will land on the most recently opened background tab)
     if (this.switchHistory.length > 0) {
@@ -710,7 +746,7 @@ export class TabManager {
     // Reloaded (Cmd+R) or closed while the sheet was open: nothing left to do.
     if (!wc || wc.isDestroyed() || !wc.isCrashed()) return;
     if (choice === 'reload') wc.reload();
-    else if (choice === 'close') this.closeTab(id);
+    else if (choice === 'close') this.closeTabOrUnload(id);
   }
 
   /**
@@ -728,7 +764,7 @@ export class TabManager {
     await exitHungPage(wc);
     if (!current()) return;
     if (choice === 'reload') wc.reload();
-    else this.closeTab(id);
+    else this.closeTabOrUnload(id);
   }
 
   /**
@@ -802,7 +838,7 @@ export class TabManager {
    * the opener then takes, and only while the opener is open.
    */
   private backClosesTab(tab: TabData | undefined): boolean {
-    if (!tab?.openerId || tab.id !== this.activeTabId || !this.tabs.has(tab.openerId)) return false;
+    if (!tab?.openerId || tab.pinned || tab.id !== this.activeTabId || !this.tabs.has(tab.openerId)) return false;
     const history = this.liveHistory(tab);
     return history ? !history.canGoBack() : tab.navHistory.currentIndex === 0;
   }
@@ -1077,11 +1113,11 @@ export class TabManager {
   }
 
   /**
-   * Only the tab in front, a tab waiting under it (pendingShow) and tabs shared with an agent
-   * render. Every other tab view is hidden, so its page reads `hidden`, draws no frames and runs
-   * throttled timers, as a background tab does in Chrome; to Chromium a view covered by another
-   * is still visible. An agent's tab keeps rendering: CDP's screenshot and mouse input wait
-   * forever on a hidden page.
+   * Only the tab in front, a tab waiting under it (pendingShow), tabs kept awake and tabs shared
+   * with an agent render. Every other tab view is hidden, so its page reads `hidden`, draws no
+   * frames and runs throttled timers, as a background tab does in Chrome; to Chromium a view
+   * covered by another is still visible. An agent's tab keeps rendering: CDP's screenshot and
+   * mouse input wait forever on a hidden page.
    */
   private syncTabVisibility() {
     const shown = new Set([this.frontTabId(), this.pendingShow?.tabId]);
@@ -1089,7 +1125,7 @@ export class TabManager {
       const view = tab.view;
       const wc = view?.webContents;
       if (!view || !wc || wc.isDestroyed()) continue;
-      const visible = shown.has(id) || agentTabState(wc) !== undefined;
+      const visible = shown.has(id) || tab.keepAwake === true || agentTabState(wc) !== undefined;
       if (view.getVisible() !== visible) view.setVisible(visible);
       if (visible) {
         tab.lastSeenAt = undefined;
@@ -1110,16 +1146,19 @@ export class TabManager {
     return urls;
   }
 
-  /** Tabs tabLifecycle.ts may freeze, put to sleep or archive: those not on screen, loaded or asleep. */
+  /**
+   * Tabs tabLifecycle.ts may freeze, put to sleep or archive: those not on screen, loaded or
+   * asleep. Never a tab kept awake, loaded or not yet.
+   */
   public lifecycleCandidates(): LifecycleCandidate[] {
     const list: LifecycleCandidate[] = [];
     for (const [id, tab] of this.tabs) {
-      if (id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId) continue;
+      if (id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId || tab.keepAwake) continue;
       const view = tab.view;
       const wc = view?.webContents;
       // Shown (an agent's tab), or its page is going
       if (view && (!wc || wc.isDestroyed() || view.getVisible())) continue;
-      list.push({ id, url: tab.url, wc, lastSeenAt: tab.lastSeenAt ?? Date.now() });
+      list.push({ id, url: tab.url, wc, lastSeenAt: tab.lastSeenAt ?? Date.now(), pinned: !!tab.pinned });
     }
     return list;
   }
@@ -1206,7 +1245,80 @@ export class TabManager {
   }
 
   public closeCurrentTab() {
-    if (this.activeTabId) this.closeTab(this.activeTabId);
+    if (this.activeTabId) this.closeTabOrUnload(this.activeTabId);
+  }
+
+  /**
+   * Close a tab as the user does (Cmd+W, the switcher's ×, Close Tab in the crash sheet, a popup's
+   * window.close()): a pinned tab stays, unloaded at its pinned page (closePinnedTab); any other
+   * closes. Extensions, agents and the archive close for real (closeTab).
+   */
+  public closeTabOrUnload(id: string, keepUi: boolean = false) {
+    if (this.tabs.get(id)?.pinned) this.closePinnedTab(id, keepUi);
+    else this.closeTab(id, keepUi);
+  }
+
+  /**
+   * "Close" a pinned tab, as Arc does: its page closes, and the tab stays in its place, unloaded, at
+   * the page it was pinned at, with its history gone. Cmd+Shift+T brings that history back into it
+   * (reopenClosedTab). The active tab fades out over the next one in MRU order, as in closeTab, and
+   * goes last in that order; the only tab left loads its pinned page again in place, and so does a
+   * tab kept awake, behind the others.
+   */
+  private closePinnedTab(id: string, keepUi: boolean = false) {
+    const tab = this.tabs.get(id);
+    const pinned = tab?.pinned;
+    if (!tab || !pinned) return;
+    const wasActive = id === this.activeTabId;
+    const others = this.switchHistory.filter(tid => tid !== id);
+
+    closedTabs.push({
+      id, url: tab.url, title: tab.title, favicon: tab.favicon,
+      ...this.sessionHistory(tab),
+      windowId: this.mainWindow.id,
+      openIndex: this.openOrder.indexOf(id),
+      pinnedId: id,
+    });
+    if (closedTabs.length > CLOSED_TABS_MAX) closedTabs.shift();
+
+    const view = tab.view;
+    // First, so initTabView's 'destroyed' handler leaves the tab alone.
+    tab.view = undefined;
+    tab.url = pinned.url;
+    tab.title = pinned.title;
+    tab.favicon = pinned.favicon;
+    tab.navHistory = { entries: [pinned.url], currentIndex: 0 };
+    tab.savedEntries = undefined;
+    tab.lastSeenAt = Date.now();
+    this.forgetLocations(id);
+    this.switchHistory = [...others, id];
+
+    // As in closeTab: a tab waiting under this one shows now; this one still waiting goes unseen.
+    const unseen = this.pendingShow?.tabId === id;
+    if (this.pendingShow?.coverId === id) this.endPendingShow(true);
+
+    // A view whose page is already gone (window.close()) has no webContents left.
+    const wc = view?.webContents;
+    const fading = wasActive && !keepUi && !unseen && others.length > 0 && wc ? view : undefined;
+    if (wc) this.frameWaiters.delete(wc);
+    if (view && !fading) {
+      try {
+        this.mainWindow.contentView.removeChildView(view);
+      } catch (e) {}
+      if (wc && !wc.isDestroyed()) wc.close();
+    }
+
+    if (wasActive && others.length > 0) {
+      const next = this.tabs.get(others[0])?.view;
+      const nextWc = next && !next.getVisible() ? next.webContents : undefined;
+      this.switchToTab(others[0], keepUi);
+      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
+    } else if (wasActive) {
+      this.switchToTab(id, keepUi);
+    }
+    if (tab.keepAwake && !tab.view) this.wakeInBackground(id);
+    this.broadcastTabsUpdate();
+    this.onStateChange();
   }
 
   /**
@@ -1290,15 +1402,33 @@ export class TabManager {
   public reopenClosedTab() {
     const closed = closedTabs.pop();
     if (!closed) return;
+    const sameWindow = closed.windowId === this.mainWindow.id;
+    const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
+    const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
+
+    // A pinned tab's page (closePinnedTab) goes back into that tab, while it is still pinned and
+    // unloaded; otherwise it opens as a tab of its own.
+    const pinnedTab = sameWindow && closed.pinnedId ? this.tabs.get(closed.pinnedId) : undefined;
+    if (pinnedTab?.pinned && !pinnedTab.view) {
+      Object.assign(pinnedTab, {
+        url: closed.url,
+        title: closed.title,
+        favicon: closed.favicon,
+        navHistory: { entries, currentIndex },
+        savedEntries: closed.navEntries,
+      });
+      this.switchToTab(pinnedTab.id);
+      this.broadcastTabsUpdate();
+      this.onStateChange();
+      return;
+    }
+
     if (this.isInternalUrl(closed.url)) {
       this.openInternalPage(closed.url);
       return;
     }
 
-    const sameWindow = closed.windowId === this.mainWindow.id;
     const id = `tab-${this.tabCounter++}`;
-    const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
-    const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
     this.tabs.set(id, {
       id,
       url: closed.url,
@@ -1314,6 +1444,7 @@ export class TabManager {
     } else {
       this.openOrder.push(id);
     }
+    this.sortPinnedFirst();
     this.switchToTab(id);
     this.broadcastTabsUpdate();
     this.onStateChange();
@@ -1325,7 +1456,7 @@ export class TabManager {
    */
   public archiveTab(id: string): boolean {
     const tab = this.tabs.get(id);
-    if (!tab || id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId) return false;
+    if (!tab || tab.pinned || tab.keepAwake || id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId) return false;
     if (tab.view?.getVisible()) return false;
     storeArchivedTab({
       url: tab.url,
@@ -1619,6 +1750,9 @@ export class TabManager {
                   agent: wc ? agentTabState(wc) : undefined,
                   favicon: t.favicon,
                   asleep: !t.view,
+                  pinned: !!t.pinned,
+                  keepAwake: !!t.keepAwake,
+                  active: t.id === this.activeTabId,
               };
           });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
@@ -1631,6 +1765,107 @@ export class TabManager {
       tab.muted = !tab.muted;
       if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.setAudioMuted(tab.muted);
       this.broadcastTabsUpdate();
+  }
+
+  /* ────── Pinned and kept-awake tabs ────── */
+
+  /** Pinned tabs first in openOrder, each part in its own order. Call after adding to openOrder. */
+  private sortPinnedFirst() {
+    const pinned = this.openOrder.filter(id => this.tabs.get(id)?.pinned);
+    if (pinned.length) this.openOrder = [...pinned, ...this.openOrder.filter(id => !this.tabs.get(id)?.pinned)];
+  }
+
+  /** Pin the tab at the page it is on, or unpin it. */
+  private applyPin(tab: TabData, pin: boolean) {
+    if (!!tab.pinned === pin) return;
+    tab.pinned = pin ? { url: tab.url, title: tab.title, favicon: tab.favicon } : undefined;
+    // Back no longer closes it (backClosesTab).
+    if (pin) tab.openerId = undefined;
+  }
+
+  /** Pin or unpin a tab: it goes last among the pinned tabs, or first after them. */
+  public setPinned(id: string, pin: boolean) {
+    const tab = this.tabs.get(id);
+    if (!tab || !!tab.pinned === pin) return;
+    this.moveTab(id, null, pin, true);
+  }
+
+  /**
+   * Move a tab in openOrder (the switcher's drag and Alt+↑/↓): before `beforeId`, or, when that is
+   * null or not in the same section, last in its section. `pinned` pins or unpins it on the way,
+   * as dragging across the Pinned section does in Arc. `toEdge` puts it next to the other section
+   * instead: first after the pinned tabs, or last among them.
+   */
+  public moveTab(id: string, beforeId: string | null, pinned: boolean, toEdge: boolean = false) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    this.applyPin(tab, pinned);
+    const rest = this.openOrder.filter(tid => tid !== id);
+    const firstUnpinned = rest.findIndex(tid => !this.tabs.get(tid)?.pinned);
+    const sectionEnd = pinned && firstUnpinned !== -1 ? firstUnpinned : rest.length;
+    const before = beforeId && !!this.tabs.get(beforeId)?.pinned === pinned ? rest.indexOf(beforeId) : -1;
+    const at = toEdge && firstUnpinned !== -1 ? firstUnpinned : before !== -1 ? before : sectionEnd;
+    rest.splice(at, 0, id);
+    this.openOrder = rest;
+    this.sortPinnedFirst();
+    if (id === this.activeTabId) this.updateTitleBar();
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  /**
+   * Keep a tab awake, or let it sleep again. Kept awake, it runs as the tab in front does: its view
+   * stays visible (syncTabVisibility) and its page focused (tabKeepAwake.ts), its media start in the
+   * background (isKeptAwakeWebContents), and tabLifecycle.ts never freezes, sleeps or archives it
+   * (lifecycleCandidates). A tab asleep loads at once, behind the others.
+   */
+  public setKeepAwake(id: string, on: boolean) {
+    const tab = this.tabs.get(id);
+    if (!tab || !!tab.keepAwake === on) return;
+    tab.keepAwake = on || undefined;
+    const wc = tab.view?.webContents;
+    if (wc && !wc.isDestroyed()) keepPageFocused(wc, on);
+    if (on && !tab.view) this.wakeInBackground(id);
+    this.syncTabVisibility();
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  /** Commands `tab.togglePin` / `tab.toggleKeepAwake`: the switcher's selected row while it is open, else the active tab. */
+  public toggleTabFlag(flag: 'pin' | 'keep-awake') {
+    if (this.currentMode === 'tab-switcher') {
+      this.uiView.webContents.send('tab-switcher-action', flag === 'pin' ? 'toggle-pin' : 'toggle-keep-awake');
+      return;
+    }
+    const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+    if (!tab) return;
+    if (flag === 'pin') this.setPinned(tab.id, !tab.pinned);
+    else this.setKeepAwake(tab.id, !tab.keepAwake);
+  }
+
+  /**
+   * Load a tab's page behind every other view: a tab kept awake shows (syncTabVisibility), but
+   * under the tab in front and the overlay. initTabView adds its view on top.
+   */
+  private wakeInBackground(id: string) {
+    this.initTabView(id);
+    const view = this.tabs.get(id)?.view;
+    if (view) this.mainWindow.contentView.addChildView(view, 0);
+  }
+
+  /** Load the pages of the tabs kept awake that the session restored. main.ts calls it once the window shows its tab. */
+  public wakeKeptAwakeTabs() {
+    for (const [id, tab] of this.tabs) {
+      if (tab.keepAwake && !tab.view) this.wakeInBackground(id);
+    }
+  }
+
+  /** Whether `wc` is the page of a tab kept awake: its media start in the background (src/preload/backgroundMedia.ts). */
+  public isKeptAwakeWebContents(wc: Electron.WebContents): boolean {
+    for (const tab of this.tabs.values()) {
+      if (tab.keepAwake && tab.view?.webContents === wc) return true;
+    }
+    return false;
   }
 
   public getTabsCount() {
@@ -1762,6 +1997,8 @@ export class TabManager {
         openerId: t.openerId,
         favicon: t.favicon,
         lastSeenAt: t.view?.getVisible() ? Date.now() : t.lastSeenAt,
+        pinned: t.pinned,
+        keepAwake: t.keepAwake,
         ...this.sessionHistory(t),
       })),
       openOrder: [...this.openOrder],

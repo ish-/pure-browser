@@ -33,6 +33,10 @@ export const COMMANDS = {
   'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },
   'tab.previous': { title: 'Previous Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Shift+Tab', hidden: true },
   'tab.toggleMute': { title: 'Mute / Unmute Tab', category: 'Tabs' },
+  // Arc's key. Pinned tabs come first in Cmd+P and never get archived: TabManager.setPinned
+  'tab.togglePin': { title: 'Pin / Unpin Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+D' },
+  // Runs as if in front and never sleeps: TabManager.setKeepAwake
+  'tab.toggleKeepAwake': { title: 'Keep Tab Awake / Let It Sleep', category: 'Tabs' },
   // Closes the pages of the window's other tabs that may sleep now: src/main/tabLifecycle.ts
   'tab.sleepOthers': { title: 'Put Other Tabs to Sleep', category: 'Tabs' },
   // Shares the tab in front with MCP agents, or stops sharing it: src/main/agentAccess.ts

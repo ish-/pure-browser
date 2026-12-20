@@ -53,6 +53,8 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.next': ({ manager }) => manager?.handleTabNavigate('next'),
   'tab.previous': ({ manager }) => manager?.handleTabNavigate('prev'),
   'tab.toggleMute': ({ manager }) => manager?.toggleActiveTabMute(),
+  'tab.togglePin': ({ manager }) => manager?.toggleTabFlag('pin'),
+  'tab.toggleKeepAwake': ({ manager }) => manager?.toggleTabFlag('keep-awake'),
   'tab.sleepOthers': ({ manager }) => manager && void sleepOtherTabs(manager),
   'agent.shareTab': ({ manager }) => manager && toggleAgentAccess(manager),
   'agent.stopAll': () => stopAllAgentAccess(),

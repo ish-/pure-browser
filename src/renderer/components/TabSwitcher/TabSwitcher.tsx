@@ -1,8 +1,9 @@
-import { createSignal, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
-import { Search, Globe, X, Volume2, VolumeX, Bot } from 'lucide-solid';
+import { createSignal, createMemo, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
+import { Search, Globe, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
 import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
+import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
@@ -90,13 +91,28 @@ export function TabSwitcher(props: TabSwitcherProps) {
   /** A leading `>`, `@`, `#` or `?` swaps the tab list for another list (QuickOpen). */
   const prefix = () => (currentIntent() === 'search' ? quickOpenPrefix(searchQuery()) : null);
 
+  /**
+   * Cmd+P / Cmd+E with nothing typed: the tabs in open order (main sends them so when the box opens
+   * as 'search'), pinned tabs in a section of their own above the others, and rows can be dragged
+   * or moved with Alt+↑/↓. Ctrl+Tab's recent order and search results are one plain list.
+   */
+  const sectioned = () => (props.intent ?? 'search') === 'search' && currentIntent() === 'search' && !searchQuery().trim();
+
   // Tracks opening only: a tab list update must not wipe the query.
   createEffect(on([() => props.intent || 'search', () => props.openCount] as const, ([intent]) => {
     setCurrentIntent(intent);
     // Reset selection and query on every open, e.g. Cmd+E pressed while navigate
     // mode is already open (tabs list and ordering both change), or Cmd+Shift+P while Cmd+P is.
-    setSearchQuery(intent === 'search' ? props.query ?? '' : '');
-    setSelectedIndex(intent === 'navigate' && props.tabs.length > 1 ? 1 : 0);
+    const query = intent === 'search' ? props.query ?? '' : '';
+    setSearchQuery(query);
+    // Ctrl+Tab starts on the tab before the current one (recent order); Cmd+P / Cmd+E on the
+    // current tab, in open order, scrolled to the middle of the list if it is out of view.
+    if (intent === 'navigate') {
+      setSelectedIndex(props.tabs.length > 1 ? 1 : 0);
+    } else {
+      setSelectedIndex(query ? 0 : Math.max(0, props.tabs.findIndex((t) => t.active)));
+      requestAnimationFrame(() => scrollToSelected('center'));
+    }
     // Searching finds archived tabs below the open ones.
     window.browserAPI?.archivedTabs?.().then((list) => setArchived(list.map(archivedRow)), () => setArchived([]));
     // Focus the search input when switching to search mode
@@ -110,18 +126,55 @@ export function TabSwitcher(props: TabSwitcherProps) {
     inputRef?.focus();
   };
 
-  // The list changed while open (a tab closed from here, a title or audio update):
+  /** The open tabs that match, then, while searching, the archived ones that do. */
+  const rowsFor = (tabs: Tab[]): Row[] => {
+    const query = searchQuery();
+    const open: Row[] = filterTabs(tabs, query);
+    if (currentIntent() !== 'search' || !query.trim()) return open;
+    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX)];
+  };
+  const filteredTabs = () => rowsFor(props.tabs);
+  /** The keyboard's row. Highlighted by id, so a row being dragged keeps it. */
+  const selectedId = () => filteredTabs()[selectedIndex()]?.id;
+
+  const tabDrag = createTabDrag({
+    list: () => listRef,
+    sections: () => {
+      const { pinned, others } = sections();
+      return { pinned: pinned.map((r) => r.id), others: others.map((r) => r.id) };
+    },
+    enabled: sectioned,
+    move: (id, beforeId, pinned) => window.browserAPI?.moveTab(id, beforeId, pinned),
+  });
+
+  /** The rows as shown: while a row is dragged, in the order the drag shows. */
+  const sections = createMemo((): { pinned: Row[]; others: Row[] } => {
+    const rows = filteredTabs();
+    if (!sectioned()) return { pinned: [], others: rows };
+    const d = tabDrag.drag();
+    if (d) {
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const pick = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []);
+      return { pinned: pick(d.pinned), others: pick(d.others) };
+    }
+    return { pinned: rows.filter((r) => r.pinned), others: rows.filter((r) => !r.pinned) };
+  });
+
+  // The list changed while open (a tab closed from here, a title or audio update, a move):
   // keep the same tab selected, or, if it is gone, the row that took its place.
+  // Not `{ defer: true }`: Solid's `on` then skips the first run without keeping its input, and
+  // the first change after opening came with no `prevTabs`, so Alt+↑ left the selection behind.
   createEffect(on(() => props.tabs, (tabs, prevTabs) => {
     if (!prevTabs) return;
+    tabDrag.listChanged();
     const index = selectedIndex();
-    const selectedId = rowsFor(prevTabs)[index]?.id;
+    const selected = rowsFor(prevTabs)[index]?.id;
     const list = rowsFor(tabs);
-    const kept = list.findIndex(t => t.id === selectedId);
+    const kept = list.findIndex(t => t.id === selected);
     setSelectedIndex(kept !== -1 ? kept : Math.max(0, Math.min(index, list.length - 1)));
-  }, { defer: true }));
+  }));
 
-  /** Close an open tab, or take an archived one out of the archive. */
+  /** Close an open tab (a pinned one stays, unloaded), or take an archived one out of the archive. */
   const closeTab = (tabId: string) => {
     if (!tabId.startsWith(ARCHIVED_PREFIX)) return window.browserAPI?.closeTab(tabId);
     window.browserAPI?.removeArchivedTab(tabId.slice(ARCHIVED_PREFIX.length));
@@ -134,13 +187,48 @@ export function TabSwitcher(props: TabSwitcherProps) {
     else window.browserAPI.switchTab(row.id);
   };
   const toggleMute = (tabId: string) => window.browserAPI?.toggleTabMute(tabId);
+  const togglePin = (row: Row) => window.browserAPI?.setTabPinned(row.id, !row.pinned);
+  const toggleKeepAwake = (row: Row) => window.browserAPI?.setTabKeepAwake(row.id, !row.keepAwake);
+
+  /** Cmd+D and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
+  const toggleSelected = (flag: 'pin' | 'keep-awake') => {
+    const row = prefix() ? undefined : filteredTabs()[selectedIndex()];
+    if (!row || row.archivedAt) return;
+    if (flag === 'pin') togglePin(row);
+    else toggleKeepAwake(row);
+  };
+
+  /**
+   * Alt+↑/↓: move the selected tab one row, as dragging it would. Past the edge of its section it
+   * crosses into the other one, pinned or unpinned, while there is a Pinned section.
+   */
+  const moveSelected = (dir: -1 | 1) => {
+    const id = selectedId();
+    if (!sectioned() || tabDrag.drag() || !id || !window.browserAPI) return;
+    const pinned = sections().pinned.map((r) => r.id);
+    const others = sections().others.map((r) => r.id);
+    const inPinned = pinned.includes(id);
+    const list = inPinned ? pinned : others;
+    const i = list.indexOf(id);
+    if (dir === -1) {
+      if (i > 0) window.browserAPI.moveTab(id, list[i - 1], inPinned);
+      else if (!inPinned && pinned.length > 0) window.browserAPI.moveTab(id, null, true);
+    } else if (i < list.length - 1) {
+      window.browserAPI.moveTab(id, list[i + 2] ?? null, inPinned);
+    } else if (inPinned) {
+      window.browserAPI.moveTab(id, others[0] ?? null, false);
+    }
+  };
 
   onMount(() => {
     inputRef?.focus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (prefix()) return; // the QuickOpen list handles its own keys
-      if (e.key === 'ArrowDown') {
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        moveSelected(e.key === 'ArrowUp' ? -1 : 1);
+      } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedIndex((prev) => Math.min(prev + 1, filteredTabs().length - 1));
       } else if (e.key === 'ArrowUp') {
@@ -183,21 +271,22 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
     const handleTabSwitchSelect = () => activate(filteredTabs()[selectedIndex()]);
 
-    if (window.browserAPI && window.browserAPI.onTabSwitcherAction) {
-      window.browserAPI.onTabSwitcherAction((action) => {
-        // Ctrl+Tab over another list goes back to the tabs.
-        if (prefix()) setSearchQuery('');
-        if (action === 'next') {
-          setCurrentIntent('navigate');
-          handleTabSwitchNext();
-        } else if (action === 'prev') {
-          setCurrentIntent('navigate');
-          handleTabSwitchPrev();
-        } else if (action === 'select') {
-          handleTabSwitchSelect();
-        }
-      });
-    }
+    // The box mounts on every open: a listener left behind would act on a list long closed.
+    const offAction = window.browserAPI?.onTabSwitcherAction?.((action) => {
+      if (action === 'toggle-pin') return toggleSelected('pin');
+      if (action === 'toggle-keep-awake') return toggleSelected('keep-awake');
+      // Ctrl+Tab over another list goes back to the tabs.
+      if (prefix()) setSearchQuery('');
+      if (action === 'next') {
+        setCurrentIntent('navigate');
+        handleTabSwitchNext();
+      } else if (action === 'prev') {
+        setCurrentIntent('navigate');
+        handleTabSwitchPrev();
+      } else if (action === 'select') {
+        handleTabSwitchSelect();
+      }
+    });
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if (currentIntent() === 'navigate' && e.key === 'Control') {
@@ -209,33 +298,107 @@ export function TabSwitcher(props: TabSwitcherProps) {
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     onCleanup(() => {
+      offAction?.();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     });
   });
 
-  /** The open tabs that match, then, while searching, the archived ones that do. */
-  const rowsFor = (tabs: Tab[]): Row[] => {
-    const query = searchQuery();
-    const open: Row[] = filterTabs(tabs, query);
-    if (currentIntent() !== 'search' || !query.trim()) return open;
-    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX)];
+  /** Scroll the list to the selected row: just into view as the keys move it, to the middle on opening. */
+  function scrollToSelected(block: ScrollLogicalPosition) {
+    const id = selectedId();
+    const row = id && listRef?.querySelector(`[data-tab-id="${CSS.escape(id)}"]`);
+    if (row) row.scrollIntoView({ block });
+  }
+  createEffect(on(selectedId, () => scrollToSelected('nearest')));
+
+  /**
+   * Dragging with no other pinned tab: the search box above the list is where the tab gets pinned
+   * (tabDrag.ts counts the pointer above the list as the Pinned section then).
+   */
+  const pinTarget = () => {
+    const d = tabDrag.drag();
+    return !!d && !d.dropped && d.pinned.every((id) => id === d.id);
   };
-  const filteredTabs = () => rowsFor(props.tabs);
 
-  // Scroll active item into view
-  createEffect(() => {
-    const sIndex = selectedIndex();
-    if (listRef && listRef.children[sIndex]) {
-      (listRef.children[sIndex] as HTMLElement).scrollIntoView({
-        block: 'nearest',
-      });
-    }
-  });
-
+  const renderRow = (tab: Row) => (
+    <li
+      data-tab-id={tab.id}
+      class={`TabSwitcher__item ${tab.id === selectedId() ? '--selected' : ''} ${tabDrag.drag()?.id === tab.id ? '--dragging' : ''}`}
+      // Keeps the keyboard in the search box, and the text unselected while a row is dragged
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => tabDrag.onRowPointerDown(e, tab.id)}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!tabDrag.clickSuppressed()) activate(tab);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activate(tab);
+      }}
+      onAuxClick={(e) => {
+        // Middle click closes, as on a tab strip
+        if (e.button !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeTab(tab.id);
+      }}
+    >
+      <div
+        class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''} ${tab.asleep ? '--asleep' : ''}`}
+        title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
+      >
+          <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
+            <Bot size={16} />
+          </Show>
+      </div>
+      <div class="TabSwitcher__item-content">
+        <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
+        <span class="TabSwitcher__item-url">
+          <Show when={tab.archivedAt}>
+            <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
+          </Show>
+          {tab.url}
+        </span>
+      </div>
+      <div class="TabSwitcher__item-actions">
+        <Show when={!tab.archivedAt}>
+          <RowAction
+            class={tab.keepAwake ? '--shown --on' : ''}
+            title={tab.keepAwake ? 'Kept awake: let it sleep again' : 'Keep awake: runs as if in front, never sleeps'}
+            run={() => toggleKeepAwake(tab)}
+          >
+            <Coffee size={14} />
+          </RowAction>
+          <RowAction
+            // In the Pinned section the section says it; elsewhere the pin does.
+            class={`${tab.pinned && !sectioned() ? '--shown' : ''} ${tab.pinned ? '--on' : ''}`}
+            title={tab.pinned ? 'Unpin tab' : 'Pin tab'}
+            run={() => togglePin(tab)}
+          >
+            <Pin size={14} />
+          </RowAction>
+          <RowAction
+            class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
+            title={tab.muted ? 'Unmute tab' : 'Mute tab'}
+            run={() => toggleMute(tab.id)}
+          >
+            {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </RowAction>
+        </Show>
+        <RowAction
+          title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : 'Close tab'}
+          run={() => closeTab(tab.id)}
+        >
+          <X size={14} />
+        </RowAction>
+      </div>
+    </li>
+  );
 
   return (
-    <div class="TabSwitcher" onClick={(e) => e.stopPropagation()}>
+    <div class={`TabSwitcher ${tabDrag.drag() && !tabDrag.drag()!.dropped ? '--dragging' : ''}`} onClick={(e) => e.stopPropagation()}>
       <div class="TabSwitcher__header">
         <Search class="TabSwitcher__icon" size={20} />
         <input
@@ -253,63 +416,23 @@ export function TabSwitcher(props: TabSwitcherProps) {
              setSelectedIndex(0); // Reset selection on search change
           }}
         />
+        <Show when={pinTarget()}>
+          <div class={`TabSwitcher__pin-target ${tabDrag.drag()?.pinned.length ? '--over' : ''}`}>
+            <Pin size={14} /> Drop here to pin
+          </div>
+        </Show>
       </div>
 
       <Show when={prefix()} fallback={
       <ul class="TabSwitcher__list" ref={listRef}>
-        {filteredTabs().map((tab, index) => (
-          <li
-            class={`TabSwitcher__item ${index === selectedIndex() ? '--selected' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              activate(tab);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              activate(tab);
-            }}
-            onAuxClick={(e) => {
-              // Middle click closes, as on a tab strip
-              if (e.button !== 1) return;
-              e.preventDefault();
-              e.stopPropagation();
-              closeTab(tab.id);
-            }}
-          >
-            <div
-              class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''} ${tab.asleep ? '--asleep' : ''}`}
-              title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
-            >
-                <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
-                  <Bot size={16} />
-                </Show>
-            </div>
-            <div class="TabSwitcher__item-content">
-              <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
-              <span class="TabSwitcher__item-url">
-                <Show when={tab.archivedAt}>
-                  <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
-                </Show>
-                {tab.url}
-              </span>
-            </div>
-            <div class="TabSwitcher__item-actions">
-              <Show when={!tab.archivedAt}>
-                <RowAction
-                  class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
-                  title={tab.muted ? 'Unmute tab' : 'Mute tab'}
-                  run={() => toggleMute(tab.id)}
-                >
-                  {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                </RowAction>
-              </Show>
-              <RowAction title={tab.archivedAt ? 'Remove from the archive' : 'Close tab'} run={() => closeTab(tab.id)}>
-                <X size={14} />
-              </RowAction>
-            </div>
-          </li>
-        ))}
+        <Show when={sections().pinned.length > 0}>
+          <li class="TabSwitcher__section">Pinned</li>
+          {sections().pinned.map(renderRow)}
+          <Show when={sections().others.length > 0 || tabDrag.drag()}>
+            <li class="TabSwitcher__divider" role="separator" />
+          </Show>
+        </Show>
+        {sections().others.map(renderRow)}
         {filteredTabs().length === 0 && (
           <div class="TabSwitcher__empty">No tabs found</div>
         )}

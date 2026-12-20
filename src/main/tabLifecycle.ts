@@ -35,7 +35,8 @@ import type { TabManager } from './TabManager';
  *   (TabData.lastSeenAt is saved in the session).
  *
  * Never, whatever the memory (`blocker`):
- * - a tab on screen, waiting to come in front, or shared with an agent (its view is visible);
+ * - a tab on screen, waiting to come in front, kept awake (TabManager.setKeepAwake) or shared
+ *   with an agent (its view is visible); a pinned tab is never archived, but may freeze and sleep;
  * - a site in `tabExemptSites` (host, subdomains included);
  * - with its page loaded: one playing sound, or that did in the last `tabKeepAwakeAudioMinutes`
  *   (muted too); one granted the camera or microphone since its page loaded (noteMediaCapture);
@@ -92,6 +93,8 @@ export interface LifecycleCandidate {
   wc?: WebContents;
   /** When it was last on screen. */
   lastSeenAt: number;
+  /** Pinned (TabData.pinned): it may freeze and sleep, but is never archived. */
+  pinned?: boolean;
 }
 
 export interface TabLifecycleHost {
@@ -291,6 +294,7 @@ function linkedByOpener(wc: WebContents): boolean {
  * timeouts respect, not critical memory pressure or Put Other Tabs to Sleep (background activity).
  */
 async function blocker(c: LifecycleCandidate, purpose: Purpose, byTime: boolean, s: LifecycleSettings): Promise<string | null> {
+  if (purpose === 'archive' && c.pinned) return 'pinned';
   if (isExempt(c.url, s.exemptSites)) return 'exempt site';
   const { wc } = c;
   if (!wc) return null; // asleep: nothing runs

@@ -22,6 +22,8 @@ export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
 export type { AgentConnectInfo };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
+/** What main asks the open switcher to do: Ctrl+Tab's moves, and Cmd+D / Keep Awake on the selected row. */
+export type TabSwitcherAction = 'next' | 'prev' | 'select' | 'toggle-pin' | 'toggle-keep-awake';
 
 export interface ExtensionInfo {
   id: string;
@@ -73,8 +75,10 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => {
     ipcRenderer.on('update-tabs', (_event, tabs) => callback(tabs));
   },
-  onTabSwitcherAction: (callback: (action: 'next' | 'prev' | 'select') => void) => {
-    ipcRenderer.on('tab-switcher-action', (_event, action) => callback(action));
+  onTabSwitcherAction: (callback: (action: TabSwitcherAction) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, action: TabSwitcherAction) => callback(action);
+    ipcRenderer.on('tab-switcher-action', listener);
+    return () => { ipcRenderer.removeListener('tab-switcher-action', listener); };
   },
 
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
@@ -83,6 +87,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   closeCurrentTab: () => ipcRenderer.send('close-current-tab'),
   closeTab: (tabId: string) => ipcRenderer.send('close-tab', tabId),
   toggleTabMute: (tabId: string) => ipcRenderer.send('toggle-tab-mute', tabId),
+  setTabPinned: (tabId: string, pinned: boolean) => ipcRenderer.send('tab:set-pinned', tabId, pinned),
+  setTabKeepAwake: (tabId: string, on: boolean) => ipcRenderer.send('tab:set-keep-awake', tabId, on),
+  moveTab: (tabId: string, beforeId: string | null, pinned: boolean) => ipcRenderer.send('tab:move', tabId, beforeId, pinned),
   hideUi: () => ipcRenderer.send('hide-ui'),
   authSubmit: (username: string, password: string) => ipcRenderer.send('auth:submit', username, password),
 
@@ -205,7 +212,8 @@ declare global {
     browserAPI: {
       onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => void;
       onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => void;
-      onTabSwitcherAction?: (callback: (action: 'next' | 'prev' | 'select') => void) => void;
+      /** Keys main sends to the open switcher (Ctrl+Tab, Cmd+D). Returns the unsubscribe: the switcher mounts on every open. */
+      onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;
       openUrl: (url: string) => void;
       navigateActiveTab: (url: string) => void;
       switchTab: (tabId: string) => void;
@@ -213,6 +221,12 @@ declare global {
       /** Close any tab; closing the active one keeps the overlay open. */
       closeTab: (tabId: string) => void;
       toggleTabMute: (tabId: string) => void;
+      /** Pin a tab (first in Cmd+P, never archived, Cmd+W unloads it), or unpin it. */
+      setTabPinned: (tabId: string, pinned: boolean) => void;
+      /** Keep a tab awake (runs as if in front, never sleeps), or let it sleep again. */
+      setTabKeepAwake: (tabId: string, on: boolean) => void;
+      /** Move a tab before `beforeId` (null: last in its section), pinning or unpinning it on the way. */
+      moveTab: (tabId: string, beforeId: string | null, pinned: boolean) => void;
       hideUi: () => void;
       /** Sign In in the HTTP authentication prompt (UiMode 'auth'). */
       authSubmit: (username: string, password: string) => void;

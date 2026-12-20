@@ -4,7 +4,24 @@
 }
 
 .TabSwitcher__header {
-  @apply flex items-center p-4 gap-4 border-b border-white/10 shrink-0;
+  @apply relative flex items-center p-4 gap-4 border-b border-white/10 shrink-0;
+}
+
+/* A row dragged with no other pinned tab: drop it over the search box to pin it (tabDrag.ts) */
+.TabSwitcher__pin-target {
+  @apply absolute inset-1 flex items-center justify-center gap-2 rounded-xl border border-dashed border-white/25 bg-gray-900/95 text-sm text-gray-300;
+}
+
+/* An amber tint over the same opaque base, which hides the placeholder under it */
+.TabSwitcher__pin-target.--over {
+  @apply border-amber-300/70 text-amber-200;
+  background: linear-gradient(rgb(252 211 77 / 0.12), rgb(252 211 77 / 0.12)), rgb(17 24 39 / 0.95);
+}
+
+/* While a row is dragged, the pointer is the grabbing hand everywhere in the box */
+.TabSwitcher.--dragging,
+.TabSwitcher.--dragging * {
+  cursor: grabbing !important;
 }
 
 .TabSwitcher__icon {
@@ -31,6 +48,20 @@
 /* Only the keyboard's row is highlighted: the mouse clicks rows, it does not move the selection. */
 .TabSwitcher__item.--selected {
   @apply bg-white/10;
+}
+
+/* The row being dragged (tabDrag.ts): lifted above the others */
+.TabSwitcher__item.--dragging {
+  @apply bg-white/15 shadow-lg ring-1 ring-inset ring-white/20;
+}
+
+/* Cmd+P with nothing typed: pinned tabs above the others (TabManager.setPinned) */
+.TabSwitcher__section {
+  @apply px-3 pt-1 pb-1 text-[11px] font-medium uppercase tracking-wider text-gray-500 select-none;
+}
+
+.TabSwitcher__divider {
+  @apply h-px mx-3 my-2 bg-white/10;
 }
 
 .TabSwitcher__item-icon {
@@ -93,6 +124,11 @@
 
 .TabSwitcher__item-action.--muted {
   @apply text-red-400;
+}
+
+/* Pinned, or kept awake (TabManager.setKeepAwake) */
+.TabSwitcher__item-action.--on {
+  @apply text-amber-300;
 }
 
 .TabSwitcher__item-title {

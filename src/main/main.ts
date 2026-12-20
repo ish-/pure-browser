@@ -320,6 +320,9 @@ function setupMenu() {
         cmd('tab.close'),
         cmd('tab.reopenClosed'),
         { type: 'separator' },
+        cmd('tab.togglePin'),
+        cmd('tab.toggleKeepAwake'),
+        { type: 'separator' },
         cmd('agent.shareTab'),
         cmd('agent.stopAll'),
         { type: 'separator' },
@@ -495,6 +498,8 @@ function createWindow(initialState?: WindowState) {
     } else if (manager.getTabsCount() === 0) {
       manager.showHome();
     }
+    // Tabs kept awake load at once, behind the one shown.
+    manager.wakeKeptAwakeTabs();
   });
 
   if (isDev) {
@@ -554,15 +559,32 @@ ipcMain.on('close-current-tab', (event) => {
   if (win) windowManagers.get(win.id)?.closeCurrentTab();
 });
 
-// From the tab switcher: closing the active tab there keeps the switcher open.
+// From the tab switcher: closing the active tab there keeps the switcher open. A pinned tab
+// stays, unloaded at its pinned page.
 ipcMain.on('close-tab', (event, tabId) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) windowManagers.get(win.id)?.closeTab(String(tabId), true);
+  if (win) windowManagers.get(win.id)?.closeTabOrUnload(String(tabId), true);
 });
 
 ipcMain.on('toggle-tab-mute', (event, tabId) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.toggleTabMute(String(tabId));
+});
+
+// The tab switcher's pin and keep-awake buttons, and its drag and Alt+↑/↓ (TabManager.moveTab).
+ipcMain.on('tab:set-pinned', (event, tabId: unknown, pinned: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.setPinned(String(tabId), pinned === true);
+});
+
+ipcMain.on('tab:set-keep-awake', (event, tabId: unknown, on: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.setKeepAwake(String(tabId), on === true);
+});
+
+ipcMain.on('tab:move', (event, tabId: unknown, beforeId: unknown, pinned: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) windowManagers.get(win.id)?.moveTab(String(tabId), typeof beforeId === 'string' ? beforeId : null, pinned === true);
 });
 
 // Buttons of the title bar strip: the window's own webContents, or the auto-hiding strip's view.
@@ -962,7 +984,8 @@ ipcMain.on('tab:in-front', (event) => {
   let inFront = true;
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(event.sender.id)) {
-      inFront = manager.isActiveTabWebContents(event.sender);
+      // A tab kept awake runs as if in front: nothing of its page is held back.
+      inFront = manager.isActiveTabWebContents(event.sender) || manager.isKeptAwakeWebContents(event.sender);
       break;
     }
   }
