@@ -104,11 +104,26 @@ const ROLE_ACCELERATORS: Record<string, string | undefined> = {
   togglefullscreen: isMac ? 'Ctrl+Cmd+F' : 'F11',
 };
 
+/** What the menu calls the roles above, for "⌘C is Copy" in browser://settings → Keyboard Shortcuts. */
+const ROLE_LABELS: Record<string, string> = {
+  undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', pasteandmatchstyle: 'Paste and Match Style',
+  selectall: 'Select All', quit: 'Quit', hide: 'Hide', hideothers: 'Hide Others', minimize: 'Minimize',
+  close: 'Close Window', resetzoom: 'Actual Size', zoomin: 'Zoom In', zoomout: 'Zoom Out', togglefullscreen: 'Full Screen',
+};
+
 /**
  * Keys the overlays handle themselves (the overlay section of hotkeyGroups.ts): a menu
- * accelerator would get them first.
+ * accelerator would get them first. Alt+↑/↓ move the selected tab in the tab list.
  */
-const OVERLAY_KEYS = ['CmdOrCtrl+Enter', 'CmdOrCtrl+G', 'CmdOrCtrl+Shift+G', 'CmdOrCtrl+Alt+R', 'CmdOrCtrl+Alt+C', removeRowAccelerator(isMac)];
+const OVERLAY_KEYS = ['CmdOrCtrl+Enter', 'CmdOrCtrl+G', 'CmdOrCtrl+Shift+G', 'CmdOrCtrl+Alt+R', 'CmdOrCtrl+Alt+C', 'Alt+Up', 'Alt+Down', removeRowAccelerator(isMac)];
+
+/** Keys of the menu's roles and the overlays (normalized), and what has them; from the last menu built. */
+const reservedKeys = new Map<string, string>();
+
+/** What has these keys if no command may take them (src/main/keyBindings.ts): "Copy", "the overlays". */
+export function reservedKeyOwner(accelerator: string): string | undefined {
+  return reservedKeys.get(normalize(accelerator));
+}
 
 let host: ExtensionCommandsHost | null = null;
 let commands: Command[] = [];
@@ -252,10 +267,15 @@ function eachItem(items: MenuItemConstructorOptions[], fn: (item: MenuItemConstr
 /** Give each command its suggested keys unless `template` (the rest of the menu) or an earlier extension has them. */
 function assignShortcuts(template: MenuItemConstructorOptions[]) {
   const taken = new Map<string, string>();
-  for (const keys of OVERLAY_KEYS) taken.set(normalize(keys), OURS);
+  reservedKeys.clear();
+  for (const keys of OVERLAY_KEYS) {
+    taken.set(normalize(keys), OURS);
+    reservedKeys.set(normalize(keys), 'a key of the overlays (find bar, lists)');
+  }
   eachItem(template, (item) => {
     const keys = typeof item.accelerator === 'string' ? item.accelerator : item.role ? ROLE_ACCELERATORS[item.role.toLowerCase()] : undefined;
     if (keys) taken.set(normalize(keys), OURS);
+    if (keys && item.role) reservedKeys.set(normalize(keys), ROLE_LABELS[item.role.toLowerCase()] ?? item.role);
   });
   for (const command of commands) {
     command.accelerator = '';

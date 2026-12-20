@@ -13,6 +13,7 @@ import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
+import type { KeyBindingResult, KeyBindings } from '../shared/commands';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
@@ -177,6 +178,19 @@ contextBridge.exposeInMainWorld('browserAPI', {
   // Command palette: ids of src/shared/commands.ts
   runCommand: (id: string) => ipcRenderer.send('commands:run', id),
 
+  // The user's hotkeys (src/main/keyBindings.ts)
+  keyBindingsGet: (): Promise<KeyBindings> => ipcRenderer.invoke('keybindings:get'),
+  keyBindingSet: (id: string, accelerator: string | null): Promise<KeyBindingResult> =>
+    ipcRenderer.invoke('keybindings:set', id, accelerator),
+  keyBindingReset: (id?: string): Promise<KeyBindingResult> => ipcRenderer.invoke('keybindings:reset', id),
+  keyBindingRecord: (): Promise<string | null> => ipcRenderer.invoke('keybindings:record'),
+  keyBindingRecordCancel: () => ipcRenderer.send('keybindings:record-cancel'),
+  onKeyBindingsChanged: (callback: (bindings: KeyBindings) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, bindings: KeyBindings) => callback(bindings);
+    ipcRenderer.on('keybindings:changed', listener);
+    return () => { ipcRenderer.removeListener('keybindings:changed', listener); };
+  },
+
   // Go to Heading (the engine runs in the active tab, see pageOutline.ts)
   outlineList: (): Promise<OutlineResult> => ipcRenderer.invoke('outline:list'),
   outlinePreview: (index: number) => ipcRenderer.send('outline:preview', index),
@@ -304,6 +318,17 @@ declare global {
       // Command palette
       /** Close the overlay and run a command of src/shared/commands.ts. */
       runCommand: (id: string) => void;
+      // Hotkeys (browser://settings → Keyboard Shortcuts)
+      /** The commands whose keys differ from the defaults: accelerator, or null for none. */
+      keyBindingsGet?: () => Promise<KeyBindings>;
+      /** Give a command these keys (taken from the command that has them), or none (null). */
+      keyBindingSet?: (id: string, accelerator: string | null) => Promise<KeyBindingResult>;
+      /** Put back a command's default keys; without an id, every command's. */
+      keyBindingReset?: (id?: string) => Promise<KeyBindingResult>;
+      /** The next keys pressed in this page, which neither the page nor the menu gets; null on Escape. */
+      keyBindingRecord?: () => Promise<string | null>;
+      keyBindingRecordCancel?: () => void;
+      onKeyBindingsChanged?: (callback: (bindings: KeyBindings) => void) => () => void;
       // Go to Heading
       /** Start a session in the active tab and list its headings. */
       outlineList: () => Promise<OutlineResult>;

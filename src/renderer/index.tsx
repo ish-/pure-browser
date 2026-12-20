@@ -1,6 +1,10 @@
 import { render } from 'solid-js/web';
 import { App } from './App';
+import { startKeyBindings } from './keyBindings';
 import './index.css';
+
+// The user's hotkeys, for every page that shows them
+startKeyBindings();
 
 const root = document.getElementById('root');
 

@@ -195,19 +195,6 @@
   @apply opacity-40 cursor-default pointer-events-none;
 }
 
-/* ─── Shortcut table ─── */
-.Settings__shortcut-grid {
-  @apply grid grid-cols-[1fr_auto] gap-x-8 gap-y-2;
-}
-
-.Settings__shortcut-action {
-  @apply text-sm text-gray-700;
-}
-
-.Settings__shortcut-keys {
-  @apply text-sm text-gray-400 font-mono text-right;
-}
-
 /* ─── About block ─── */
 .Settings__about {
   @apply flex flex-col gap-2;

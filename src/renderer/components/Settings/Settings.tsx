@@ -23,9 +23,10 @@ import {
   PanelTop,
 } from 'lucide-solid';
 import type { SitePermissionEntry } from '../../../preload/preload-ui';
-import { commandAccelerator } from '@/shared/commands';
+import { accelerator as commandKeys } from '@/renderer/keyBindings';
 import { TITLE_BAR_BUTTONS, TitleBarButtonId } from '@/shared/titleBarButtons';
-import { formatAccelerator } from '@/renderer/components/Hotkeys/hotkeyGroups';
+import { commandKeysText, formatAccelerator } from '@/renderer/components/Hotkeys/hotkeyGroups';
+import { KeyBindings } from '@/renderer/components/KeyBindings/KeyBindings';
 import './Settings.css';
 
 /* ────────────────────────────────────────────────────── */
@@ -212,32 +213,6 @@ const SEARCH_ENGINES: { value: string; label: string; url: string }[] = [
 ];
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
-const mod = isMac ? '⌘' : 'Ctrl';
-
-const SHORTCUTS: { action: string; keys: string }[] = [
-  { action: 'New tab', keys: `${mod} T` },
-  { action: 'Close tab', keys: `${mod} W` },
-  { action: 'Reopen closed tab', keys: `${mod} ⇧ T` },
-  { action: 'Address bar / Search', keys: `${mod} L` },
-  { action: 'Switch tab', keys: `${mod} P` },
-  { action: 'Search tabs', keys: `${mod} E` },
-  { action: 'Next tab', keys: 'Ctrl Tab' },
-  { action: 'Previous tab', keys: 'Ctrl ⇧ Tab' },
-  { action: 'Back', keys: `${mod} [` },
-  { action: 'Forward', keys: `${mod} ]` },
-  { action: 'Reload', keys: `${mod} R` },
-  { action: 'Force reload', keys: `${mod} ⇧ R` },
-  { action: 'History', keys: `${mod} Y` },
-  { action: 'Settings', keys: `${mod} ,` },
-  { action: 'Zoom in', keys: `${mod} +` },
-  { action: 'Zoom out', keys: `${mod} −` },
-  { action: 'Reset zoom', keys: `${mod} 0` },
-  { action: 'Toggle full screen', keys: isMac ? 'Ctrl ⌘ F' : 'F11' },
-  { action: 'Show / hide the title bar', keys: `${mod} ⇧ B` },
-  { action: 'New window', keys: `${mod} N` },
-  ...(isMac ? [] : [{ action: 'Close window', keys: 'Ctrl ⇧ W' }]),
-  { action: 'Developer tools', keys: `${mod} ⌥ I` },
-];
 
 /** The title bar's icons (src/main/titleBarPage.ts) as lucide components, for its list of buttons. */
 const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class?: string }>> = {
@@ -495,7 +470,7 @@ export function Settings() {
         </div>
       </Row>
 
-      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${mod} ⇧ B or the pin at the right end of the title bar`}>
+      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${commandKeysText('view.windowControls') ? `${commandKeysText('view.windowControls')} or ` : ''}the pin at the right end of the title bar`}>
         <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
       </Row>
 
@@ -637,7 +612,7 @@ export function Settings() {
         <div class="Settings__tb-list">
           <For each={TITLE_BAR_BUTTONS}>
             {(b) => {
-              const accelerator = () => (b.command ? commandAccelerator(b.command, isMac) : undefined);
+              const accelerator = () => (b.command ? commandKeys(b.command) : undefined);
               return (
                 <label class="Settings__tb-item">
                   <input
@@ -1010,7 +985,7 @@ export function Settings() {
       <h4 class="Settings__subsection-title">Archive</h4>
       <Row
         label="Archive tabs not opened for"
-        desc="An archived tab is closed with its history; ⌘P finds it below the open tabs and opens it where you left it"
+        desc={`An archived tab is closed with its history; ${commandKeysText('tab.switch') ?? 'the tab search'} finds it below the open tabs and opens it where you left it`}
       >
         <NumberSelect key="tabArchiveAfterHours" options={ARCHIVE_OPTIONS} custom={h => `${h} hours`} />
       </Row>
@@ -1086,16 +1061,7 @@ export function Settings() {
     <div class="Settings__section">
       <h3 class="Settings__section-title">Keyboard Shortcuts</h3>
 
-      <div class="Settings__shortcut-grid mt-2">
-        <For each={SHORTCUTS}>
-          {s => (
-            <>
-              <span class="Settings__shortcut-action">{s.action}</span>
-              <span class="Settings__shortcut-keys">{s.keys}</span>
-            </>
-          )}
-        </For>
-      </div>
+      <KeyBindings />
     </div>
   );
 

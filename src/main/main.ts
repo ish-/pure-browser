@@ -18,7 +18,8 @@ import {
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
-import { isCommandId } from '../shared/commands';
+import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
+import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
 import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
@@ -459,6 +460,21 @@ function setupMenu() {
     }
   ];
 
+  // Only a menu item binds keys: palette-only commands the user gave keys to (keyBindings.ts) go here.
+  const labels = new Set<string>();
+  const collect = (items: MenuItemConstructorOptions[]) => items.forEach((item) => {
+    if (item.label) labels.add(item.label);
+    if (Array.isArray(item.submenu)) collect(item.submenu);
+  });
+  collect(template);
+  const unlisted = (Object.keys(COMMANDS) as CommandId[]).filter(
+    (id) => commandAccelerator(id, process.platform === 'darwin') && !labels.has(commandSpec(id).title),
+  );
+  const viewMenu = template.find((m) => m.label === 'View');
+  if (unlisted.length > 0 && Array.isArray(viewMenu?.submenu)) {
+    viewMenu.submenu.push({ type: 'separator' }, { label: 'More Commands', submenu: unlisted.map((id) => cmd(id)) });
+  }
+
   // Extension shortcuts (chrome.commands) get the keys the menus above leave free; see extensionCommands.ts.
   const windowMenu = template.findIndex((m) => m.label === 'Window');
   template.splice(windowMenu < 0 ? template.length : windowMenu, 0, extensionCommandsMenu(template, [cmd('view.extensionsPage')]));
@@ -658,6 +674,24 @@ ipcMain.on('commands:run', (event, id: unknown) => {
   windowManagers.get(win.id)?.hideUi();
   runCommand(id, win);
 });
+
+// The user's hotkeys (keyBindings.ts), set in browser://settings → Keyboard Shortcuts
+ipcMain.handle('keybindings:get', () => keyBindings());
+ipcMain.handle('keybindings:set', (_event, id: unknown, accelerator: unknown) => setKeyBinding(id, accelerator));
+ipcMain.handle('keybindings:reset', (_event, id: unknown) => resetKeyBinding(id));
+ipcMain.handle('keybindings:record', (event) => recordKeys(event.sender));
+ipcMain.on('keybindings:record-cancel', (event) => cancelRecording(event.sender));
+
+/** A hotkey changed: the menu binds it, and every page that shows hotkeys shows it. */
+function keyBindingsChanged() {
+  setupMenu();
+  const bindings = keyBindings();
+  for (const manager of windowManagers.values()) {
+    manager.sendToUi('keybindings:changed', bindings);
+    manager.sendToInternalPages('keybindings:changed', bindings);
+  }
+  refreshTitleBars();
+}
 
 // Find-in-page IPC Handlers
 ipcMain.handle('find:query', (event, query: string, opts: FindOptions) => {
@@ -1092,6 +1126,8 @@ app.whenReady().then(async () => {
     createWindow: () => createWindow(),
     toggleSetting,
   });
+  // Before the first menu: its accelerators are the user's hotkeys
+  loadKeyBindings(keyBindingsChanged);
   setupMenu();
   syncWebRequestHandlers();
   // Save paths and the list on browser://downloads, see downloads.ts

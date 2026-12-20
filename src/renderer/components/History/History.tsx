@@ -1,6 +1,7 @@
 import { createSignal, onMount, createMemo, For, Show } from 'solid-js';
 import { Search, Trash2, Clock, Globe } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
+import { commandKeysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import './History.css';
 
 interface HistoryEntry {
@@ -293,7 +294,7 @@ export function History() {
       {/* Footer */}
       <div class="History__footer">
         <span>{displayEntries().length} entries</span>
-        <span>⌘Y to toggle • Esc to close</span>
+        <span>{commandKeysText('view.history') ? `${commandKeysText('view.history')} to toggle • ` : ''}Esc to close</span>
       </div>
     </div>
   );

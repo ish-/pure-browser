@@ -4,8 +4,10 @@
  * - the command palette (`>` in the Cmd+P box, or Cmd+Shift+P);
  * - the shortcut cheat sheet on browser://home (src/renderer/components/Hotkeys/hotkeyGroups.ts).
  *
- * Pure data, imported by the main process and the renderer alike. What each command
- * does is in src/main/commands.ts.
+ * Imported by the main process and the renderer alike. What each command does is in
+ * src/main/commands.ts. The user can rebind every command in browser://settings → Keyboard
+ * Shortcuts: each process installs those bindings with setKeyBindings (src/main/keyBindings.ts,
+ * src/renderer/keyBindings.ts), and commandAccelerator answers with them.
  */
 
 /** Electron accelerator syntax. An object when macOS and other platforms differ. */
@@ -106,11 +108,76 @@ export function isCommandId(value: unknown): value is CommandId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(COMMANDS, value);
 }
 
-/** The accelerator on this platform, if the command has one. */
-export function commandAccelerator(id: CommandId, isMac: boolean): string | undefined {
+/** The accelerator the table gives the command on this platform, if any. */
+export function defaultAccelerator(id: CommandId, isMac: boolean): string | undefined {
   const acc = SPECS[id].accelerator;
   if (acc === undefined || typeof acc === 'string') return acc;
   return isMac ? acc.mac : acc.other;
+}
+
+/* ────── The user's bindings ────── */
+
+/** Per command that differs from its default: its accelerator, or null for none. */
+export type KeyBindings = Partial<Record<CommandId, string | null>>;
+
+/** What setting a binding did (src/main/keyBindings.ts). */
+export type KeyBindingResult =
+  | { ok: true; /** The command that had these keys and now has none. */ tookFrom?: CommandId }
+  | { ok: false; error: 'modifier' | 'invalid' }
+  | { ok: false; error: 'reserved'; /** What has the keys: "Copy", "the find bar". */ owner: string };
+
+let bindings: KeyBindings = {};
+
+/** Install the user's bindings in this process. */
+export function setKeyBindings(next: KeyBindings) {
+  bindings = { ...next };
+}
+
+/** The accelerator on this platform with the user's bindings, if the command has one. */
+export function commandAccelerator(id: CommandId, isMac: boolean): string | undefined {
+  if (Object.prototype.hasOwnProperty.call(bindings, id)) return bindings[id] ?? undefined;
+  return defaultAccelerator(id, isMac);
+}
+
+type Modifier = 'cmd' | 'ctrl' | 'alt' | 'shift';
+
+/** An accelerator's modifiers and key on this platform: "CmdOrCtrl+Shift+t" → cmd, shift and "T". */
+export function parseAccelerator(accelerator: string, isMac: boolean): { mods: Set<Modifier>; key: string } {
+  const parts = accelerator.split('+');
+  // "Cmd++" ends in an empty part: the key is "+"
+  const last = parts.pop() ?? '';
+  const key = last === '' ? 'Plus' : last.length === 1 ? last.toUpperCase() : last;
+  const mods = new Set<Modifier>();
+  for (const part of parts.filter(Boolean)) {
+    const m = part.toLowerCase();
+    if (m === 'cmdorctrl' || m === 'commandorcontrol') mods.add(isMac ? 'cmd' : 'ctrl');
+    else if (m === 'cmd' || m === 'command' || m === 'super' || m === 'meta') mods.add('cmd');
+    else if (m === 'ctrl' || m === 'control') mods.add('ctrl');
+    else if (m === 'alt' || m === 'option') mods.add('alt');
+    else if (m === 'shift') mods.add('shift');
+  }
+  return { mods, key };
+}
+
+/** One spelling per key combination, to compare accelerators: "alt+cmd+T". */
+export function normalizeAccelerator(accelerator: string, isMac: boolean): string {
+  const { mods, key } = parseAccelerator(accelerator, isMac);
+  return [...[...mods].sort(), key].join('+');
+}
+
+/** Keys the recorder in src/main/keyBindings.ts produces, as Electron spells them. */
+const BINDABLE_KEY = /^([A-Z0-9]|F([1-9]|1\d|2[0-4])|[-=[\];',./\\`]|Plus|Space|Tab|Enter|Backspace|Delete|Insert|Escape|Up|Down|Left|Right|Home|End|PageUp|PageDown)$/;
+
+/**
+ * Whether the keys may be a command's: a key Electron knows, with ⌘, Ctrl or Alt (plain keys and
+ * Shift+key are for typing), or an F key, or Shift+Escape (Task Manager's default).
+ * Elsewhere than macOS the Windows / Super key is not offered.
+ */
+export function checkBindable(accelerator: string, isMac: boolean): 'ok' | 'modifier' | 'invalid' {
+  const { mods, key } = parseAccelerator(accelerator, isMac);
+  if (!BINDABLE_KEY.test(key) || (!isMac && mods.has('cmd'))) return 'invalid';
+  if (mods.has('cmd') || mods.has('ctrl') || mods.has('alt') || /^F\d+$/.test(key)) return 'ok';
+  return key === 'Escape' && mods.has('shift') ? 'ok' : 'modifier';
 }
 
 /** Commands shown in the palette on this platform, in table order. */

@@ -1,5 +1,5 @@
 import { BrowserWindow, WebContents } from 'electron';
-import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
+import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, titleBarTips } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
 import { hasPageBorder, pageBorderColor, setPageBorderColor } from './pageBorder';
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
@@ -193,13 +193,15 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const wc = ready.get(win);
   if (!wc || wc.isDestroyed()) return;
   const maximized = win.isMaximized();
+  // Tooltips carry the hotkeys, which the user may have rebound since the strip loaded (keyBindings.ts).
+  const tips = titleBarTips();
   const framed = hasPageBorder();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, hidden: hiddenButtons, framed })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, hidden: hiddenButtons, tips, framed })})`)
     .catch(() => {});
 }
 
-/** The page border changed: every strip follows. */
+/** The hotkeys or the page border changed: every strip follows. */
 export function refreshTitleBars() {
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }

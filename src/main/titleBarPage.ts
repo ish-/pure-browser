@@ -38,8 +38,8 @@ const IS_MAC = process.platform === 'darwin';
 // Accelerators name ⌘ as CmdOrCtrl, or as Cmd where macOS and the others differ (view.downloads).
 const MAC_MODIFIERS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['CmdOrCtrl', '⌘'], ['Cmd', '⌘']];
 
-/** A command's hotkey for a tooltip: ⇧⌘E on macOS, Ctrl+Shift+E elsewhere. */
-function shortcut(id: CommandId): string {
+/** A command's hotkey for a tooltip: ⇧⌘E on macOS, Ctrl+Shift+E elsewhere; '' for none. */
+export function shortcut(id: CommandId): string {
   const accelerator = commandAccelerator(id, IS_MAC) ?? '';
   if (!IS_MAC) return accelerator.replace('CmdOrCtrl', 'Ctrl');
   const parts = accelerator.split('+');
@@ -146,7 +146,8 @@ function tooltip(spec: TitleBarButtonSpec, on: boolean): string {
 
 /**
  * The strip's texts that name hotkeys: per button of TITLE_BAR_BUTTONS its tooltip, and the one
- * for its state 'on' if it has one; the URL's and the agent badge's.
+ * for its state 'on' if it has one; the URL's and the agent badge's. Built again for every
+ * update(): the user may rebind the keys (keyBindings.ts).
  */
 export function titleBarTips() {
   const share = shortcut('agent.shareTab');
@@ -286,9 +287,9 @@ const HTML = `<!DOCTYPE html>
 </div>
 <script>
   const FRAMES = '${SPINNER_FRAMES}';
-  /** Texts that name hotkeys (titleBarTips). */
-  const HINTS = ${JSON.stringify(titleBarTips())};
-  const TIPS = HINTS.buttons;
+  /** Texts that name hotkeys (titleBarTips); update() brings them again after the user rebinds a key. */
+  let HINTS = ${JSON.stringify(titleBarTips())};
+  let TIPS = HINTS.buttons;
   /** browserAction APIs take a session partition; '_self' is this page's own (default) session. */
   const PARTITION = '_self';
   const $ = (id) => document.getElementById(id);
@@ -402,6 +403,11 @@ const HTML = `<!DOCTYPE html>
 
   window.update = (next) => {
     info = next;
+    if (info.tips) {
+      HINTS = info.tips;
+      TIPS = HINTS.buttons;
+      showTips();
+    }
     const hidden = info.hidden || [];
     for (const id in TIPS) $(id).hidden = hidden.includes(id);
     showAgent(info.agent);

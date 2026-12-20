@@ -1,10 +1,12 @@
-import { CommandId, commandAccelerator, removeRowAccelerator } from '@/shared/commands';
+import { CommandId, removeRowAccelerator } from '@/shared/commands';
+import { accelerator } from '@/renderer/keyBindings';
 
 /**
  * The shortcut cheat sheet shown on browser://home.
  *
  * Menu hotkeys come from the command registry (src/shared/commands.ts) through
- * `keysOf`. Keep in sync by hand only:
+ * `keysOf`, with the user's bindings: call hotkeyGroups() where the list follows them. Keep in
+ * sync by hand only:
  * - the keydown handlers of the overlays (FindBar, Omnibar, TabSwitcher, QuickOpen, Extensions);
  * - Electron's default accelerators for the menu roles we use (zoom, full screen).
  *
@@ -14,9 +16,18 @@ import { CommandId, commandAccelerator, removeRowAccelerator } from '@/shared/co
 
 export const isMac = navigator.platform.startsWith('Mac');
 
-/** The hotkeys of registry commands on this platform. */
+/** The hotkeys of registry commands on this platform, with the user's bindings. Reactive. */
 const keysOf = (...ids: CommandId[]): string[] =>
-  ids.map((id) => commandAccelerator(id, isMac)).filter((k): k is string => k !== undefined);
+  ids.map((id) => accelerator(id)).filter((k): k is string => k !== undefined);
+
+/** Keys as one piece of text: "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere. */
+export const keysText = (accelerator: string) => formatAccelerator(accelerator).join(isMac ? '' : '+');
+
+/** A command's keys as text, with the user's bindings; undefined for none. Reactive. */
+export function commandKeysText(id: CommandId): string | undefined {
+  const acc = accelerator(id);
+  return acc ? keysText(acc) : undefined;
+}
 
 export interface Hotkey {
   /** Accelerators that do the same thing (or a pair such as back / forward). */
@@ -31,7 +42,8 @@ export interface HotkeyGroup {
   items: Hotkey[];
 }
 
-export const HOTKEY_GROUPS: HotkeyGroup[] = [
+/** The cheat sheet. Reactive: it follows the user's bindings. */
+export const hotkeyGroups = (): HotkeyGroup[] => [
   {
     title: 'Go',
     items: [
@@ -84,7 +96,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
     ],
   },
   {
-    title: `In the ${isMac ? '⌘P' : 'Ctrl+P'} box, start with`,
+    title: commandKeysText('tab.switch') ? `In the ${commandKeysText('tab.switch')} box, start with` : 'In the tab search box, start with',
     items: [
       { keys: ['>'], label: 'Commands' },
       { keys: ['@'], label: 'Headings in this page' },
@@ -120,11 +132,11 @@ const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Cmd'];
 
 const MAC_SYMBOLS: Record<string, string> = {
   Cmd: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧',
-  Enter: '⏎', Backspace: '⌫', Escape: 'Esc', Up: '↑', Down: '↓', Plus: '+', '-': '−',
+  Enter: '⏎', Backspace: '⌫', Delete: '⌦', Escape: 'Esc', Up: '↑', Down: '↓', Left: '←', Right: '→', Plus: '+', '-': '−',
 };
 
 const OTHER_SYMBOLS: Record<string, string> = {
-  Escape: 'Esc', Up: '↑', Down: '↓', Plus: '+', '-': '−',
+  Escape: 'Esc', Up: '↑', Down: '↓', Left: '←', Right: '→', Plus: '+', '-': '−',
 };
 
 /** 'CmdOrCtrl+Shift+E' → ['⇧', '⌘', 'E'] on macOS, ['Ctrl', 'Shift', 'E'] elsewhere. */

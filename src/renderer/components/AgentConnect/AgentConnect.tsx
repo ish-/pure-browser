@@ -1,9 +1,8 @@
 import { Component, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { Bot, Check, Copy } from 'lucide-solid';
 import type { AgentConnectInfo } from '../../../preload/preload-ui';
-import { commandAccelerator } from '../../../shared/commands';
+import { accelerator } from '@/renderer/keyBindings';
 import { Keys } from '../Hotkeys/Hotkeys';
-import { isMac } from '../Hotkeys/hotkeyGroups';
 import './AgentConnect.css';
 
 /*
@@ -18,7 +17,7 @@ export const AgentConnect: Component = () => {
   // Undefined until the first answer: nothing is drawn that might change a moment later
   const [info, setInfo] = createSignal<AgentConnectInfo>();
   const [copied, setCopied] = createSignal(false);
-  const shareKey = commandAccelerator('agent.shareTab', isMac);
+  const shareKey = () => accelerator('agent.shareTab');
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function load() {
@@ -75,7 +74,7 @@ export const AgentConnect: Component = () => {
                 </button>
               </div>
               <p class="AgentConnect__note">
-                <Show when={shareKey}>{(key) => <Keys accelerator={key()} />}</Show>
+                <Show when={shareKey()}>{(key) => <Keys accelerator={key()} />}</Show>
                 <span>
                   shares the tab in front with the site it is on, or stops sharing it. An agent asks before it opens a
                   tab or goes to another site.

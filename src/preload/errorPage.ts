@@ -208,7 +208,8 @@ function render(info: LoadErrorInfo): void {
       details.hidden = !details.hidden;
       toggle.textContent = details.hidden ? 'Advanced' : 'Hide advanced';
     });
-    actions.appendChild(el('span', { class: 'keys' }, `${KEY}[ to go back`));
+    const back = info.keys ? info.keys.back : `${KEY}[`;
+    if (back) actions.appendChild(el('span', { class: 'keys' }, `${back} to go back`));
     column.append(actions, details);
     toggle.focus();
     return;
@@ -219,7 +220,8 @@ function render(info: LoadErrorInfo): void {
   if (copy.hint) column.append(el('p', {}, copy.hint));
   column.append(el('div', { class: 'code' }, info.name));
   const reload = button('Reload', () => ipcRenderer.send('load-error:retry'), 'primary');
-  actions.appendChild(el('span', { class: 'keys' }, `${KEY}R`));
+  const reloadKeys = info.keys ? info.keys.reload : `${KEY}R`;
+  if (reloadKeys) actions.appendChild(el('span', { class: 'keys' }, reloadKeys));
   column.append(actions);
   reload.focus();
 }

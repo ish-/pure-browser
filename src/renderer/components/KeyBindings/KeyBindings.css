@@ -1,0 +1,97 @@
+.KeyBindings {
+  @apply flex flex-col;
+}
+
+.KeyBindings__hint {
+  @apply text-xs text-gray-400 mb-3;
+}
+
+.KeyBindings__toolbar {
+  @apply flex items-center gap-3 mb-2;
+}
+
+.KeyBindings__search {
+  @apply flex flex-1 items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-1.5
+         focus-within:ring-2 focus-within:ring-blue-200 focus-within:border-blue-300 transition-all;
+}
+
+.KeyBindings__search-icon {
+  @apply text-gray-400 shrink-0;
+}
+
+.KeyBindings__search-input {
+  @apply flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-700 placeholder-gray-400;
+}
+
+.KeyBindings__group-title {
+  @apply text-sm font-semibold text-gray-700 mt-5 mb-1;
+}
+
+.KeyBindings__item {
+  @apply border-b border-gray-100 last:border-b-0;
+}
+
+.KeyBindings__row {
+  @apply flex items-center gap-2 py-1.5;
+}
+
+.KeyBindings__title {
+  @apply text-sm text-gray-800 truncate;
+}
+
+/* Shown while the keys differ from the default */
+.KeyBindings__default {
+  @apply text-xs text-gray-400 whitespace-nowrap;
+}
+
+.KeyBindings__actions {
+  @apply flex flex-1 justify-end gap-0.5;
+}
+
+.KeyBindings__icon {
+  @apply flex items-center justify-center w-6 h-6 rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 cursor-pointer;
+}
+
+/* Remove: shown on the row's hover or keyboard focus, as the buttons of the overlay lists */
+.KeyBindings__icon.--on-hover {
+  @apply opacity-0;
+}
+
+.KeyBindings__row:hover .KeyBindings__icon.--on-hover,
+.KeyBindings__icon.--on-hover:focus-visible {
+  @apply opacity-100;
+}
+
+/* The keys: a button that records new ones */
+.KeyBindings__keys {
+  @apply flex items-center justify-end min-w-[112px] h-7 px-2 rounded-lg text-xs text-gray-500 border border-transparent
+         hover:border-gray-200 hover:bg-gray-50 cursor-pointer transition-colors;
+}
+
+.KeyBindings__keys.--none {
+  @apply text-gray-400;
+}
+
+.KeyBindings__keys.--recording {
+  @apply border-blue-300 bg-blue-50 text-blue-600 ring-2 ring-blue-100;
+}
+
+.KeyBindings__keycaps {
+  @apply flex gap-0.5;
+}
+
+.KeyBindings__key {
+  @apply min-w-[20px] px-1 text-center text-[11px] leading-5 font-sans text-gray-600 bg-gray-100 rounded border-b border-gray-200;
+}
+
+.KeyBindings__note {
+  @apply text-xs text-amber-600 pb-2 -mt-0.5;
+}
+
+.KeyBindings__note.--error {
+  @apply text-red-600;
+}
+
+.KeyBindings__empty {
+  @apply py-6 text-center text-sm text-gray-400;
+}

@@ -1,5 +1,5 @@
 import { Component, For, Show } from 'solid-js';
-import { HOTKEY_GROUPS, formatAccelerator } from './hotkeyGroups';
+import { hotkeyGroups, formatAccelerator } from './hotkeyGroups';
 import './Hotkeys.css';
 
 /** One key combination as keycaps; also used outside the cheat sheet (AgentConnect). */
@@ -14,7 +14,7 @@ export const Keys: Component<{ accelerator: string }> = (props) => (
 /** Cheat sheet of every shortcut, grouped. The list itself lives in hotkeyGroups.ts. */
 export const Hotkeys: Component = () => (
   <div class="Hotkeys">
-    <For each={HOTKEY_GROUPS}>
+    <For each={hotkeyGroups()}>
       {(group) => (
         <section class="Hotkeys__group">
           <h2 class="Hotkeys__title">{group.title}</h2>

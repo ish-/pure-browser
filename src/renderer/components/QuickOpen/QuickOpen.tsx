@@ -1,7 +1,8 @@
 import { createSignal, createMemo, createEffect, on, onMount, onCleanup, For, Show, Switch, Match, JSX } from 'solid-js';
 import { ChevronRight, Clock, Hash, Puzzle } from 'lucide-solid';
 import type { HistoryEntry, OutlineResult } from '@/preload/preload-ui';
-import { CommandId, commandSpec, commandAccelerator, paletteCommands } from '@/shared/commands';
+import { CommandId, commandSpec, paletteCommands } from '@/shared/commands';
+import { accelerator as commandKeys } from '@/renderer/keyBindings';
 import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { PARTITION, runExtensionAction } from '@/renderer/components/Extensions/extensionActions';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
@@ -204,7 +205,7 @@ function CommandList(props: { filter: string; anchor: () => { x: number; y: numb
       return {
         key: id,
         label: `${spec.category}: ${spec.title}`,
-        accelerator: commandAccelerator(id, isMac),
+        accelerator: commandKeys(id),
         setting: spec.setting,
         run: () => window.browserAPI.runCommand(id),
       };
@@ -420,7 +421,7 @@ const HELP: Array<{ prefix: string; label: string; command?: CommandId }> = [
 function HelpList(props: { setQuery: (query: string) => void }) {
   const [selected, setSelected] = createSignal(0);
   const items = HELP.map((h): QuickItem => {
-    const accelerator = h.command && commandAccelerator(h.command, isMac);
+    const accelerator = h.command && commandKeys(h.command);
     return {
       key: h.prefix || 'tabs',
       label: h.label,

@@ -1,4 +1,5 @@
 import { ipcMain, net, Session, WebContents } from 'electron';
+import { shortcut } from './titleBarPage';
 
 /**
  * Pages that failed to load, and certificate errors the user may step over.
@@ -27,6 +28,8 @@ export interface LoadErrorInfo {
   name: string;
   /** Set when the page failed on a certificate the user may accept anyway. */
   certificate?: CertificateErrorInfo;
+  /** The hotkeys of Back and Reload, as the user bound them ('' for none), for the page's hints. */
+  keys?: { back: string; reload: string };
 }
 
 export interface CertificateErrorInfo {
@@ -179,7 +182,8 @@ export function setupLoadErrors(): void {
   // Asked by preload-tab in every chrome-error:// document. Null when main knows of no error.
   ipcMain.handle('load-error:get', (event): LoadErrorInfo | null | Promise<LoadErrorInfo | null> => {
     const wc = event.sender;
-    const whenComplete = (i: LoadErrorInfo) => complete.get(i) ?? Promise.resolve(i);
+    const withKeys = (i: LoadErrorInfo): LoadErrorInfo => ({ ...i, keys: { back: shortcut('nav.back'), reload: shortcut('page.reload') } });
+    const whenComplete = (i: LoadErrorInfo) => (complete.get(i) ?? Promise.resolve(i)).then(withKeys);
     const info = errors.get(wc);
     if (info) return whenComplete(info);
     return new Promise((resolve) => {
