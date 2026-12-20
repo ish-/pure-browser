@@ -231,6 +231,8 @@ Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated 
 | First run without `extension-installs.json` (4 extensions) | ✅ record written, nothing sent (waited past the 15 s limit) |
 | Bitwarden 2026.11.1 as a new install (left out of the record) | ✅ its install handler ran: welcome page opened, `inlineMenuVisibility` = 2 (on field focus), inline menu on the email field of a login form ("Unlock your account to view autofill suggestions", vault locked). Before: the setting absent (= off), no menu on any field |
 | Other workers with the replaced event (uBOL, Dark Reader, Raindrop, Bitwarden) | ✅ all running, no new errors; `browser.runtime.onInstalled === chrome.runtime.onInstalled` |
+| Web Scrobbler 3.24.0 on a YouTube video (2026-12-20, no Last.fm account) | ✅ its `<all_urls>` content script ran, the YouTube connector loaded (`import()` of a web-accessible file), track and album found through Last.fm from the worker |
+| `chrome.permissions` with Web Scrobbler (only `optional_host_permissions`: `http://*/`, `https://*/`) | ❌ `contains` → `false`, so its options page says it was not granted access to all sites; the page's "Click here" (`request`) → `true` at once, no prompt, and the notice goes until restart. Chromium got nothing: `scripting.executeScript` into a tab still fails with "Cannot access contents of the page" |
 
 Not tested: Bitwarden with an unlocked vault (its inline menu was seen only locked, where the password
 field shows none: the background asks the page to add the menu and the page's own script does not
@@ -341,8 +343,12 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 - `chrome.sidePanel` does not exist (neither the library nor Electron has it): Raindrop's ⌘. ("Open
   sidebar") reaches the extension but cannot open anything.
-- `chrome.permissions.request`: the `requestPermissions` hook is not implemented
-  *(unverified what the library returns then)*.
+- `chrome.permissions` is the library's (`PermissionsAPI`), kept in memory: it starts from the
+  manifest's `permissions` and `host_permissions` and leaves out the optional ones, so `contains` is
+  `false` for an optional host. With no `requestPermissions` hook, `request` grants anything at once
+  without a prompt, until the extension is loaded again (a restart, off/on, an update); `remove` does
+  nothing. None of it reaches Chromium, which grants no optional host: `scripting.executeScript`
+  stays refused. Extensions that read `contains` show a "not granted" notice (Web Scrobbler).
 - Unknown-permission warnings at load (e.g. `fontSettings`, `contextMenus` for Dark Reader) are
   harmless.
 - In dev mode internal pages are `http://localhost:5173`, so `<all_urls>` content scripts also run
@@ -399,7 +405,8 @@ Extension IDs used above: Dark Reader `eimadpbcbfnmbkopoojfekhnkhdbieeh`, uBlock
 ## 7. Next steps
 
 1. Ad blocking: wait for electron#55729 / #55700, or decide on a built-in blocker (§4).
-2. Implement `requestPermissions` with a dialog, like the install confirmation.
+2. Implement `requestPermissions` with a dialog, like the install confirmation, keep what was granted
+   across restarts and give it back to the library's map on load (see Smaller gaps).
 3. A way to change extension shortcuts (Chrome's chrome://extensions/shortcuts), and list them in the
    command palette.
 4. Packaging: make sure both libraries' preload files ship.
