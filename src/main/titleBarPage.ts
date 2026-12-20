@@ -3,11 +3,10 @@
  *
  * Left (on macOS, right of the traffic lights): Tabs (the tab switcher, like ⌘P) and
  * Pin Tab (a pin tilted like 📌, filled while the active tab is pinned), then back, forward, reload (stop
- * while the tab loads; Shift+click ignores the cache). Middle, split in two halves at
- * the window's centre whatever the widths of the button groups: the active tab's
- * URL, host a little brighter than the rest but quieter than the title, with a braille
- * spinner while it loads, then the page's icon (a globe without one) and title, each aligned left in its half. A click on either opens the omnibar on
- * the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
+ * while the tab loads; Shift+click ignores the cache). Middle, right after those buttons: the active
+ * tab's icon (a globe without one, a braille spinner while it loads), its title, at most half of the
+ * middle, and its URL, quieter than the title, with the host brighter than the rest. A click on them
+ * opens the omnibar on the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
  * action's title and the first three of the extension's hotkeys, ".." for more), then
  * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧B, the
  * setting showWindowControls: a window whose top band is solid in the pinned strip,
@@ -175,9 +174,9 @@ const HTML = `<!DOCTYPE html>
   #bar {
     position: relative;
     height: ${TITLE_BAR_HEIGHT}px; box-sizing: border-box;
-    /* Overwritten by layout(): symmetric, so the split between URL and title stays centred. */
-    padding: 0 170px;
-    display: flex; align-items: center; justify-content: center;
+    /* On macOS the left buttons go right of the traffic lights, which end at about 70px. */
+    padding: 0 ${IS_MAC ? 8 : 4}px 0 ${IS_MAC ? 80 : 8}px;
+    display: flex; align-items: center; gap: 6px;
     app-region: drag; user-select: none; cursor: default;
     font: 12px -apple-system, system-ui, sans-serif; color: var(--muted);
     background: var(--bg); box-shadow: inset 0 -1px var(--edge);
@@ -188,10 +187,7 @@ const HTML = `<!DOCTYPE html>
   :root.autohide.revealed #bar { transform: none; }
   /* Pinned above a page border (pageBorder.ts) of the same colour: no edge across it. */
   :root.framed:not(.autohide) #bar { box-shadow: none; }
-  .group { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
-  /* On macOS right of the traffic lights, which end at about 70px. */
-  #nav { left: ${IS_MAC ? 80 : 8}px; }
-  #tools { right: ${IS_MAC ? 8 : 4}px; }
+  .group { flex: none; height: 100%; display: flex; align-items: center; gap: 2px; }
   /* Buttons unchecked in Settings (update's info.hidden), and ext-notice and agent while there is nothing to show. */
   [hidden] { display: none !important; }
   #extension-icons { display: flex; align-items: center; gap: 2px; }
@@ -235,32 +231,41 @@ const HTML = `<!DOCTYPE html>
     position: absolute; right: 0; bottom: 0; min-width: 6px; padding: 0 2px;
     border-radius: 3px; color: #fff; font: 600 8px/10px -apple-system, system-ui, sans-serif;
   }
-  /* Between the button groups: two equal halves, URL on the left, page title on the right. */
-  #middle { flex: 1; min-width: 0; height: 100%; display: flex; gap: 8px; }
-  .half { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
-  /* URL and title open the omnibar (⌘L). Only the text is no-drag: the rest of each half still moves the window. */
+  /* Between the button groups: the page's icon, title and URL, then the agent badge. Sized by the bar, so the title can take half of it. */
+  #middle { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; container-type: inline-size; }
+  /* Opens the omnibar (⌘L). Only the field is no-drag: the rest of the middle still moves the window. */
   .field {
     app-region: no-drag; min-width: 0; padding: 0 6px; border-radius: 5px; line-height: 20px;
-    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    display: flex; align-items: center; overflow: hidden; white-space: nowrap;
   }
-  .field:hover { background: var(--hover); color: var(--fg); }
-  .field:empty { display: none; }
-  /* The URL is quieter than the title: its host halfway between the title's ink and the path's. All of it lights up on hover. */
-  #url b { font-weight: normal; color: color-mix(in srgb, var(--fg), var(--muted)); }
-  #url:hover b { color: inherit; }
+  .field:hover { background: var(--hover); }
+  /* The title keeps up to half of the middle; the URL gives way first. */
+  #title-text {
+    flex: none; max-width: 50cqw; margin-left: 6px;
+    overflow: hidden; text-overflow: ellipsis; color: var(--fg);
+  }
+  #title-text:empty { display: none; }
+  /* Quieter than the title, its host brighter than the rest. All of it lights up on hover. */
+  #url {
+    flex: 0 1 auto; min-width: 0; margin-left: 10px;
+    overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--muted) 75%, var(--bg));
+  }
+  #title-text:empty + #url { margin-left: 6px; }
+  #url b { font-weight: normal; color: color-mix(in srgb, var(--fg) 75%, var(--muted)); }
   #url span { unicode-bidi: isolate; }
-  /* The page's icon, then the title, which is cut off with an ellipsis. */
-  #page-title { display: flex; align-items: center; gap: 6px; color: var(--fg); }
-  #title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  #page-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; }
-  #page-icon img { width: 16px; height: 16px; }
-  #page-icon .icon-globe, #page-icon.globe img { display: none; }
-  #page-icon.globe .icon-globe { display: block; color: var(--muted); }
-  /* Hangs left of the URL, so starting and stopping does not move it. */
-  #spin { position: absolute; right: 100%; }
+  .field:hover #url { color: var(--muted); }
+  .field:hover #url b { color: var(--fg); }
+  /* The page's icon, or a braille spinner in its place while the tab loads. */
+  #page-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+  #page-icon img { width: 18px; height: 18px; }
+  #page-icon .icon { width: 16px; height: 16px; }
+  #page-icon .icon-globe, #page-icon.globe img, #page-icon.loading img, #page-icon.loading .icon-globe { display: none; }
+  #page-icon.globe:not(.loading) .icon-globe { display: block; color: var(--muted); }
+  #spin { font-size: 16px; line-height: 18px; color: var(--muted); }
+  #spin:empty { display: none; }
   /* Shared with agents (agentAccess.ts). Follows the URL, which gives way first when space runs out. */
   #agent {
-    flex: none; margin-left: 6px;
+    flex: none; margin-left: 4px;
     padding: 0 6px; border-radius: 4px; white-space: nowrap; app-region: no-drag;
     font: 600 10px/16px -apple-system, system-ui, sans-serif; color: #fff; background: #7c3aed;
   }
@@ -277,10 +282,11 @@ const HTML = `<!DOCTYPE html>
     ${button('reload', '', 'reload', 'stop')}
   </div>
   <div id="middle">
-    <div class="half"><span id="spin"></span><div id="url" class="field"></div><span id="agent" hidden></span></div>
-    <div class="half"><div id="page-title" class="field">
-      <span id="page-icon" class="globe"><img alt="" draggable="false">${svg('globe')}</span><span id="title-text"></span>
-    </div></div>
+    <div id="page" class="field" hidden>
+      <span id="page-icon" class="globe"><img alt="" draggable="false">${svg('globe')}<span id="spin"></span></span>
+      <span id="title-text"></span><span id="url"></span>
+    </div>
+    <span id="agent" hidden></span>
   </div>
   <div id="tools" class="group">
     <div id="extension-icons"></div>
@@ -345,31 +351,16 @@ const HTML = `<!DOCTYPE html>
   $('ext-notice').onclick = () => send('extension-notice');
   // Window buttons exist outside macOS only.
   for (const id of ['minimize', 'maximize', 'close']) if ($(id)) $(id).onclick = () => send(id);
-  $('url').onclick = () => send('open-url');
-  $('page-title').onclick = () => send('open-url');
+  $('page').onclick = () => send('open-url');
   // Keep clicks from focusing the buttons; main gives the focus back to the tab.
   document.addEventListener('mousedown', (e) => { if (e.target.closest('.btn, .field')) e.preventDefault(); });
 
-  /** The full text, which may be cut off, above the hint. */
-  const tooltip = (text) => (text ? text + '\\n' : '') + HINTS.openUrl;
-
-  /** Centre the split between URL and title: pad both sides by the wider of the two button groups. */
-  function layout() {
-    const bar = $('bar');
-    const left = $('nav').getBoundingClientRect().right;
-    const right = bar.clientWidth - $('tools').getBoundingClientRect().left;
-    const pad = Math.ceil(Math.max(left, right) + 12) + 'px';
-    bar.style.paddingLeft = pad;
-    bar.style.paddingRight = pad;
+  /** Title and URL in full, which may be cut off, above the hint. */
+  function showTooltip(title, url) {
+    $('page').title = [title, url, HINTS.openUrl].filter(Boolean).join('\\n');
   }
-  const resized = new ResizeObserver(layout);
-  resized.observe($('nav'));
-  resized.observe($('tools'));
-  window.addEventListener('resize', layout);
-  layout();
 
   function showUrl(url) {
-    urlEl.title = tooltip(url);
     let host = '';
     try { host = new URL(url).host; } catch {}
     const at = host ? url.indexOf(host) : -1;
@@ -384,11 +375,7 @@ const HTML = `<!DOCTYPE html>
   }
 
   function showTitle(title) {
-    const el = $('page-title');
-    // Not :empty with the icon inside: hidden while there is no title.
-    el.hidden = !title;
     $('title-text').textContent = title;
-    el.title = tooltip(title);
   }
 
   /** The page's icon (a data URL from favicon.ts), or a globe without one or if it fails to decode, as in the tab switcher. */
@@ -446,6 +433,10 @@ const HTML = `<!DOCTYPE html>
     showUrl(info.url);
     showTitle(info.title || '');
     showIcon(info.favicon);
+    // Not :empty with the icon inside: hidden while there is no page.
+    $('page').hidden = !info.url && !info.title;
+    showTooltip(info.title || '', info.url);
+    pageIcon.classList.toggle('loading', !!info.loading);
     $('back').disabled = !info.canGoBack;
     $('back').title = tip('back', info.backClosesTab);
     $('forward').disabled = !info.canGoForward;
