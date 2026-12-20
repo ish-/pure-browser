@@ -48,8 +48,8 @@ export const COMMANDS = {
   'tab.select8': { title: 'Go to Tab 8', category: 'Tabs', accelerator: 'CmdOrCtrl+8', hidden: true },
   'tab.select9': { title: 'Go to Last Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+9', hidden: true },
   'tab.toggleMute': { title: 'Mute / Unmute Tab', category: 'Tabs' },
-  // Arc's key. Pinned tabs come first in Cmd+P and never get archived: TabManager.setPinned
-  'tab.togglePin': { title: 'Pin / Unpin Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+D' },
+  // Pinned tabs come first in Cmd+P and never get archived: TabManager.setPinned
+  'tab.togglePin': { title: 'Pin / Unpin Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+Shift+I' },
   // Runs as if in front and never sleeps: TabManager.setKeepAwake
   'tab.toggleKeepAwake': { title: 'Keep Tab Awake / Let It Sleep', category: 'Tabs' },
   // Closes the pages of the window's other tabs that may sleep now: src/main/tabLifecycle.ts
@@ -97,7 +97,7 @@ export const COMMANDS = {
   'view.windowControls': {
     title: 'Show Title Bar',
     category: 'View',
-    accelerator: 'CmdOrCtrl+Shift+B',
+    accelerator: 'CmdOrCtrl+Shift+D',
     setting: 'showWindowControls',
   },
 

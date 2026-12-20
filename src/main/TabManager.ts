@@ -386,7 +386,7 @@ export class TabManager {
           case 'history': togglePanel('history', () => this.showHistory()); break;
           case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
           case 'settings': this.showSettings(); break;
-          // The active tab, which the button shows, even while the switcher is open (⌘D takes its selected row there).
+          // The active tab, which the button shows, even while the switcher is open (Pin / Unpin Tab takes its selected row there).
           case 'pin-tab': if (this.activeTabId) this.setPinned(this.activeTabId, !this.tabs.get(this.activeTabId)?.pinned); break;
           case 'downloads': this.showDownloads(); break;
           // Updates waiting, or extensions Google turned off: the page lists those first

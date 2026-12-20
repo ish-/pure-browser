@@ -654,7 +654,7 @@ ipcMain.on('tab:move', (event, tabId: unknown, beforeId: unknown, pinned: unknow
 ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || event.sender !== titleBarContents(win) || !TITLE_BAR_ACTIONS.includes(action)) return;
-  // The pin at the right: ⌘⇧B, which flips the setting for every window.
+  // The pin at the right: ⌘⇧D, which flips the setting for every window.
   if (action === 'pin-title-bar') runCommand('view.windowControls', win);
   else windowManagers.get(win.id)?.titleBarAction(action);
 });

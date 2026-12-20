@@ -29,7 +29,7 @@ export interface PageFrame {
   inset: number;
   radius: number;
 }
-/** What main asks the open switcher to do: Ctrl+Tab's moves, and Cmd+D / Keep Awake on the selected row. */
+/** What main asks the open switcher to do: Ctrl+Tab's moves, and Pin / Keep Awake on the selected row. */
 export type TabSwitcherAction = 'next' | 'prev' | 'select' | 'toggle-pin' | 'toggle-keep-awake';
 
 /** An item of a list's own right-click menu (browserAPI.showContextMenu). */
@@ -298,7 +298,7 @@ declare global {
       /** Where the page lies in the overlay, inside the page border (TabManager.sendPageFrame). */
       onPageFrame: (callback: (frame: PageFrame) => void) => void;
       onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => void;
-      /** Keys main sends to the open switcher (Ctrl+Tab, Cmd+D). Returns the unsubscribe: the switcher mounts on every open. */
+      /** Keys main sends to the open switcher (Ctrl+Tab, Pin / Unpin Tab). Returns the unsubscribe: the switcher mounts on every open. */
       onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;
       openUrl: (url: string) => void;
       /** The user's home folder, for paths typed as ~/…. */

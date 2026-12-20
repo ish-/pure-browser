@@ -272,7 +272,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const togglePin = (row: Row) => window.browserAPI?.setTabPinned(row.id, !row.pinned);
   const toggleKeepAwake = (row: Row) => window.browserAPI?.setTabKeepAwake(row.id, !row.keepAwake);
 
-  /** Cmd+D and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
+  /** Pin / Unpin Tab and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
   const toggleSelected = (flag: 'pin' | 'keep-awake') => {
     const row = prefix() ? undefined : filteredTabs()[selectedIndex()];
     if (!row || row.archivedAt || row.searchUrl) return;
@@ -383,7 +383,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
       if (!allDown(e, mods)) holdMod(false);
       else if (e.type === 'keydown' && mods.includes(e.key)) {
         if (!e.repeat) holdMod(true);
-      } else if (e.type === 'keydown') cancelNumbers(); // a chord: ⌘W, ⌘D
+      } else if (e.type === 'keydown') cancelNumbers(); // a chord: ⌘W, ⌘⇧I
     };
     const trackModPointer = (e: PointerEvent) => {
       if (!allDown(e, numberKeys().mods)) holdMod(false);
