@@ -79,7 +79,8 @@ export const COMMANDS = {
   },
 
   'view.commandPalette': { title: 'Show All Commands', category: 'View', accelerator: 'CmdOrCtrl+Shift+P', hidden: true },
-  'view.history': { title: 'History', category: 'View', accelerator: 'CmdOrCtrl+Y' },
+  // Chrome's keys: ⌘Y on macOS, Ctrl+H elsewhere. Ctrl+Y is the Edit menu's Redo on Windows.
+  'view.history': { title: 'History', category: 'View', accelerator: { mac: 'Cmd+Y', other: 'Ctrl+H' } },
   // Chrome's keys: ⌘⇧J on macOS, Ctrl+J elsewhere
   'view.downloads': { title: 'Downloads', category: 'View', accelerator: { mac: 'Cmd+Shift+J', other: 'Ctrl+J' } },
   'view.extensions': { title: 'Extensions', category: 'View', accelerator: 'CmdOrCtrl+Shift+E' },
