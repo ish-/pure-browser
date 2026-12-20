@@ -213,6 +213,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   tasksSample: (): Promise<TaskProcess[]> => ipcRenderer.invoke('tasks:sample'),
   tasksOpen: (windowId: number, tabId: string) => ipcRenderer.send('tasks:open', windowId, tabId),
   tasksEnd: (pid: number, created: number): Promise<boolean> => ipcRenderer.invoke('tasks:end', pid, created),
+  tasksCloseTab: (windowId: number, tabId: string) => ipcRenderer.send('tasks:close-tab', windowId, tabId),
+
   // A list's own right-click menu (the overlay shows no default one, see src/main/contextMenu.ts)
   showContextMenu: (items: ContextMenuItem[]): Promise<string | null> => ipcRenderer.invoke('ui:context-menu', items),
 
@@ -359,6 +361,8 @@ declare global {
       tasksOpen: (windowId: number, tabId: string) => void;
       /** End a process of the last sample; false if it cannot be ended or has changed. */
       tasksEnd: (pid: number, created: number) => Promise<boolean>;
+      /** Close a tab of any window (a pinned one unloads); the overlay stays open. */
+      tasksCloseTab: (windowId: number, tabId: string) => void;
       /** A native menu at the pointer; resolves with the chosen item's id, or null. */
       showContextMenu: (items: ContextMenuItem[]) => Promise<string | null>;
       // Agents over MCP

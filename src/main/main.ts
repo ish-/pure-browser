@@ -869,7 +869,7 @@ function applyWindowControls() {
 
 // Extensions IPC Handlers
 // Task manager (overlay mode 'tasks'), see tasks.ts
-ipcMain.handle('tasks:sample', () => sampleTasks(windowManagers));
+ipcMain.handle('tasks:sample', (event) => sampleTasks(windowManagers, event.sender));
 
 ipcMain.handle('tasks:end', (_event, pid: unknown, created: unknown) =>
   endTaskProcess(Number(pid), Number(created), windowManagers));
@@ -882,6 +882,11 @@ ipcMain.on('tasks:open', (event, windowId: unknown, tabId: unknown) => {
   if (from && from !== target) windowManagers.get(from.id)?.hideUi();
   target.focus();
   manager.switchToTab(String(tabId));
+});
+
+// Close a tab of any window from the task manager's menu; the overlay stays open
+ipcMain.on('tasks:close-tab', (_event, windowId: unknown, tabId: unknown) => {
+  windowManagers.get(Number(windowId))?.closeTabOrUnload(String(tabId), true);
 });
 
 // A list's own right-click menu (the overlay shows no default one outside text fields, see contextMenu.ts)

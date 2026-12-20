@@ -17,7 +17,7 @@ import {
   SquareCode,
   Workflow,
 } from 'lucide-solid';
-import type { TaskEntry, TaskKind, TaskProcess } from '@/preload/preload-ui';
+import type { ContextMenuItem, TaskEntry, TaskKind, TaskProcess } from '@/preload/preload-ui';
 import { PARTITION } from '@/renderer/components/Extensions/extensionActions';
 import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { isRemoveRowKey, removeRowAccelerator } from '@/shared/commands';
@@ -26,13 +26,15 @@ import './TaskManager.css';
 /*
  * The task manager (overlay mode 'tasks', Shift+Esc): every process of the app with what runs in
  * it, as Chrome's lists them. The sample comes from src/main/tasks.ts once a second while open.
- * A process's numbers are on its first row; the rows under it share them.
+ * A process's numbers are on its first row; the rows under it share them, and its pid and the rest
+ * are in the row's tooltip. The last row adds up the processes shown. A right click on a row opens the row's actions (the overlay has no default
+ * menu outside text fields, see src/main/contextMenu.ts).
  */
 
 const REFRESH_MS = 1000;
 const SORT_STORAGE_KEY = 'taskManagerSort';
 
-type SortKey = 'task' | 'memory' | 'cpu' | 'js' | 'pid';
+type SortKey = 'task' | 'memory' | 'cpu' | 'gpu' | 'js';
 interface Sort {
   key: SortKey;
   desc: boolean;
@@ -76,11 +78,18 @@ const KIND_ICON: Record<TaskKind, typeof Globe> = {
 
 const COLUMNS: { key: SortKey; label: string; title?: string }[] = [
   { key: 'task', label: 'Task' },
-  { key: 'memory', label: 'Memory', title: 'Memory footprint. ≈: resident memory, for a process that cannot report its footprint' },
+  { key: 'memory', label: 'Memory', title: 'Memory footprint. ≈: resident memory, while Chromium’s memory dump is not available' },
   { key: 'cpu', label: 'CPU', title: '% of one core' },
+  {
+    key: 'gpu',
+    label: 'GPU',
+    title: 'GPU memory the GPU process holds for this process. The GPU process’s own row has the rest: the driver, WebGL textures, the window compositor',
+  },
   { key: 'js', label: 'JavaScript', title: 'V8 heap: live / allocated' },
-  { key: 'pid', label: 'PID', title: 'Process ID' },
 ];
+
+/** Chromium's process types as the tooltip names them */
+const PROCESS_TYPE: Record<string, string> = { Tab: 'Renderer', GPU: 'GPU process', Browser: 'Browser process' };
 
 function loadSort(): Sort {
   try {
@@ -101,12 +110,47 @@ function formatKb(kb: number): string {
   return `${gb < 10 ? gb.toFixed(2) : gb.toFixed(1)} GB`;
 }
 
+/** GPU memory: a plain 0 for none, which most processes have. */
+function formatGpu(kb: number): string {
+  return kb < 0.5 ? '0' : formatKb(kb);
+}
+
 /** "63.3 / 70.0 MB"; both units when they differ. */
 function formatHeap(usedKb: number, allocatedKb: number): string {
   const used = formatKb(usedKb);
   const allocated = formatKb(allocatedKb);
   const unit = (s: string) => s.slice(s.lastIndexOf(' '));
   return unit(used) === unit(allocated) ? `${used.slice(0, used.lastIndexOf(' '))} / ${allocated}` : `${used} / ${allocated}`;
+}
+
+/** "3 min ago", "2 h ago" */
+function since(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return `${Math.round(s)} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${(s / 3600).toFixed(1)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+/** What a row's tooltip tells beside the columns: the task's address, then its process. */
+function tooltip(p: ViewProcess, task: ViewTask): string {
+  const { info } = p;
+  const lines = [task.title];
+  if (task.url && task.url !== task.title) lines.push(task.url);
+  lines.push('');
+  const type = info.type === 'Utility' && info.service ? `Utility: ${info.service}` : (PROCESS_TYPE[info.type] ?? info.type);
+  lines.push(`Process ${p.pid} · ${type}${info.sandboxed ? ', sandboxed' : ''}`);
+  const started = new Date(p.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  lines.push(`Started ${started}, ${since(p.created)}`);
+  const cpuTime = info.cpuSeconds === undefined ? '' : `CPU time ${info.cpuSeconds < 60 ? `${info.cpuSeconds.toFixed(1)} s` : `${(info.cpuSeconds / 60).toFixed(1)} min`} · `;
+  lines.push(`${cpuTime}${Math.round(info.idleWakeups)} idle wake-ups/s`);
+  lines.push(
+    p.resident
+      ? `Resident ${formatKb(info.residentKb)} (≈ in Memory: its footprint is not known), peak ${formatKb(info.peakResidentKb)}`
+      : `Resident ${formatKb(info.residentKb)}, peak ${formatKb(info.peakResidentKb)}; footprint ${formatKb(p.memoryKb)}`,
+  );
+  if (p.tasks.length > 1) lines.push(`${p.tasks.length} tasks in this process`);
+  return lines.join('\n');
 }
 
 function toView(processes: TaskProcess[]): ViewProcess[] {
@@ -132,10 +176,12 @@ function sortValue(p: ViewProcess, key: SortKey): number {
       return p.memoryKb;
     case 'cpu':
       return p.cpu;
+    case 'gpu':
+      return p.gpuKb ?? -1;
     case 'js':
       return p.js?.usedKb ?? -1;
     default:
-      return p.pid;
+      return 0;
   }
 }
 
@@ -193,7 +239,8 @@ export function TaskManager() {
 
   const visibleTasks = (p: ViewProcess): ViewTask[] => {
     const q = query().trim().toLowerCase();
-    if (!q) return p.tasks;
+    // Digits find a process by its pid, which only the tooltip shows
+    if (!q || (/^\d+$/.test(q) && String(p.pid).startsWith(q))) return p.tasks;
     return p.tasks.filter((t) => t.title.toLowerCase().includes(q) || (KIND_LABEL[t.kind] ?? '').toLowerCase().includes(q));
   };
 
@@ -210,23 +257,47 @@ export function TaskManager() {
     });
   });
 
+  /** The processes shown, added up */
+  const totals = createMemo(() => {
+    let memoryKb = 0, cpu = 0, gpuKb: number | undefined, usedKb: number | undefined, allocatedKb = 0;
+    let resident = false;
+    for (const p of processes()) {
+      memoryKb += p.memoryKb;
+      resident ||= p.resident;
+      cpu += p.cpu;
+      if (p.gpuKb !== undefined) gpuKb = (gpuKb ?? 0) + p.gpuKb;
+      if (p.js) {
+        usedKb = (usedKb ?? 0) + p.js.usedKb;
+        allocatedKb += p.js.allocatedKb;
+      }
+    }
+    return { count: processes().length, memoryKb, resident, cpu, gpuKb, js: usedKb === undefined ? undefined : { usedKb, allocatedKb } };
+  });
+
   /** Rows in display order, for the arrow keys */
   const rows = createMemo(() => processes().flatMap((p) => visibleTasks(p).map((t) => ({ p, t }))));
   const current = () => rows().find((r) => r.t.id === selected());
 
-  // A selected task that went away (its process ended) passes the selection to the row in its place
+  // It opens on the active tab. A selected task that went away (its process ended) passes the
+  // selection to the row in its place.
   createEffect(() => {
     const list = rows();
+    if (selected() === null && list.length) {
+      const active = list.find((r) => r.t.active);
+      setSelected((active ?? list[0]).t.id);
+      scrollToSelected('center');
+      return;
+    }
     const index = list.findIndex((r) => r.t.id === selected());
     if (index >= 0) lastIndex = index;
     else if (list.length) setSelected(list[Math.min(lastIndex, list.length - 1)].t.id);
   });
 
-  const scrollToSelected = () =>
+  const scrollToSelected = (block: ScrollLogicalPosition = 'nearest') =>
     requestAnimationFrame(() => {
       const id = selected();
       const el = id ? listRef?.querySelector(`[data-task="${CSS.escape(id)}"]`) : null;
-      el?.scrollIntoView({ block: 'nearest' });
+      el?.scrollIntoView({ block });
     });
 
   const select = (id: string) => {
@@ -253,15 +324,13 @@ export function TaskManager() {
     noticeTimer = setTimeout(() => setNotice(''), 3000);
   };
 
-  const endSelected = async () => {
-    const row = current();
-    if (!row) return;
-    const p = row.p;
+  /** End a process; from the keys only on the second press (`confirmed` from the menu). */
+  const endProcess = async (p: ViewProcess, confirmed: boolean) => {
     if (!p.endable) {
       flash(p.tasks[0]?.kind === 'browser' ? 'The browser process cannot be ended' : 'This process runs the browser’s own pages');
       return;
     }
-    if (pendingEnd() !== p.id) {
+    if (!confirmed && pendingEnd() !== p.id) {
       setPendingEnd(p.id);
       return;
     }
@@ -269,6 +338,36 @@ export function TaskManager() {
     const ended = await window.browserAPI?.tasksEnd(p.pid, p.created);
     if (!ended) flash('The process could not be ended');
     void refresh();
+  };
+
+  const endSelected = () => {
+    const row = current();
+    if (row) void endProcess(row.p, false);
+  };
+
+  /** The row's actions, on a right click */
+  const showMenu = async (e: MouseEvent, p: ViewProcess, task: ViewTask) => {
+    e.preventDefault();
+    select(task.id);
+    const items: ContextMenuItem[] = [{ id: 'open', label: 'Go to Tab', enabled: !!task.tab, accelerator: 'Enter' }];
+    if (task.kind === 'tab') items.push({ id: 'close', label: 'Close Tab' });
+    items.push(
+      { type: 'separator' },
+      { id: 'end', label: 'End Process', enabled: p.endable, accelerator: removeRowAccelerator(isMac) },
+      { type: 'separator' },
+      { id: 'copy-pid', label: 'Copy Process ID' },
+    );
+    // A subframe's title is its origin, a service worker's its scope
+    const address = task.url ?? (task.kind === 'subframe' || task.kind === 'worker' ? task.title : undefined);
+    if (address) items.push({ id: 'copy-address', label: 'Copy Address' });
+    const choice = await window.browserAPI?.showContextMenu(items);
+    if (choice === 'open') open(task);
+    else if (choice === 'close' && task.tab) {
+      window.browserAPI.tasksCloseTab(task.tab.windowId, task.tab.tabId);
+      setTimeout(() => void refresh(), 250);
+    } else if (choice === 'end') void endProcess(p, true);
+    else if (choice === 'copy-pid') void navigator.clipboard.writeText(String(p.pid));
+    else if (choice === 'copy-address' && address) void navigator.clipboard.writeText(address);
   };
 
   const sortBy = (key: SortKey) => {
@@ -325,11 +424,6 @@ export function TaskManager() {
             scrollToSelected();
           }}
         />
-        <Show when={loaded()}>
-          <span class="TaskManager__count">
-            {processes().length} {processes().length === 1 ? 'process' : 'processes'}
-          </span>
-        </Show>
       </div>
 
       <div class="TaskManager__columns">
@@ -368,8 +462,10 @@ export function TaskManager() {
                     data-task={task.id}
                     onClick={() => select(task.id)}
                     onDblClick={() => open(task)}
+                    onContextMenu={(e) => void showMenu(e, p, task)}
+                    title={tooltip(p, task)}
                   >
-                    <div class="TaskManager__task" title={task.title}>
+                    <div class="TaskManager__task">
                       <TaskIcon task={task} />
                       <Show when={KIND_LABEL[task.kind]}>
                         {(label) => <span class="TaskManager__kind">{label()}</span>}
@@ -377,21 +473,21 @@ export function TaskManager() {
                       <span class="TaskManager__title">{task.title}</span>
                     </div>
                     <Show when={index() === 0} fallback={<><span /><span /><span /><span /></>}>
-                      <span
-                        class="TaskManager__value"
-                        classList={{ '--resident': p.resident }}
-                        title={p.resident ? 'Resident memory: this process cannot report its footprint' : 'Memory footprint'}
-                      >
+                      <span class="TaskManager__value" classList={{ '--resident': p.resident }}>
                         {p.resident ? '≈ ' : ''}
                         {formatKb(p.memoryKb)}
                       </span>
                       <span class="TaskManager__value">{p.cpu.toFixed(1)}</span>
+                      <span class="TaskManager__value" classList={{ '--zero': p.gpuKb !== undefined && p.gpuKb < 0.5 }}>
+                        <Show when={p.gpuKb !== undefined} fallback={<span class="TaskManager__dim">–</span>}>
+                          {formatGpu(p.gpuKb!)}
+                        </Show>
+                      </span>
                       <span class="TaskManager__value">
                         <Show when={p.js} fallback={<span class="TaskManager__dim">–</span>}>
                           {(js) => formatHeap(js().usedKb, js().allocatedKb)}
                         </Show>
                       </span>
-                      <span class="TaskManager__value --pid">{p.pid}</span>
                     </Show>
                   </div>
                 )}
@@ -400,6 +496,33 @@ export function TaskManager() {
           )}
         </For>
       </div>
+
+      <Show when={loaded()}>
+        <div class="TaskManager__total">
+          <span class="TaskManager__total-label">
+            Total
+            <span class="TaskManager__total-count">
+              {totals().count} {totals().count === 1 ? 'process' : 'processes'}
+              {query().trim() ? ' shown' : ''}
+            </span>
+          </span>
+          <span class="TaskManager__value" classList={{ '--resident': totals().resident }}>
+            {totals().resident ? '≈ ' : ''}
+            {formatKb(totals().memoryKb)}
+          </span>
+          <span class="TaskManager__value">{totals().cpu.toFixed(1)}</span>
+          <span class="TaskManager__value">
+            <Show when={totals().gpuKb !== undefined} fallback={<span class="TaskManager__dim">–</span>}>
+              {formatGpu(totals().gpuKb!)}
+            </Show>
+          </span>
+          <span class="TaskManager__value">
+            <Show when={totals().js} fallback={<span class="TaskManager__dim">–</span>}>
+              {(js) => formatHeap(js().usedKb, js().allocatedKb)}
+            </Show>
+          </span>
+        </div>
+      </Show>
 
       <div class="TaskManager__footer">
         <Show

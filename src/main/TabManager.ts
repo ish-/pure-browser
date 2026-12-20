@@ -2056,6 +2056,7 @@ export class TabManager {
       notices: toastContents(this.mainWindow),
       linkHint: linkHintContents(this.mainWindow),
       tabs,
+      activeTabId: this.activeTabId,
     };
   }
 

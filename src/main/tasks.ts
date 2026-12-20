@@ -1,5 +1,6 @@
-import { app, ipcMain, session, webContents, WebContents } from 'electron';
+import { app, BrowserWindow, ipcMain, session, webContents, WebContents } from 'electron';
 import type { TabManager } from './TabManager';
+import { dumpMemory, ProcessDump } from './memoryDump';
 
 /**
  * The task manager (overlay mode 'tasks', src/renderer/components/TaskManager): every process of
@@ -10,12 +11,17 @@ import type { TabManager } from './TabManager';
  *   each page (`frame.osProcessId`), the other webContents (extension popups, DevTools) and the
  *   running service workers.
  * - On macOS the resident set counts shared pages: an empty renderer is ~75 MB resident and ~17 MB
- *   footprint. Chrome shows the footprint, which only a process can ask for itself, so every
- *   renderer that has one of our preloads answers `tasks:measure` with its footprint and V8 heap
+ *   footprint, which Chrome shows. The footprint of every process comes from Chromium's memory
+ *   dump (memoryDump.ts). Without one (something else is tracing) a renderer with one of our
+ *   preloads tells its own (below), and any other process shows its resident set, marked.
+ * - GPU memory: what the GPU process holds for each client process (`gpu/shared_images/client_<id>`
+ *   and `gpu/transfer_memory/client_<id>` of a 'light' dump, taken every GPU_DUMP_EVERY_MS; the
+ *   client id is Chromium's child process id). The GPU process's row has the rest (the driver,
+ *   ANGLE, the display compositor), so the column adds up to all of it. WebGL textures are ANGLE
+ *   allocations, not a client's: they count in the GPU process's row.
+ * - Every renderer with one of our preloads answers `tasks:measure` with its V8 heap (and footprint)
  *   (preload-tab, preload-ui, preload-extension-compat for extension pages and service workers).
- *   A process that does not answer (GPU, network, an iframe's) shows its resident set, marked.
  * - A service worker's process has no webContents: its OS pid comes from the worker's own answer.
- *   It reports no footprint (`getProcessMemoryInfo` resolves empty there).
  */
 
 export type TaskKind =
@@ -40,6 +46,27 @@ export interface TaskEntry {
   extensionId?: string;
   /** The tab Enter switches to: a tab's own page, or the page of a subframe or DevTools */
   tab?: { windowId: number; tabId: string };
+  /** The page's address, where the title is not it (tabs, other pages) */
+  url?: string;
+  /** The tab in front of the window that asked: the task manager opens on it */
+  active?: boolean;
+}
+
+/** What the row's tooltip tells beside the columns */
+export interface TaskProcessInfo {
+  /** Chromium's process type: Browser, Tab (any renderer), GPU, Utility… */
+  type: string;
+  /** A utility process's service: Network Service, Audio Service… */
+  service?: string;
+  /** Resident set and its peak, in KB; memoryKb is the footprint */
+  residentKb: number;
+  peakResidentKb: number;
+  /** CPU time since the process started, in seconds */
+  cpuSeconds?: number;
+  /** Wake-ups from idle a second, since the previous sample (0 on Windows) */
+  idleWakeups: number;
+  /** Sandboxed by the OS (macOS and Windows only) */
+  sandboxed?: boolean;
 }
 
 export interface TaskProcess {
@@ -49,12 +76,15 @@ export interface TaskProcess {
   /** In KB: the footprint, or the resident set when `resident` */
   memoryKb: number;
   resident: boolean;
+  /** GPU memory in KB (see above); undefined until a dump has told */
+  gpuKb?: number;
   /** % of one core since the previous sample */
   cpu: number;
   /** V8 heap in KB, when the process answered */
   js?: { allocatedKb: number; usedKb: number };
   /** False for the browser process and processes of the browser's own UI */
   endable: boolean;
+  info: TaskProcessInfo;
   tasks: TaskEntry[];
 }
 
@@ -68,6 +98,7 @@ export interface TaskPages {
   /** The view of the window's link hint (linkHint.ts), once made */
   linkHint?: WebContents;
   tabs: { id: string; title: string; url: string; favicon?: string; webContents: WebContents }[];
+  activeTabId: string | null;
 }
 
 /** What a renderer tells about its own process (the `tasks:measure` handler in each preload). */
@@ -84,6 +115,16 @@ const STALE_METRICS_MS = 2000;
 const PRIMED_INTERVAL_MS = 300;
 
 const EXTENSION_URL = /^chrome-extension:\/\/([a-p]{32})\//;
+
+/** A 'light' dump (with GPU memory by client) at most this often; 'background' ones in between */
+const GPU_DUMP_EVERY_MS = 3000;
+/** GPU memory older than this is not shown */
+const GPU_STALE_MS = 10_000;
+const GPU_CLIENT = /^gpu\/(?:shared_images|transfer_memory)\/client_(0x[0-9a-f]+|\d+)$/i;
+const keepAllocator = (name: string) => name === 'gpu' || GPU_CLIENT.test(name);
+
+/** The last light dump's GPU memory: Chromium child process id → KB, and the GPU process's total */
+let gpuMemory: { at: number; clients: Map<number, number>; totalKb: number } | undefined;
 
 let nextRequest = 1;
 const pending = new Map<number, { senderId: number; finish: (report?: ProcessReport) => void }>();
@@ -190,18 +231,42 @@ function subframeTitles(origins: Set<string>): string[] {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Every process with its tasks, memory and CPU. Concurrent calls share one sample. */
-export function sampleTasks(managers: ReadonlyMap<number, TabManager>): Promise<TaskProcess[]> {
-  inflight ??= collect(managers).finally(() => {
+/**
+ * Every process with its tasks, memory and CPU. Concurrent calls share one sample. The memory dump
+ * goes through `via`'s debugger: the overlay that asks.
+ */
+export async function sampleTasks(managers: ReadonlyMap<number, TabManager>, via?: WebContents): Promise<TaskProcess[]> {
+  inflight ??= collect(managers, via).finally(() => {
     inflight = null;
   });
-  return inflight;
+  const processes = await inflight;
+  // The active tab of the asking window, marked for that window only: callers share the sample
+  const windowId = via && !via.isDestroyed() ? BrowserWindow.fromWebContents(via)?.id : undefined;
+  const activeTabId = windowId === undefined ? undefined : managers.get(windowId)?.taskPages().activeTabId;
+  if (!activeTabId) return processes;
+  const isActive = (task: TaskEntry) => task.kind === 'tab' && task.tab?.windowId === windowId && task.tab?.tabId === activeTabId;
+  return processes.map((p) => (p.tasks.some(isActive) ? { ...p, tasks: p.tasks.map((t) => (isActive(t) ? { ...t, active: true } : t)) } : p));
 }
 
-async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskProcess[]> {
+/** The GPU process's memory by client, from a light dump. */
+function readGpuMemory(dump: Map<number, ProcessDump>, gpuPid: number | undefined) {
+  const gpu = gpuPid === undefined ? undefined : dump.get(gpuPid);
+  const totalKb = gpu?.allocators.get('gpu');
+  if (!gpu || totalKb === undefined) return undefined;
+  const clients = new Map<number, number>();
+  for (const [name, kb] of gpu.allocators) {
+    const id = GPU_CLIENT.exec(name)?.[1];
+    if (id !== undefined) clients.set(Number(id), (clients.get(Number(id)) ?? 0) + kb);
+  }
+  return { at: Date.now(), clients, totalKb };
+}
+
+async function collect(managers: ReadonlyMap<number, TabManager>, via?: WebContents): Promise<TaskProcess[]> {
   const started = Date.now();
   const primed = started - lastMetricsAt > STALE_METRICS_MS;
   if (primed) app.getAppMetrics();
+  const dumpLevel = !gpuMemory || started - gpuMemory.at >= GPU_DUMP_EVERY_MS ? 'light' : 'background';
+  const dumping = via ? dumpMemory(via, dumpLevel, keepAllocator) : Promise.resolve(undefined);
 
   /** OS pid → what runs in it */
   const tasks = new Map<number, TaskEntry[]>();
@@ -260,7 +325,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
     if (liveContents(pages.linkHint)) browserUi.add(addPage(pages.linkHint, { kind: 'ui', title: 'Link hint' }, true));
     for (const tab of pages.tabs) {
       if (!liveContents(tab.webContents)) continue;
-      const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
+      const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, url: tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
       addPage(tab.webContents, task, true);
       const inspector = tab.webContents.devToolsWebContents;
       if (inspector && !inspector.isDestroyed()) devTools.set(inspector.id, { kind: 'devtools', title: task.title, tab: task.tab });
@@ -274,7 +339,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
     const extensionId = EXTENSION_URL.exec(url)?.[1];
     if (extensionId) addPage(wc, { kind: 'extension', title: extensionName(extensionId), extensionId }, true);
     else if (url.startsWith('devtools://')) addPage(wc, devTools.get(wc.id) ?? { kind: 'devtools', title: 'DevTools' }, false);
-    else addPage(wc, { kind: 'page', title: wc.getTitle() || url || 'Page' }, true);
+    else addPage(wc, { kind: 'page', title: wc.getTitle() || url || 'Page', url }, true);
   }
 
   // Service workers: in a page's process, or in their own, whose pid only the worker can tell
@@ -320,24 +385,54 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
     jsUsedKb: browserHeap.usedHeapSize,
   });
 
-  if (primed) await delay(PRIMED_INTERVAL_MS - (Date.now() - started));
+  const dump = await dumping;
+  const wait = PRIMED_INTERVAL_MS - (Date.now() - started);
+  if (primed && wait > 0) await delay(wait);
   const metrics = app.getAppMetrics();
   lastMetricsAt = Date.now();
 
+  const gpuPid = metrics.find((m) => m.type === 'GPU')?.pid;
+  if (dump && dumpLevel === 'light') gpuMemory = readGpuMemory(dump, gpuPid) ?? gpuMemory;
+  /** OS pid → GPU memory; undefined while no dump has told */
+  let gpuByPid: Map<number, number> | undefined;
+  if (gpuMemory && Date.now() - gpuMemory.at < GPU_STALE_MS) {
+    gpuByPid = new Map();
+    let attributed = 0;
+    for (const [client, kb] of gpuMemory.clients) {
+      const pid = osPid.get(client);
+      if (pid === undefined || pid === gpuPid) continue;
+      gpuByPid.set(pid, (gpuByPid.get(pid) ?? 0) + kb);
+      attributed += kb;
+    }
+    // The rest is the GPU process's own; the current dump's total is newer than the light one's
+    const totalKb = (gpuPid !== undefined ? dump?.get(gpuPid)?.allocators.get('gpu') : undefined) ?? gpuMemory.totalKb;
+    if (gpuPid !== undefined) gpuByPid.set(gpuPid, Math.max(0, totalKb - attributed));
+  }
+
   const processes = metrics.map((metric): TaskProcess => {
     const report = reports.get(metric.pid);
-    const footprint = report?.footprintKb;
+    const footprint = dump?.get(metric.pid)?.footprintKb ?? report?.footprintKb;
     return {
       pid: metric.pid,
       created: metric.creationTime,
       memoryKb: footprint ?? metric.memory.workingSetSize,
       resident: footprint === undefined,
+      gpuKb: gpuByPid ? (gpuByPid.get(metric.pid) ?? 0) : undefined,
       cpu: metric.cpu.percentCPUUsage,
       js:
         report?.jsAllocatedKb !== undefined && report.jsUsedKb !== undefined
           ? { allocatedKb: report.jsAllocatedKb, usedKb: report.jsUsedKb }
           : undefined,
       endable: metric.type !== 'Browser' && !browserUi.has(metric.pid),
+      info: {
+        type: metric.type,
+        service: metric.name || undefined,
+        residentKb: metric.memory.workingSetSize,
+        peakResidentKb: metric.memory.peakWorkingSetSize,
+        cpuSeconds: metric.cpu.cumulativeCPUUsage,
+        idleWakeups: metric.cpu.idleWakeupsPerSecond,
+        sandboxed: metric.sandboxed,
+      },
       tasks: tasks.get(metric.pid) ?? [processTask(metric)],
     };
   });
