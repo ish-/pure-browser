@@ -4,10 +4,13 @@ import { holdMediaUntilShown } from './backgroundMedia';
 import { drawLoadErrorPage } from './errorPage';
 import { closedShadow, h } from './shadowDom';
 import { answerLifecycleQuestions } from './tabLifecycle';
+import { followLinksOnAltClick } from './altClick';
 
 watchProtectedContent();
 // A background tab's media waits until the tab is shown (backgroundMedia.ts).
 holdMediaUntilShown();
+// Alt+click on a link follows it instead of downloading it, unless the page took the click (altClick.ts).
+followLinksOnAltClick();
 // Whether the page holds typed text or Web Locks, before it freezes or sleeps (src/main/tabLifecycle.ts).
 answerLifecycleQuestions();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).

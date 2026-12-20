@@ -74,6 +74,11 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
             clipboard.writeText(params.linkURL).catch((err) => console.error('[contextMenu] copy failed:', err));
           }
         },
+        // Alt+click follows a link instead of saving it (src/preload/altClick.ts); saving is here.
+        // Into the Downloads folder, or the save dialog, as the settings say (downloads.ts).
+        ...(/^(https?|data):/i.test(params.linkURL)
+          ? [{ label: 'Download Link', click: () => webContents.downloadURL(params.linkURL) }]
+          : []),
         { type: 'separator' }
       );
     }
