@@ -42,6 +42,7 @@ import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
 import { useChromeUserAgent } from './userAgent';
 import { setupDrmNotice } from './drmNotice';
+import { setupPasskeyRequests } from './passkeyRequests';
 import { setupLoadErrors } from './loadErrors';
 import { writeFileAtomic } from './writeFileAtomic';
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
@@ -71,6 +72,8 @@ if (!app.requestSingleInstanceLock()) {
 useChromeUserAgent();
 setupDrmNotice();
 setupLoadErrors();
+// windowManagers is read only when a page asks, after it is set up below.
+setupPasskeyRequests((wc) => [...windowManagers.values()].some((m) => m.isActiveTabWebContents(wc)));
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');

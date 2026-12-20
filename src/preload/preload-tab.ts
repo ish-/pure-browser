@@ -1,5 +1,6 @@
 import { ipcRenderer } from 'electron';
 import { watchProtectedContent } from './drmNotice';
+import { watchPasskeyRequests } from './passkeyRequests';
 import { holdMediaUntilShown } from './backgroundMedia';
 import { drawLoadErrorPage } from './errorPage';
 import { closedShadow, h } from './shadowDom';
@@ -8,6 +9,8 @@ import { followLinksOnAltClick } from './altClick';
 import { openDroppedFiles } from './fileDrop';
 
 watchProtectedContent();
+// A sheet with Cancel while the page waits for a passkey, which Electron shows nothing for (passkeyRequests.ts).
+watchPasskeyRequests();
 // A background tab's media waits until the tab is shown (backgroundMedia.ts).
 holdMediaUntilShown();
 // Alt+click on a link follows it instead of downloading it, unless the page took the click (altClick.ts).
