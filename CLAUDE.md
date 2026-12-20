@@ -16,7 +16,6 @@ No test runner, no linter. Typecheck with `npx tsc --noEmit`: the Vite build str
 Read the [gotchas](docs/DEVELOPER_GUIDE.md#gotchas) before running anything. The ones that bite hardest:
 - **Never run `killall Electron`**: the editor and agent host is an Electron app too. Stop only the PID you started.
 - One process per profile: with an instance already running on the profile, `npm start` exits at once and the old instance opens a window. Test with `--user-data-dir=<dir>` ([testing](docs/DEVELOPER_GUIDE.md#testing-in-a-separate-instance)).
-- A Node builtin that `vite.main.config.ts` does not list is bundled as an empty module: import it as `node:…`.
 
 ## Architecture in brief
 
@@ -25,20 +24,15 @@ Three Vite targets: main (`src/main`), preloads (`src/preload`) and the renderer
 - A window is a frameless `BrowserWindow`, one overlay `WebContentsView` (`uiView`, the renderer's `App`) and one `WebContentsView` per tab, run by a `TabManager` (`windowManagers` in `main.ts`). The window's own webContents lies under every view and holds the title bar strip. [window.md](docs/architecture/window.md)
 - All `ipcMain` handlers are in `main.ts` and find their window's manager through `BrowserWindow.fromWebContents(event.sender)`. `window.browserAPI` in `src/preload/preload-ui.ts` is the only bridge: a new IPC call changes the handler, the bridge object and its `Window.browserAPI` type.
 - Hotkeys are Application Menu accelerators of the command registry `src/shared/commands.ts`; what each command does is `HANDLERS` in `src/main/commands.ts`. [commands.md](docs/architecture/commands.md)
-- `browser://` pages are real tabs that load the renderer with a hash and the `preload-ui` preload. [overlay.md](docs/architecture/overlay.md#internal-browser-pages)
-- Chrome extensions run through `electron-chrome-extensions` and `electron-chrome-web-store`. [EXTENSIONS.md](docs/EXTENSIONS.md)
 
 ## Rules that break silently
 
 - A tab added or removed updates both `openOrder` and `switchHistory`. [tabs.md](docs/architecture/tabs.md#orderings)
 - Move within a tab's history with `goBack`, `goForward` or `goToHistoryIndex`, never with `loadURL`. [tabs.md](docs/architecture/tabs.md#back-and-forward)
 - Code that walks tabs writes `tab.view?.webContents?.`: a tab may have no view, and inside `destroyed` `view.webContents` is `undefined`.
-- Reorder views with `addChildView`, never by removing and adding them again. [window.md](docs/architecture/window.md#z-order-and-visibility)
 - No always-on `session.webRequest` listener: any listener disables `chrome.webRequest` and `declarativeNetRequest` for all extensions. [EXTENSIONS.md](docs/EXTENSIONS.md#request-blocking-ad-blockers)
 - JSON files in `userData` are written with `writeFileAtomic`, never `writeFileSync`. [persistence.md](docs/architecture/persistence.md)
 - Setting defaults live in `DEFAULT_SETTINGS` (`main.ts`) and in `Settings.tsx`: change both. [settings-and-search.md](docs/architecture/settings-and-search.md)
-- What a tab preload draws into a page is built with `h` / `closedShadow`, never from HTML strings (pages' Trusted Types). [preloads.md](docs/architecture/preloads.md)
-- An engine run in a page through `toString()` (find in page, Go to Heading, the element probe) references nothing outside its own body. [overlay.md](docs/architecture/overlay.md#find-in-page-srcmainfindinpagets)
 
 ## Docs
 
@@ -70,4 +64,4 @@ A change of behaviour goes into the doc of its subsystem, in the same commit; a 
 
 ## Conventions
 
-Commits follow Conventional Commits with `/`-nested scopes (`feat(renderer/TabSwitcher): …`, `fix(main/security): …`). A component is `src/renderer/components/Foo/Foo.tsx` plus `Foo.css` with BEM classes through Tailwind `@apply`; import with the `@/` alias from outside the folder. The rest: [DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md#conventions), and for overlay UI [overlay.md](docs/architecture/overlay.md#conventions).
+Commits follow Conventional Commits with `/`-nested scopes (`feat(renderer/TabSwitcher): …`). Code conventions: [DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md#conventions); overlay UI: [overlay.md](docs/architecture/overlay.md#conventions).
