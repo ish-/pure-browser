@@ -1827,14 +1827,15 @@ export class TabManager {
 
   /** Send the tab list to the switcher, in the order it was last opened with (see showTabSwitcher). */
   public broadcastTabsUpdate() {
-      if (this.uiView.webContents.isDestroyed()) return;
+      // While the window closes (⌘Q too), destroyed views read webContents undefined.
+      if (!this.uiView.webContents || this.uiView.webContents.isDestroyed()) return;
       const ids = this.tabsOrder === 'open' ? this.openOrder : this.switchHistory;
       const ordered = this.orderedTabIds();
       const simplifiedTabs: TabInfo[] = ids
           .filter(id => this.tabs.has(id))
           .map(id => {
               const t = this.tabs.get(id)!;
-              const wc = t.view && !t.view.webContents.isDestroyed() ? t.view.webContents : undefined;
+              const wc = t.view?.webContents && !t.view.webContents.isDestroyed() ? t.view.webContents : undefined;
               // Its ⌘ number, as selectTabByNumber counts
               const place = ordered.indexOf(id);
               const number = place < 8 ? place + 1 : place === ordered.length - 1 ? 9 : undefined;
