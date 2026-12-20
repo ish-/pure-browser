@@ -94,6 +94,15 @@
   }
 }
 
+/* An unfolded row's second line, under the title: past the icon (w-6) and its gap (2.5) */
+.TaskManager__details {
+  @apply col-span-full pt-1 pb-0.5 pl-[34px] text-xs text-gray-400 min-w-0 select-text;
+}
+
+.TaskManager__details-url {
+  @apply truncate text-gray-500;
+}
+
 .TaskManager__kind {
   @apply text-xs text-gray-500 shrink-0;
 }

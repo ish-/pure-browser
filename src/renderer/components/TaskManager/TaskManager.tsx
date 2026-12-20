@@ -26,8 +26,9 @@ import './TaskManager.css';
 /*
  * The task manager (overlay mode 'tasks', Shift+Esc): every process of the app with what runs in
  * it, as Chrome's lists them. The sample comes from src/main/tasks.ts once a second while open.
- * A process's numbers are on its first row; the rows under it share them, and its pid and the rest
- * are in the row's tooltip. The last row adds up the processes shown. A right click on a row opens the row's actions (the overlay has no default
+ * A process's numbers are on its first row; the rows under it share them. A click on a row (→ / ←
+ * for the selected one) unfolds a second line with its address, pid and the rest. The last row adds
+ * up the processes shown. A right click on a row opens the row's actions (the overlay has no default
  * menu outside text fields, see src/main/contextMenu.ts).
  */
 
@@ -88,7 +89,7 @@ const COLUMNS: { key: SortKey; label: string; title?: string }[] = [
   { key: 'js', label: 'JavaScript', title: 'V8 heap: live / allocated' },
 ];
 
-/** Chromium's process types as the tooltip names them */
+/** Chromium's process types as an unfolded row names them */
 const PROCESS_TYPE: Record<string, string> = { Tab: 'Renderer', GPU: 'GPU process', Browser: 'Browser process' };
 
 function loadSort(): Sort {
@@ -132,25 +133,23 @@ function since(ms: number): string {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-/** What a row's tooltip tells beside the columns: the task's address, then its process. */
-function tooltip(p: ViewProcess, task: ViewTask): string {
+/** What an unfolded row tells beside the columns: its process. */
+function processDetails(p: ViewProcess): string {
   const { info } = p;
-  const lines = [task.title];
-  if (task.url && task.url !== task.title) lines.push(task.url);
-  lines.push('');
   const type = info.type === 'Utility' && info.service ? `Utility: ${info.service}` : (PROCESS_TYPE[info.type] ?? info.type);
-  lines.push(`Process ${p.pid} · ${type}${info.sandboxed ? ', sandboxed' : ''}`);
   const started = new Date(p.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  lines.push(`Started ${started}, ${since(p.created)}`);
-  const cpuTime = info.cpuSeconds === undefined ? '' : `CPU time ${info.cpuSeconds < 60 ? `${info.cpuSeconds.toFixed(1)} s` : `${(info.cpuSeconds / 60).toFixed(1)} min`} · `;
-  lines.push(`${cpuTime}${Math.round(info.idleWakeups)} idle wake-ups/s`);
-  lines.push(
+  const parts = [`Process ${p.pid}`, `${type}${info.sandboxed ? ', sandboxed' : ''}`, `started ${started}, ${since(p.created)}`];
+  if (info.cpuSeconds !== undefined) {
+    parts.push(`CPU time ${info.cpuSeconds < 60 ? `${info.cpuSeconds.toFixed(1)} s` : `${(info.cpuSeconds / 60).toFixed(1)} min`}`);
+  }
+  parts.push(`${Math.round(info.idleWakeups)} idle wake-ups/s`);
+  parts.push(
     p.resident
-      ? `Resident ${formatKb(info.residentKb)} (≈ in Memory: its footprint is not known), peak ${formatKb(info.peakResidentKb)}`
-      : `Resident ${formatKb(info.residentKb)}, peak ${formatKb(info.peakResidentKb)}; footprint ${formatKb(p.memoryKb)}`,
+      ? `resident ${formatKb(info.residentKb)}, peak ${formatKb(info.peakResidentKb)} (its footprint is not known)`
+      : `resident ${formatKb(info.residentKb)}, peak ${formatKb(info.peakResidentKb)}`,
   );
-  if (p.tasks.length > 1) lines.push(`${p.tasks.length} tasks in this process`);
-  return lines.join('\n');
+  if (p.tasks.length > 1) parts.push(`${p.tasks.length} tasks`);
+  return parts.join(' · ');
 }
 
 function toView(processes: TaskProcess[]): ViewProcess[] {
@@ -213,6 +212,8 @@ export function TaskManager() {
   const [sort, setSort] = createSignal<Sort>(loadSort());
   /** A task id */
   const [selected, setSelected] = createSignal<string | null>(null);
+  /** The task whose row shows its details: one at a time */
+  const [expanded, setExpanded] = createSignal<string | null>(null);
   /** A process id waiting for a second ⌘⌫ */
   const [pendingEnd, setPendingEnd] = createSignal<string | null>(null);
   const [notice, setNotice] = createSignal('');
@@ -239,7 +240,7 @@ export function TaskManager() {
 
   const visibleTasks = (p: ViewProcess): ViewTask[] => {
     const q = query().trim().toLowerCase();
-    // Digits find a process by its pid, which only the tooltip shows
+    // Digits find a process by its pid, which only an unfolded row shows
     if (!q || (/^\d+$/.test(q) && String(p.pid).startsWith(q))) return p.tasks;
     return p.tasks.filter((t) => t.title.toLowerCase().includes(q) || (KIND_LABEL[t.kind] ?? '').toLowerCase().includes(q));
   };
@@ -312,6 +313,15 @@ export function TaskManager() {
     const next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
     select(list[next].t.id);
     scrollToSelected();
+  };
+
+  /** A click unfolds a row, or folds it again; the second click of a double click does neither. */
+  const clickRow = (e: MouseEvent, id: string) => {
+    if (e.detail > 1) return;
+    const fold = selected() === id && expanded() === id;
+    select(id);
+    setExpanded(fold ? null : id);
+    if (!fold) scrollToSelected();
   };
 
   const open = (task: ViewTask | undefined) => {
@@ -390,6 +400,20 @@ export function TaskManager() {
       } else if (e.key === 'PageDown' || e.key === 'PageUp') {
         e.preventDefault();
         move(e.key === 'PageDown' ? 10 : -10);
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        // → / ← unfold and fold the selected row while the caret is at the end of the search
+        const input = inputRef;
+        const atEnd = !input || (input.selectionStart === input.value.length && input.selectionEnd === input.value.length);
+        const id = selected();
+        if (!atEnd || !id) return;
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setExpanded(id);
+          scrollToSelected();
+        } else if (expanded() === id) {
+          e.preventDefault();
+          setExpanded(null);
+        }
       } else if (e.key === 'Enter') {
         e.preventDefault();
         open(current()?.t);
@@ -460,10 +484,9 @@ export function TaskManager() {
                     class="TaskManager__row"
                     classList={{ '--selected': selected() === task.id }}
                     data-task={task.id}
-                    onClick={() => select(task.id)}
+                    onClick={(e) => clickRow(e, task.id)}
                     onDblClick={() => open(task)}
                     onContextMenu={(e) => void showMenu(e, p, task)}
-                    title={tooltip(p, task)}
                   >
                     <div class="TaskManager__task">
                       <TaskIcon task={task} />
@@ -488,6 +511,14 @@ export function TaskManager() {
                           {(js) => formatHeap(js().usedKb, js().allocatedKb)}
                         </Show>
                       </span>
+                    </Show>
+                    <Show when={expanded() === task.id}>
+                      <div class="TaskManager__details">
+                        <Show when={task.url && task.url !== task.title}>
+                          <div class="TaskManager__details-url">{task.url}</div>
+                        </Show>
+                        <div>{processDetails(p)}</div>
+                      </div>
                     </Show>
                   </div>
                 )}
@@ -530,6 +561,7 @@ export function TaskManager() {
           fallback={
             <>
               <span><kbd>↵</kbd> go to tab</span>
+              <span><kbd>→</kbd> details</span>
               <span><kbd>{endKeys}</kbd> end process</span>
               <span><kbd>esc</kbd> close</span>
             </>
