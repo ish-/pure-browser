@@ -11,8 +11,9 @@ import type { TabManager } from './TabManager';
  *
  * Access is per tab and per site. A shared tab that moves to a site not allowed in
  * it (a link, a redirect, the user typing an address) is paused: the agent sees its
- * URL and nothing else until the user allows that site too. Grants are kept in
- * memory only, so they end with the tab or with the app.
+ * URL and nothing else until the user allows that site too. A tab that a shared tab's
+ * page opens (a popup, a link to a new tab) is shared with the same sites. Grants are
+ * kept in memory only, so they end with the tab or with the app.
  *
  * Every connected agent sees the same shared tabs: an MCP client's name is
  * self-reported, so there is nothing to tell agents apart by.
@@ -190,6 +191,17 @@ export function stopAllAgentAccess() {
   for (const wc of [...grants.keys()]) revoke(wc);
 }
 
+/**
+ * A shared tab's page opened another tab (TabManager's window open handler): share it with
+ * the same sites, so the agent can follow a sign-in popup or a link to a new tab. On a site
+ * not among them it starts paused, and the agent asks with request_access.
+ */
+export function shareOpenedTab(opener: WebContents, opened: WebContents) {
+  const grant = grants.get(opener);
+  if (!grant || agentTabState(opener) !== 'on' || opened.isDestroyed()) return;
+  for (const site of grant.sites) allow(opened, site);
+}
+
 /* ────── Requests from agents ────── */
 
 /** One prompt at a time, as for site permissions. */
@@ -292,6 +304,37 @@ export async function requestSiteAccess(agent: string, wc: WebContents): Promise
   if (!allowed) throw new AgentError(`The user denied ${siteLabel(site)} in this tab.`);
   // The tab may have moved on while the prompt was up: allow what was asked about.
   if (grants.has(wc) && !wc.isDestroyed()) allow(wc, site);
+}
+
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  const units = ['KB', 'MB', 'GB'];
+  let n = bytes / 1024;
+  let unit = 0;
+  while (n >= 1024 && unit < units.length - 1) {
+    n /= 1024;
+    unit++;
+  }
+  return `${n.toFixed(n < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+/**
+ * upload_file: ask before a page gets files from the disk. The user allowed the site, not
+ * the files, and a page could talk an agent into sending any file it can read.
+ */
+export async function requestUpload(agent: string, wc: WebContents, files: { path: string; size: number }[]): Promise<void> {
+  const site = siteOf(wc.getURL());
+  const list = files.map((f) => `${f.path} (${fileSize(f.size)})`).join('\n');
+  const allowed = await ask(
+    windowOf(wc),
+    `${agent} wants to upload ${files.length === 1 ? 'a file' : `${files.length} files`} to ${siteLabel(site)}`,
+    `${list}\n\nThe page “${wc.getTitle()}” will get ${files.length === 1 ? 'this file' : 'these files'}.`
+  );
+  if (!allowed) throw new AgentError('The user denied the upload. Do not ask again for the same files unless they tell you to.');
+  // The answer is for the site the prompt named.
+  if (agentTabState(wc) !== 'on' || siteOf(wc.getURL()) !== site) {
+    throw new AgentError('The tab moved to another site or was unshared meanwhile, so nothing was uploaded.');
+  }
 }
 
 /** close_tab, for a shared tab. */

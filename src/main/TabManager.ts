@@ -7,7 +7,7 @@ import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls
 import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
-import { agentTabState, AgentTab, AgentTabState } from './agentAccess';
+import { agentTabState, AgentTab, AgentTabState, shareOpenedTab } from './agentAccess';
 import { loadFavicon } from './favicon';
 import { fadeOutAndClose } from './tabCloseFade';
 import { dimPage, undimPage, dimWhileNavigating, PageLoadDim } from './pageLoadDim';
@@ -377,13 +377,16 @@ export class TabManager {
         // page loads in a view of our own: one Chromium created never reads hidden, whatever its
         // view does (syncTabVisibility). A window.open() made with ⌘ held loses its opener here.
         if (disposition === 'background-tab') {
-          this.openTabInBackground(url, id, {
+          const newId = this.openTabInBackground(url, id, {
             httpReferrer: referrer,
             ...(postBody ? {
               postData: postBody.data,
               extraHeaders: `Content-Type: ${postBody.contentType}${postBody.boundary ? `; boundary=${postBody.boundary}` : ''}`,
             } : {}),
           });
+          // A shared tab's page shares the tabs it opens (agentAccess.ts).
+          const opened = this.tabs.get(newId)?.view?.webContents;
+          if (opened) shareOpenedTab(view.webContents, opened);
           return { action: 'deny' };
         }
         return {
@@ -398,6 +401,7 @@ export class TabManager {
             const adopt = (options as { webContents?: Electron.WebContents }).webContents;
             if (!adopt) throw new Error('Sygn: window.open without a webContents');
             const newId = this.openTab(url, true, id, adopt);
+            shareOpenedTab(view.webContents, adopt);
             return this.tabs.get(newId)?.view?.webContents ?? adopt;
           },
         };
