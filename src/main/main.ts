@@ -1096,33 +1096,40 @@ ipcMain.on('downloads:clear', () => {
 });
 
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
-// Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId).
+// Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId), or with
+// ⌥ held (`acrossTabs`) through the window's places across tabs (TabManager.moveInTimeline).
 
 // When each tab last navigated by swipe. The swipe's inertia keeps arriving at the new
 // page, and the preload must not read it as a new swipe.
 const lastGestureNavAt = new WeakMap<WebContents, number>();
 
-ipcMain.on('nav-gesture-back', (event) => {
+ipcMain.on('nav-gesture-back', (event, acrossTabs?: boolean) => {
   const wc = event.sender;
-  console.log(`[nav-gesture] BACK received – wcId=${wc.id}, url=${wc.getURL()}`);
+  console.log(`[nav-gesture] BACK${acrossTabs ? ' across tabs' : ''} received – wcId=${wc.id}, url=${wc.getURL()}`);
   lastGestureNavAt.set(wc, Date.now());
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
-      // A tab with nothing to go back to may close and show its opener: that page gets the inertia then.
-      const shown = manager.goBackByWebContentsId(wc.id);
+      // A tab with nothing to go back to may close and show its opener, and a move across tabs shows
+      // another tab: that page gets the inertia then.
+      const shown = acrossTabs === true ? manager.moveInTimelineByGesture(-1) : manager.goBackByWebContentsId(wc.id);
       if (shown) lastGestureNavAt.set(shown, Date.now());
       break;
     }
   }
 });
 
-ipcMain.on('nav-gesture-forward', (event) => {
+ipcMain.on('nav-gesture-forward', (event, acrossTabs?: boolean) => {
   const wc = event.sender;
-  console.log(`[nav-gesture] FORWARD received – wcId=${wc.id}, url=${wc.getURL()}`);
+  console.log(`[nav-gesture] FORWARD${acrossTabs ? ' across tabs' : ''} received – wcId=${wc.id}, url=${wc.getURL()}`);
   lastGestureNavAt.set(wc, Date.now());
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
-      manager.goForwardByWebContentsId(wc.id);
+      if (acrossTabs === true) {
+        const shown = manager.moveInTimelineByGesture(1);
+        if (shown) lastGestureNavAt.set(shown, Date.now());
+      } else {
+        manager.goForwardByWebContentsId(wc.id);
+      }
       break;
     }
   }
@@ -1176,7 +1183,8 @@ ipcMain.on('tab:frame', (event) => {
 });
 
 // Asked by the gesture preload once per horizontal gesture: whether the tab can go back / forward,
-// whether macOS allows two-finger swipe navigation, and how long ago the last swipe navigated.
+// and the window across tabs (the swipe with ⌥ held), whether macOS allows two-finger swipe
+// navigation, and how long ago the last swipe navigated.
 ipcMain.handle('nav-can-navigate', (event) => {
   const wc = event.sender;
   const swipeEnabled = process.platform !== 'darwin' || systemPreferences.isSwipeTrackingFromScrollEventsEnabled();
@@ -1185,10 +1193,16 @@ ipcMain.handle('nav-can-navigate', (event) => {
   const sinceGestureNavMs = navAt === undefined ? null : Date.now() - navAt;
   for (const manager of windowManagers.values()) {
     if (manager.hasTabWebContents(wc.id)) {
-      return { ...manager.canNavigateByWebContentsId(wc.id), swipeEnabled, sinceGestureNavMs };
+      return {
+        ...manager.canNavigateByWebContentsId(wc.id),
+        canGoBackAcrossTabs: manager.canMoveInTimeline(-1),
+        canGoForwardAcrossTabs: manager.canMoveInTimeline(1),
+        swipeEnabled,
+        sinceGestureNavMs,
+      };
     }
   }
-  return { canGoBack: false, canGoForward: false, backClosesTab: false, swipeEnabled, sinceGestureNavMs };
+  return { canGoBack: false, canGoForward: false, backClosesTab: false, canGoBackAcrossTabs: false, canGoForwardAcrossTabs: false, swipeEnabled, sinceGestureNavMs };
 });
 
 function loadSession() {

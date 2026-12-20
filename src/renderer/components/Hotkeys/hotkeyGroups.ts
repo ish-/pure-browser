@@ -60,7 +60,10 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
       { keys: keysOf('tab.openFile'), label: 'Open a file in a new tab (or drop it on the window)' },
       { keys: keysOf('nav.back', 'nav.forward'), label: 'Back / forward' },
       ...(isMac ? [{ keys: [], gesture: 'Two-finger swipe', label: 'Back / forward' }] : []),
-      { keys: keysOf('nav.backAcrossTabs', 'nav.forwardAcrossTabs'), label: 'Back / forward across tabs' },
+      // The window's timeline of places, tab switches included (TabManager.moveInTimeline).
+      { keys: keysOf('nav.backAcrossTabs', 'nav.forwardAcrossTabs'), label: 'Back / forward through recent places' },
+      // The swipe of preload-tab.ts with ⌥ held.
+      ...(isMac ? [{ keys: [], gesture: '⌥ + two-finger swipe', label: 'Back / forward through recent places' }] : []),
       { keys: keysOf('page.reload'), label: 'Reload' },
       { keys: keysOf('page.hardReload'), label: 'Reload, bypassing the cache' },
     ],

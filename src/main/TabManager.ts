@@ -1127,6 +1127,29 @@ export class TabManager {
    * places that no longer exist (tab closed, or its history entry replaced).
    */
   public moveInTimeline(direction: -1 | 1): boolean {
+    const target = this.timelineTarget(direction);
+    if (!target) return false;
+    this.timeline[target.pos].index = target.index;
+    this.timelinePos = target.pos;
+    this.goToLocation(target.tab, target.index);
+    return true;
+  }
+
+  /** Whether back (-1) or forward (1) across tabs has a place to go: the swipe with ⌥ asks before it shows its arrow. */
+  public canMoveInTimeline(direction: -1 | 1): boolean {
+    return this.timelineTarget(direction) !== null;
+  }
+
+  /**
+   * Back or forward across tabs by the swipe with ⌥ held (preload-tab). Returns the page that shows
+   * the result, which the swipe's leftover inertia reaches next, or null if nothing happened.
+   */
+  public moveInTimelineByGesture(direction: -1 | 1): Electron.WebContents | null {
+    return this.moveInTimeline(direction) ? this.activeWebContents() ?? null : null;
+  }
+
+  /** The nearest place back (-1) or forward (1) in the timeline that still exists, and its history index. */
+  private timelineTarget(direction: -1 | 1): { pos: number; tab: TabData; index: number } | null {
     for (let i = this.timelinePos + direction; i >= 0 && i < this.timeline.length; i += direction) {
       const loc = this.timeline[i];
       const tab = this.tabs.get(loc.tabId);
@@ -1135,12 +1158,9 @@ export class TabManager {
       const index = entries[loc.index] === loc.url ? loc.index : entries.lastIndexOf(loc.url);
       if (index < 0) continue;
       if (tab.id === this.activeTabId && index === tab.navHistory.currentIndex) continue; // already here
-      loc.index = index;
-      this.timelinePos = i;
-      this.goToLocation(tab, index);
-      return true;
+      return { pos: i, tab, index };
     }
-    return false;
+    return null;
   }
 
   private goToLocation(tab: TabData, index: number) {

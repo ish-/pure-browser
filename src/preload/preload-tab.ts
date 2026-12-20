@@ -69,6 +69,9 @@ document.addEventListener('DOMContentLoaded', () => {
 // - Navigation is decided on release, not when the threshold is crossed, so
 //   pulling back before lifting cancels, as in Chrome. A fast flick commits
 //   from a shorter travel.
+// - With ⌥/Alt held while the gesture's owner is decided, it goes back or
+//   forward across tabs (TabManager.moveInTimeline) instead of in the tab's own
+//   history, with a double chevron for an arrow.
 // ---------------------------------------------------------------------------
 (() => {
   // Tunables. Distances are CSS px of wheel delta, as the page sees them unless pinch-zoomed in.
@@ -101,10 +104,16 @@ document.addEventListener('DOMContentLoaded', () => {
     canGoBack: boolean;
     canGoForward: boolean;
     backClosesTab: boolean;     // back closes the tab and returns to its opener (TabManager.backClosesTab)
+    canGoBackAcrossTabs: boolean;     // the window's places across tabs, for the swipe with ⌥
+    canGoForwardAcrossTabs: boolean;
     swipeEnabled: boolean;      // macOS "Swipe between pages" with two fingers
     sinceGestureNavMs: number | null;  // since this tab last navigated by swipe; null: never
   }
-  const NO_NAV: NavInfo = { canGoBack: false, canGoForward: false, backClosesTab: false, swipeEnabled: false, sinceGestureNavMs: null };
+  const NO_NAV: NavInfo = {
+    canGoBack: false, canGoForward: false, backClosesTab: false,
+    canGoBackAcrossTabs: false, canGoForwardAcrossTabs: false,
+    swipeEnabled: false, sinceGestureNavMs: null,
+  };
 
   /** Tracks whether the deltas decay like inertia. `mag` is the delta size on the gesture's axis. */
   interface Decay {
@@ -134,6 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
     shown: number;          // what the arrow shows; frozen while inertia is suspected
     decay: Decay;
     fresh: boolean;         // split off by fingers back on the pad: not leftover inertia
+    acrossTabs: boolean;    // ⌥ held while pending: through the window's places across tabs
   }
 
   let gesture: Gesture | null = null;
@@ -188,8 +198,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     .circle--reached .arrow { color: #fff; }
     .arrow--forward { transform: scaleX(-1); }
-    .arrow .close, .arrow--close polyline { display: none; }
-    .arrow--close .close { display: inline; }
+    .arrow .close, .arrow .across, .arrow--close polyline, .arrow--across polyline { display: none; }
+    .arrow--close .close, .arrow--across .across { display: inline; }
   `;
 
   function ensureIndicator(): boolean {
@@ -203,6 +213,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const arrow = h('svg:svg', { class: 'arrow', viewBox: '0 0 24 24' },
         h('svg:polyline', { ...stroke, points: '15,6 9,12 15,18', 'stroke-linejoin': 'round' }),
         h('svg:path', { ...stroke, class: 'close', d: 'M7,7 L17,17 M17,7 L7,17' }),
+        h('svg:path', { ...stroke, class: 'across', d: 'M12,6 L6,12 L12,18 M18,6 L12,12 L18,18', 'stroke-linejoin': 'round' }),
       );
       const circle = h('div', { class: 'circle' }, arrow) as HTMLDivElement;
       const overlay = h('div', { class: 'overlay' }, circle) as HTMLDivElement;
@@ -248,9 +259,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /**
    * The arrow follows the fingers: no transition on transform.
-   * @param close Releasing closes the tab (back with nothing to go back to): a cross, not an arrow.
+   * @param mark What releasing does besides moving in the tab's history: closes the tab (back with
+   *   nothing to go back to), a cross; moves across tabs (⌥ held), a double chevron.
    */
-  function showIndicator(dir: Dir, travel: number, close: boolean) {
+  function showIndicator(dir: Dir, travel: number, mark: 'close' | 'across' | null) {
     const ratio = progress(travel);
     // Touch the page DOM only once there is something to show.
     const appearing = !indicatorVisible();
@@ -261,7 +273,8 @@ document.addEventListener('DOMContentLoaded', () => {
     host!.style.removeProperty('display');
     overlayEl!.className = `overlay overlay--${dir}`;
     arrowEl!.classList.toggle('arrow--forward', dir === 'forward');
-    arrowEl!.classList.toggle('arrow--close', close);
+    arrowEl!.classList.toggle('arrow--close', mark === 'close');
+    arrowEl!.classList.toggle('arrow--across', mark === 'across');
     circleEl!.className = travel >= COMMIT_PX ? 'circle circle--reached' : 'circle';
     circleEl!.style.transform = `translateX(${circleOffset(dir, ratio)}px)`;
     circleEl!.style.opacity = '1';
@@ -405,8 +418,13 @@ document.addEventListener('DOMContentLoaded', () => {
       shown: 0,
       decay: newDecay(Math.abs(dx) + Math.abs(dy)),
       fresh,
+      acrossTabs: e.altKey,
     };
   }
+
+  /** The indicator's mark for the swipe `g` (see showIndicator). */
+  const markOf = (g: Gesture) =>
+    g.acrossTabs ? 'across' : g.dir === 'back' && g.nav?.backClosesTab ? 'close' : null;
 
   function toPage(g: Gesture, why: string) {
     log(`page owns the gesture: ${why}`);
@@ -437,7 +455,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const dir: Dir = g.sumX < 0 ? 'back' : 'forward';
     if (!g.nav.swipeEnabled) return toPage(g, 'swipe between pages is off in macOS settings');
-    if (!(dir === 'back' ? g.nav.canGoBack : g.nav.canGoForward)) return toPage(g, `no ${dir} history`);
+    const can = g.acrossTabs
+      ? (dir === 'back' ? g.nav.canGoBackAcrossTabs : g.nav.canGoForwardAcrossTabs)
+      : (dir === 'back' ? g.nav.canGoBack : g.nav.canGoForward);
+    if (!can) return toPage(g, `no ${dir} history${g.acrossTabs ? ' across tabs' : ''}`);
     const since = g.nav.sinceGestureNavMs;
     // Fingers starting a swipe speed up; leftover inertia does not, though a page that was not
     // drawing yet gets its first events merged into one big delta, which breaks a run of decay.
@@ -454,15 +475,15 @@ document.addEventListener('DOMContentLoaded', () => {
     g.travel = ax;
     g.shown = ax;
     g.events = [];
-    log(`swipe ${dir}`);
-    showIndicator(dir, g.shown, dir === 'back' && g.nav.backClosesTab);
+    log(`swipe ${dir}${g.acrossTabs ? ' across tabs' : ''}`);
+    showIndicator(dir, g.shown, markOf(g));
   }
 
   function finish(g: Gesture, commit: boolean, why: string) {
     log(`${commit ? 'COMMIT' : 'cancel'} ${g.dir} (${why}), shown=${g.shown.toFixed(0)}, speed=${g.decay.startSpeed.toFixed(2)}`);
     g.phase = 'done';
     // Navigate first: the arrow is only drawn, and nothing that goes wrong with it may cancel the swipe.
-    if (commit) ipcRenderer.send(g.dir === 'back' ? 'nav-gesture-back' : 'nav-gesture-forward');
+    if (commit) ipcRenderer.send(g.dir === 'back' ? 'nav-gesture-back' : 'nav-gesture-forward', g.acrossTabs);
     releaseIndicator(g.dir, commit);
   }
 
@@ -508,6 +529,8 @@ document.addEventListener('DOMContentLoaded', () => {
         log('fingers back on the pad: new gesture');
         startGesture(e, dx, dy, true);
       } else if (g0.phase === 'pending') {
+        // ⌥ may go down a moment after the fingers do.
+        if (e.altKey) g0.acrossTabs = true;
         g0.sumX += dx;
         g0.sumY += dy;
         g0.events.push(e);
@@ -521,7 +544,7 @@ document.addEventListener('DOMContentLoaded', () => {
             finish(g0, shouldCommit(g0.shown, g0.decay.startSpeed), 'inertia');
           } else {
             if (!g0.decay.suspect) g0.shown = Math.max(g0.travel, 0);
-            showIndicator(g0.dir, g0.shown, g0.dir === 'back' && !!g0.nav?.backClosesTab);
+            showIndicator(g0.dir, g0.shown, markOf(g0));
           }
         }
       }
