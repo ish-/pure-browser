@@ -19,7 +19,7 @@ import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
+import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { setupDisplayCapture } from './displayCapture';
@@ -477,7 +477,7 @@ function createWindow(initialState?: WindowState) {
 
   mainWindow.contentView.addChildView(uiView);
   // Before the TabManager, so that its first layout already leaves room for the strip.
-  setWindowControls(mainWindow, browserSettings.showWindowControls === true);
+  setWindowControls(mainWindow, titleBarMode());
 
   registerContextMenu(uiView.webContents);
   
@@ -565,17 +565,17 @@ ipcMain.on('toggle-tab-mute', (event, tabId) => {
   if (win) windowManagers.get(win.id)?.toggleTabMute(String(tabId));
 });
 
-// Buttons of the title bar strip. Only the window's own webContents hosts it.
+// Buttons of the title bar strip: the window's own webContents, or the auto-hiding strip's view.
 ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || event.sender !== win.webContents || !TITLE_BAR_ACTIONS.includes(action)) return;
+  if (!win || event.sender !== titleBarContents(win) || !TITLE_BAR_ACTIONS.includes(action)) return;
   windowManagers.get(win.id)?.titleBarAction(action);
 });
 
 // An extension icon in the title bar strip: its popup, below the icon.
 ipcMain.on('titlebar:extension-popup', (event, extensionId: string, popupPath: string, anchorRect: Partial<Electron.Rectangle>) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || event.sender !== win.webContents) return;
+  if (!win || event.sender !== titleBarContents(win)) return;
   windowManagers.get(win.id)?.hideUi();
   // The rect is in strip coordinates; openPopupWindow takes overlay ones, which start below the strip.
   const anchor = {
@@ -739,13 +739,19 @@ ipcMain.on('settings:reset', () => {
 
 const WINDOW_CONTROLS_MENU_ID = 'show-window-controls';
 
+/** `showWindowControls` pins the title bar above the page; without it the bar slides over the page on hover (titleBarAutoHide.ts). */
+function titleBarMode(): TitleBarMode {
+  return browserSettings.showWindowControls === true ? 'pinned' : 'auto';
+}
+
 /** Apply `showWindowControls` to every open window and re-lay out its views; sync the View menu checkbox. */
 function applyWindowControls() {
   const show = browserSettings.showWindowControls === true;
+  const mode = titleBarMode();
   for (const [id, manager] of windowManagers) {
     const win = BrowserWindow.fromId(id);
     if (!win) continue;
-    setWindowControls(win, show);
+    setWindowControls(win, mode);
     manager.updateBounds();
   }
   const item = Menu.getApplicationMenu()?.getMenuItemById(WINDOW_CONTROLS_MENU_ID);

@@ -3,7 +3,7 @@ import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { trackTab, markActiveTab } from './extensions';
-import { setTitleBarInfo, titleBarInset, TitleBarAction } from './windowControls';
+import { onTitleBarFocus, setTitleBarInfo, titleBarContents, titleBarInset, TitleBarAction } from './windowControls';
 import { pageColor } from './pageColor';
 import { findInPage, findStep, clearFind, prepareFindClick, sendClick, EMPTY_FIND_RESULT, FindOptions, FindResult } from './findInPage';
 import { listOutline, previewOutline, commitOutline, cancelOutline, EMPTY_OUTLINE, OutlineResult } from './pageOutline';
@@ -237,6 +237,10 @@ export class TabManager {
     });
     this.mainWindow.webContents.on('focus', handBackFocus);
     this.mainWindow.on('focus', handBackFocus);
+    // The auto-hiding strip (titleBarAutoHide.ts) takes it on a click too.
+    onTitleBarFocus(this.mainWindow, () => {
+      if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+    });
   }
 
   /** Give the keyboard to what is in front: the open overlay, else the active tab. */
@@ -1705,7 +1709,10 @@ export class TabManager {
       const wc = t?.view?.webContents;
       if (t && wc && !wc.isDestroyed()) tabs.push({ id, title: t.title, url: t.url, favicon: t.favicon, webContents: wc });
     }
-    return { overlay: this.uiView.webContents, titleBar: this.mainWindow.webContents, tabs };
+    // The window's own webContents, and the auto-hiding strip's while there is one
+    const strip = titleBarContents(this.mainWindow);
+    const titleBars = [this.mainWindow.webContents, ...(strip && strip !== this.mainWindow.webContents ? [strip] : [])];
+    return { overlay: this.uiView.webContents, titleBars, tabs };
   }
 
   /** Web tabs with a live view, in open order. browser:// pages are never offered to agents. */

@@ -436,7 +436,7 @@ export function Settings() {
         </div>
       </Row>
 
-      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Toggle with ${mod} ⇧ B`}>
+      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${mod} ⇧ B`}>
         <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
       </Row>
 

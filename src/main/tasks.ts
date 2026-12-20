@@ -61,7 +61,8 @@ export interface TaskProcess {
 /** What TabManager.taskPages gives for a window. */
 export interface TaskPages {
   overlay: WebContents;
-  titleBar: WebContents;
+  /** The window's own webContents (the pinned strip, or blank), and the auto-hiding strip's view */
+  titleBars: WebContents[];
   tabs: { id: string; title: string; url: string; favicon?: string; webContents: WebContents }[];
 }
 
@@ -250,7 +251,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>): Promise<TaskP
   for (const [windowId, manager] of managers) {
     const pages = manager.taskPages();
     if (liveContents(pages.overlay)) browserUi.add(addPage(pages.overlay, { kind: 'ui', title: 'Overlay' }, true));
-    if (liveContents(pages.titleBar)) browserUi.add(addPage(pages.titleBar, { kind: 'ui', title: 'Title bar' }, true));
+    for (const wc of pages.titleBars) if (liveContents(wc)) browserUi.add(addPage(wc, { kind: 'ui', title: 'Title bar' }, true));
     for (const tab of pages.tabs) {
       if (!liveContents(tab.webContents)) continue;
       const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
@@ -348,8 +349,8 @@ export function endTaskProcess(pid: number, created: number, managers: ReadonlyM
   if (!known || known.created !== created || !known.endable) return false;
   // The browser's UI may have moved into this process since the sample
   for (const manager of managers.values()) {
-    const { overlay, titleBar } = manager.taskPages();
-    if ([overlay, titleBar].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
+    const { overlay, titleBars } = manager.taskPages();
+    if ([overlay, ...titleBars].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
   }
   const host = webContents.getAllWebContents().find((wc) => liveContents(wc) && wc.getOSProcessId() === pid);
   if (host) {

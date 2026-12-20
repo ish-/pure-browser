@@ -15,13 +15,17 @@
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
  * window.browserAction API as the Extensions overlay. Page-controlled text (URL, title,
- * extension titles and badges) goes in with textContent only.
+ * extension titles and badges) goes in with textContent only. Loaded with the fragment #autohide,
+ * the page is the auto-hiding strip (titleBarAutoHide.ts), which main slides in and out with reveal().
  */
 
 import { CommandId, commandAccelerator } from '../shared/commands';
 
 /** Height of a standard macOS title bar; the traffic lights are centred in it. */
 export const TITLE_BAR_HEIGHT = 28;
+
+/** How long the auto-hiding strip (titleBarAutoHide.ts) takes to slide in or out. */
+export const TITLE_BAR_SLIDE_MS = 120;
 
 /** macOS draws the window buttons itself (traffic lights); elsewhere the strip does. */
 const IS_MAC = process.platform === 'darwin';
@@ -133,6 +137,9 @@ const HTML = `<!DOCTYPE html>
     background: var(--bg); box-shadow: inset 0 -1px var(--edge);
     transition: background-color .2s;
   }
+  /* Auto-hiding (URL fragment #autohide, titleBarAutoHide.ts): above the view until reveal(true) slides it down over the page. */
+  :root.autohide #bar { transform: translateY(-100%); transition: background-color .2s, transform ${TITLE_BAR_SLIDE_MS}ms ease-out; }
+  :root.autohide.revealed #bar { transform: none; }
   .group { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 2px; }
   /* On macOS right of the traffic lights, which end at about 70px. */
   #nav { left: ${IS_MAC ? 80 : 8}px; }
@@ -227,6 +234,11 @@ const HTML = `<!DOCTYPE html>
   let info = { url: '', loading: false, canGoBack: false, canGoForward: false };
   let timer = 0;
   let frame = 0;
+
+  // Set before the first style, so the first reveal slides too.
+  if (location.hash === '#autohide') document.documentElement.classList.add('autohide');
+  /** The auto-hiding strip slides in (true) or out; main hides its view once it is out. */
+  window.reveal = (on) => document.documentElement.classList.toggle('revealed', on);
 
   const send = (action) => window.browserAPI?.titleBarAction(action);
   const rectOf = (el) => {

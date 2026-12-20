@@ -1,10 +1,13 @@
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, WebContents } from 'electron';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
+import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
 
 /**
- * Optional window controls (setting `showWindowControls`).
+ * Window controls: the strip pinned above the page while the setting `showWindowControls` is on
+ * (mode 'pinned'), otherwise the strip of titleBarAutoHide.ts (mode 'auto'), which slides over
+ * the page from the top on hover. Mode 'off' is only where a window starts.
  *
  * The window stays frameless: `frame` cannot change on a live window, but on
  * macOS traffic lights can be shown on a frameless one with
@@ -17,7 +20,7 @@ import type { ExtensionNotice } from './extensionUpdates';
  * overlaps the strip, so the drag region cannot swallow clicks meant for a tab.
  *
  * The strip's buttons send TitleBarActions through preload-ui
- * ('titlebar:action', handled in main.ts by TabManager.titleBarAction);
+ * ('titlebar:action', handled in main.ts by TabManager.titleBarAction, from titleBarContents only);
  * extension icons open popups with 'titlebar:extension-popup'. TabManager
  * reports what the strip shows through setTitleBarInfo.
  */
@@ -54,41 +57,63 @@ export type TitleBarColorMode = 'system' | 'page' | 'custom';
 let colorMode: TitleBarColorMode = 'system';
 let customColor = '#2e3440';
 
-const shown = new WeakSet<BrowserWindow>();
-/** Windows whose strip page has loaded and defines update(). */
-const ready = new WeakSet<BrowserWindow>();
+/** No strip (a new window), the strip above the views, or the strip that slides over them on hover (titleBarAutoHide.ts). */
+export type TitleBarMode = 'off' | 'pinned' | 'auto';
+
+const modes = new WeakMap<BrowserWindow, TitleBarMode>();
+/** Per window, the webContents whose strip page has loaded and defines update(). */
+const ready = new WeakMap<BrowserWindow, WebContents>();
+/** Per window, what gives the keyboard back to the overlay or the tab when the auto-hiding strip takes it (TabManager). */
+const focusHandlers = new WeakMap<BrowserWindow, () => void>();
 /** Latest info per window as JSON, kept while the strip is hidden so that showing it starts current. */
 const titleBarInfo = new WeakMap<BrowserWindow, string>();
 
 /** Windows whose maximize state the strip follows (its maximize button turns into restore). */
 const watched = new WeakSet<BrowserWindow>();
 
-/** Show or hide the drag strip, and on macOS the traffic lights. The caller re-lays out the views. */
-export function setWindowControls(win: BrowserWindow, show: boolean) {
-  if (win.isDestroyed() || shown.has(win) === show) return;
-  if (show) shown.add(win);
-  else shown.delete(win);
+/** Show, hide or auto-hide the drag strip, and on macOS the traffic lights. The caller re-lays out the views. */
+export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
+  const was = modes.get(win) ?? 'off';
+  if (win.isDestroyed() || was === mode) return;
+  modes.set(win, mode);
   ready.delete(win);
-  if (process.platform === 'darwin') win.setWindowButtonVisibility(show);
-  if (show && !watched.has(win)) {
+  if (was === 'auto') stopAutoHide(win);
+  // While auto, the traffic lights come and go with the strip (titleBarAutoHide.ts).
+  if (process.platform === 'darwin') win.setWindowButtonVisibility(mode === 'pinned');
+  if (mode !== 'off' && !watched.has(win)) {
     watched.add(win);
     win.on('maximize', () => pushTitleBarInfo(win));
     win.on('unmaximize', () => pushTitleBarInfo(win));
   }
-  win.webContents
-    .loadURL(show ? TITLE_BAR_PAGE_URL : 'about:blank')
-    .then(() => {
-      if (!show || !shown.has(win)) return;
-      ready.add(win);
-      pushTitleBarInfo(win);
-    })
-    // A quick off/on supersedes the previous load, which then rejects with ERR_ABORTED.
-    .catch(() => {});
+  const loaded = (wc: WebContents) => {
+    if (modes.get(win) !== mode) return;
+    ready.set(win, wc);
+    pushTitleBarInfo(win);
+  };
+  if (mode === 'pinned' || was === 'pinned') {
+    win.webContents
+      .loadURL(mode === 'pinned' ? TITLE_BAR_PAGE_URL : 'about:blank')
+      .then(() => { if (mode === 'pinned') loaded(win.webContents); })
+      // A quick off/on supersedes the previous load, which then rejects with ERR_ABORTED.
+      .catch(() => {});
+  }
+  if (mode === 'auto') startAutoHide(win, loaded, () => focusHandlers.get(win)?.());
 }
 
 /** Space above the child views. In full screen macOS shows its own title bar on hover. */
 export function titleBarInset(win: BrowserWindow): number {
-  return shown.has(win) && !win.isFullScreen() ? TITLE_BAR_HEIGHT : 0;
+  return modes.get(win) === 'pinned' && !win.isFullScreen() ? TITLE_BAR_HEIGHT : 0;
+}
+
+/** The webContents hosting `win`'s strip, the only one whose 'titlebar:*' messages count; undefined while off. */
+export function titleBarContents(win: BrowserWindow): WebContents | undefined {
+  const mode = modes.get(win);
+  return mode === 'pinned' ? win.webContents : mode === 'auto' ? autoHideContents(win) : undefined;
+}
+
+/** Call `handler` when the auto-hiding strip takes the keyboard, which it has no use for. */
+export function onTitleBarFocus(win: BrowserWindow, handler: () => void) {
+  focusHandlers.set(win, handler);
 }
 
 /** Strips outside TabManager's windows (extension popups) that follow the colour settings. */
@@ -126,12 +151,13 @@ export function setTitleBarInfo(win: BrowserWindow, info: TitleBarInfo) {
 
 function pushTitleBarInfo(win: BrowserWindow) {
   const json = titleBarInfo.get(win);
-  if (!json || !ready.has(win) || win.isDestroyed()) return;
+  const wc = ready.get(win);
+  if (!json || !wc || wc.isDestroyed() || win.isDestroyed()) return;
   const info: TitleBarInfo = JSON.parse(json);
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
   const color = titleBarColor(() => info.pageColor);
   const maximized = win.isMaximized();
-  win.webContents
+  wc
     .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice })})`)
     .catch(() => {});
 }
