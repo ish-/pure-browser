@@ -7,14 +7,16 @@
  * the window's centre whatever the widths of the button groups: the active tab's
  * URL, host a little brighter than the rest but quieter than the title, with a braille
  * spinner while it loads, then the page's icon (a globe without one) and title, each aligned left in its half. A click on either opens the omnibar on
- * the current tab, like ⌘L. Right: extension action icons with badges, then
+ * the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
+ * action's title and the first three of the extension's hotkeys, ".." for more), then
  * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧B, the
  * setting showWindowControls: a window whose top band is solid in the pinned strip,
  * dashed in the auto-hiding one), and outside macOS minimize, maximize (restore while maximized) and close.
  * The buttons, their tooltips (what each is for, with its hotkey) and which of them
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
- * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden, framed }
+ * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
+ * extensionKeys, framed }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -437,6 +439,8 @@ const HTML = `<!DOCTYPE html>
     for (const id in TIPS) $(id).hidden = hidden.includes(id);
     showAgent(info.agent);
     showExtensionNotice(info.extensionNotice);
+    extensionKeys = info.extensionKeys || {};
+    showExtensionTips();
     applyColor(info.color);
     document.documentElement.classList.toggle('framed', !!info.framed);
     showUrl(info.url);
@@ -470,12 +474,29 @@ const HTML = `<!DOCTYPE html>
 
   /* ── Extension actions, as in the Extensions overlay ── */
   let actionState = { actions: [] };
+  /** Each extension's hotkeys (extensionKeys in extensionCommands.ts), those of a click first; from update(). */
+  let extensionKeys = {};
 
   /** Per-tab values (title, badge, popup) override the extension-wide ones. */
   function tabValue(action, key) {
     const tabId = actionState.activeTabId;
     const perTab = tabId !== undefined ? action.tabs?.[tabId]?.[key] : undefined;
     return perTab ?? action[key];
+  }
+
+  /** "Bitwarden (⇧⌘Y, ⇧⌘L, ⇧⌘9, ..)": the extension's title and its first three hotkeys, ".." when it has more. */
+  function extensionTip(action) {
+    const title = tabValue(action, 'title') || '';
+    const keys = extensionKeys[action.id] || [];
+    if (keys.length === 0) return title;
+    const shown = keys.slice(0, 3).join(', ') + (keys.length > 3 ? ', ..' : '');
+    return title ? title + ' (' + shown + ')' : shown;
+  }
+
+  /** The hotkeys came after the icons were drawn, or changed. The icons are in the order of actionState. */
+  function showExtensionTips() {
+    const icons = $('extension-icons').children;
+    actionState.actions.forEach((action, i) => { if (icons[i]) icons[i].title = extensionTip(action); });
   }
 
   function activate(action, eventType, el) {
@@ -493,7 +514,7 @@ const HTML = `<!DOCTYPE html>
       const el = document.createElement('button');
       el.className = 'btn ext';
       el.tabIndex = -1;
-      el.title = tabValue(action, 'title') || '';
+      el.title = extensionTip(action);
       const img = document.createElement('img');
       const params = new URLSearchParams({ tabId: String(state.activeTabId ?? -1), partition: PARTITION });
       const modified = tabValue(action, 'iconModified');

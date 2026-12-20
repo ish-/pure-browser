@@ -320,6 +320,19 @@ export function extensionCommandsMenu(
   return { label: 'Extensions', submenu: items.length > 0 ? [...head, { type: 'separator' }, ...items] : head };
 }
 
+/**
+ * The keys each extension has here, as the platform writes them, for its icon's tooltip in the
+ * title bar: the keys of `_execute_action` first (they do what a click on the icon does), then
+ * the others in manifest order. As of the last menu built; extensions without keys are left out.
+ */
+export function extensionKeys(): Record<string, string[]> {
+  const keys: Record<string, string[]> = {};
+  const bound = commands.filter((c) => c.accelerator);
+  const ordered = [...bound.filter((c) => EXECUTE_ACTION.has(c.name)), ...bound.filter((c) => !EXECUTE_ACTION.has(c.name))];
+  for (const command of ordered) (keys[command.extensionId] ??= []).push(displayShortcut(command.accelerator));
+  return keys;
+}
+
 /* ────── Running ────── */
 
 function isOwnPage(url: string, extensionId: string): boolean {

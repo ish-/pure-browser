@@ -199,7 +199,7 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const tips = titleBarTips();
   const framed = hasPageBorder();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, hidden: hiddenButtons, tips, framed })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed })})`)
     .catch(() => {});
 }
 
@@ -226,5 +226,15 @@ let extensionNotice: ExtensionNotice | null = null;
 export function setExtensionNotice(notice: ExtensionNotice | null) {
   if (JSON.stringify(notice) === JSON.stringify(extensionNotice)) return;
   extensionNotice = notice;
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+}
+
+/** App-wide: each extension's hotkeys (extensionKeys in extensionCommands.ts), shown in its icon's tooltip. */
+let extensionKeys: Record<string, string[]> = {};
+
+/** The extensions' hotkeys changed (the menu was built again): their icons' tooltips follow. */
+export function setExtensionKeys(keys: Record<string, string[]>) {
+  if (JSON.stringify(keys) === JSON.stringify(extensionKeys)) return;
+  extensionKeys = keys;
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }

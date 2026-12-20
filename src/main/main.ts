@@ -5,7 +5,7 @@ import { TabManager, TabManagerState } from './TabManager';
 import { registerContextMenu, popupListMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
-import { setupExtensionCommands, extensionCommandsMenu } from './extensionCommands';
+import { setupExtensionCommands, extensionCommandsMenu, extensionKeys } from './extensionCommands';
 import { setupExtensionInstallEvents } from './extensionInstallEvents';
 import {
   watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
@@ -20,7 +20,7 @@ import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
-import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars, setPageColorTone } from './windowControls';
+import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
@@ -495,6 +495,8 @@ function setupMenu() {
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
+  // The keys the extensions got, for their icons' tooltips in the title bar.
+  setExtensionKeys(extensionKeys());
 }
 
 function createWindow(initialState?: WindowState) {
