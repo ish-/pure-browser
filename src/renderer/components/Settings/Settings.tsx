@@ -39,6 +39,8 @@ export interface BrowserSettings {
   pageBorderRadius: number; // 0 – 32 px, the page's corners inside the border
   pageBorderColor: 'titleBar' | 'system' | 'page' | 'custom';
   pageBorderCustomColor: string; // #rrggbb, for 'custom'
+  pageColorTone: number; // 0 – 30 %, the title bar and border that match the page, lighter or darker
+  pageColorToneDirection: 'auto' | 'darker' | 'lighter';
   pageLoadEffect: 'blur' | 'fade' | 'off'; // the page in front while the next one loads
   pageLoadBlurPx: number; // 1 – 40, for 'blur'
   pageLoadTintColor: string; // #rrggbb, laid over the blurred page
@@ -98,6 +100,8 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   pageBorderRadius: 8,
   pageBorderColor: 'titleBar',
   pageBorderCustomColor: '#2e3440',
+  pageColorTone: 0,
+  pageColorToneDirection: 'auto',
   pageLoadEffect: 'blur',
   pageLoadBlurPx: 8,
   pageLoadTintColor: '#000000',
@@ -417,6 +421,12 @@ export function Settings() {
     </div>
   );
 
+  /** The title bar or the page border takes the page's color, which Page color tone shifts. */
+  const matchesPage = () => {
+    const s = settings();
+    return s.titleBarColor === 'page' || (s.pageBorderWidth > 0 && s.pageBorderColor === 'page');
+  };
+
   const AppearanceSection = () => (
     <div class="Settings__section">
       <h3 class="Settings__section-title">Appearance</h3>
@@ -546,6 +556,38 @@ export function Settings() {
               <option value="page">Match the page</option>
               <option value="custom">Custom</option>
             </select>
+          </div>
+        </Row>
+      </Show>
+
+      <Show when={matchesPage()}>
+        <Row
+          label="Page color tone"
+          desc="How much lighter or darker than the page the title bar and border are where they match it; 0% for the page's own color"
+          title="Auto makes light pages darker and dark pages lighter"
+        >
+          <div class="flex items-center gap-2">
+            <Show when={settings().pageColorTone > 0}>
+              <select
+                class="Settings__select"
+                value={settings().pageColorToneDirection}
+                onChange={e => update('pageColorToneDirection', e.currentTarget.value as BrowserSettings['pageColorToneDirection'])}
+              >
+                <option value="auto">Auto</option>
+                <option value="darker">Darker</option>
+                <option value="lighter">Lighter</option>
+              </select>
+            </Show>
+            <input
+              class="Settings__range"
+              type="range"
+              min="0"
+              max="30"
+              step="1"
+              value={settings().pageColorTone}
+              onInput={e => update('pageColorTone', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().pageColorTone}%</span>
           </div>
         </Row>
       </Show>

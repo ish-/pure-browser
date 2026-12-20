@@ -19,7 +19,7 @@ import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars } from './windowControls';
+import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
@@ -83,6 +83,8 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   pageBorderRadius: 8, // 0 – 32 px, the page's corners inside the border
   pageBorderColor: 'titleBar', // 'titleBar' | 'system' | 'page' | 'custom'
   pageBorderCustomColor: '#2e3440',
+  pageColorTone: 0,              // 0 – 30 %: the title bar and border that match the page, that much lighter or darker (colorTone.ts)
+  pageColorToneDirection: 'auto', // 'auto' (darker on light pages, lighter on dark ones) | 'darker' | 'lighter'
   pageLoadEffect: 'blur', // 'blur' | 'fade' | 'off': the page in front while the next one loads (pageLoadDim.ts)
   pageLoadBlurPx: 8,      // 1 – 40, for 'blur'
   pageLoadTintColor: '#000000', // laid over the blurred page
@@ -144,6 +146,7 @@ setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomCo
 setTitleBarRevealPx(browserSettings.titleBarRevealPx);
 setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
 setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
+setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
 
 /* ────── Search engine URL map ────── */
 const SEARCH_ENGINE_URLS: Record<string, string> = {
@@ -738,6 +741,7 @@ function applySetting(key: string, value: any) {
   if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarRevealPx') setTitleBarRevealPx(value);
   if (key.startsWith('pageBorder')) applyPageBorder();
+  if (key.startsWith('pageColorTone')) setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
@@ -775,6 +779,7 @@ ipcMain.on('settings:reset', () => {
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   setTitleBarRevealPx(browserSettings.titleBarRevealPx);
   applyPageBorder();
+  setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
   extensionUpdateSettingsChanged();
   tabLifecycleSettingsChanged();
 });

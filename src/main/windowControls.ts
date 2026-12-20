@@ -2,6 +2,7 @@ import { BrowserWindow, WebContents } from 'electron';
 import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
 import { hasPageBorder, pageBorderColor, setPageBorderColor } from './pageBorder';
+import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
 
@@ -57,6 +58,10 @@ export type TitleBarColorMode = 'system' | 'page' | 'custom';
 
 let colorMode: TitleBarColorMode = 'system';
 let customColor = '#2e3440';
+/** Settings pageColorTone (0 – MAX_TONE % lighter or darker) and pageColorToneDirection, for the page's colour (colorTone.ts). */
+const MAX_TONE = 30;
+let toneAmount = 0;
+let toneDirection: ToneDirection = 'auto';
 
 /** No strip (a new window), the strip above the views, or the strip that slides over them on hover (titleBarAutoHide.ts). */
 export type TitleBarMode = 'off' | 'pinned' | 'auto';
@@ -132,8 +137,24 @@ const colorListeners = new Set<() => void>();
 export function setTitleBarColor(mode: unknown, custom: unknown) {
   colorMode = mode === 'page' || mode === 'custom' ? mode : 'system';
   if (typeof custom === 'string' && /^#[0-9a-f]{6}$/i.test(custom)) customColor = custom;
+  refreshColors();
+}
+
+/** Apply the settings pageColorTone and pageColorToneDirection to the strips and page borders that match the page. */
+export function setPageColorTone(amount: unknown, direction: unknown) {
+  toneAmount = typeof amount === 'number' && Number.isFinite(amount) ? Math.max(0, Math.min(MAX_TONE, amount)) : 0;
+  toneDirection = isToneDirection(direction) ? direction : 'auto';
+  refreshColors();
+}
+
+function refreshColors() {
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
   for (const listener of colorListeners) listener();
+}
+
+/** A page's colour as the title bar and the page border show it: a little lighter or darker under pageColorTone. */
+function tonedPageColor(color: string | null): string | null {
+  return color ? toneColor(color, toneAmount, toneDirection) : null;
 }
 
 /**
@@ -141,7 +162,7 @@ export function setTitleBarColor(mode: unknown, custom: unknown) {
  * `pageColor` is asked only in 'page' mode (it may start sampling the page).
  */
 export function titleBarColor(pageColor: () => string | null): string | null {
-  return colorMode === 'custom' ? customColor : colorMode === 'page' ? pageColor() : null;
+  return colorMode === 'custom' ? customColor : colorMode === 'page' ? tonedPageColor(pageColor()) : null;
 }
 
 /** Call `listener` whenever the colour settings change; returns the unsubscribe. */
@@ -165,7 +186,7 @@ function pushTitleBarInfo(win: BrowserWindow) {
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
   const color = titleBarColor(() => info.pageColor);
   // The border around the page (pageBorder.ts): this colour, or its own setting's, whether the strip shows or not.
-  setPageBorderColor(win, pageBorderColor(color, () => info.pageColor));
+  setPageBorderColor(win, pageBorderColor(color, () => tonedPageColor(info.pageColor)));
   const wc = ready.get(win);
   if (!wc || wc.isDestroyed()) return;
   const maximized = win.isMaximized();
