@@ -40,10 +40,8 @@ function tidy(template: Template): Template {
 function editItems(params: Electron.ContextMenuParams): Template {
   const flags = params.editFlags;
   if (params.isEditable) {
+    // No Undo / Redo: ⌘Z / ⌘⇧Z do it, as the Edit menu says.
     return [
-      { role: 'undo', enabled: flags.canUndo },
-      { role: 'redo', enabled: flags.canRedo },
-      { type: 'separator' },
       { role: 'cut', enabled: flags.canCut },
       { role: 'copy', enabled: flags.canCopy },
       { role: 'paste', enabled: flags.canPaste },
