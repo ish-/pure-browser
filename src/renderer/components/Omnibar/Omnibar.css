@@ -98,3 +98,8 @@
 .Omnibar__desc.--dim {
   @apply text-gray-500;
 }
+
+/* A suggested search: the part not typed */
+.Omnibar__completion {
+  @apply font-semibold text-white;
+}

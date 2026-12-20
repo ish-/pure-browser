@@ -24,9 +24,10 @@ export interface SearchSettings {
   defaultSearchEngine: string;
   searchKeywordTrigger: KeywordTrigger;
   searchExtensionKeywords: Record<string, string>;
+  searchSuggestions: boolean;
 }
 
-type Draft = { name: string; keyword: string; url: string };
+type Draft = { name: string; keyword: string; url: string; suggestUrl: string };
 
 /** The same columns in every table of the section, so that they line up. */
 const Columns = () => (
@@ -82,7 +83,7 @@ export function SearchEngines(props: {
   });
 
   function save(draft: Draft) {
-    const engine = { name: draft.name.trim(), keyword: draft.keyword.trim(), url: draft.url.trim() };
+    const engine = { name: draft.name.trim(), keyword: draft.keyword.trim(), url: draft.url.trim(), suggestUrl: draft.suggestUrl.trim() };
     const current = editing();
     props.update(
       'searchEngines',
@@ -206,6 +207,22 @@ export function SearchEngines(props: {
           <option value="tab">Tab</option>
           <option value="space">Space or Tab</option>
         </select>
+      </div>
+
+      <div class="Settings__row">
+        <div class="Settings__row-info">
+          <span class="Settings__row-label">Search suggestions</span>
+          <span class="Settings__row-desc">
+            Suggests searches as you type in the omnibar. What you type, unless it is an address, goes to the search engine,
+            without your cookies.
+          </span>
+        </div>
+        <div
+          class={`Settings__toggle${props.settings.searchSuggestions ? ' --on' : ''}`}
+          role="switch"
+          aria-checked={props.settings.searchSuggestions}
+          onClick={() => props.update('searchSuggestions', !props.settings.searchSuggestions)}
+        />
       </div>
 
       <h4 class="SearchEngines__title">Search engines</h4>
@@ -394,6 +411,7 @@ function EngineEditor(props: {
     name: props.engine?.name ?? '',
     keyword: props.engine?.keyword ?? '',
     url: props.engine?.url ?? '',
+    suggestUrl: props.engine?.suggestUrl ?? '',
   });
   /** Fields left once: their problems show from then on, as do all of them after Save. */
   const [touched, setTouched] = createSignal<Set<EngineField>>(new Set());
@@ -403,7 +421,7 @@ function EngineEditor(props: {
 
   const touch = (field: EngineField) => setTouched((t) => new Set(t).add(field));
   const submit = () => {
-    setTouched(new Set<EngineField>(['name', 'keyword', 'url']));
+    setTouched(new Set<EngineField>(['name', 'keyword', 'url', 'suggestUrl']));
     if (valid()) props.onSave(draft());
   };
 
@@ -442,6 +460,11 @@ function EngineEditor(props: {
         <Field field="name" label="Name" placeholder="YouTube" ref={(el) => (nameRef = el)} />
         <Field field="keyword" label="Shortcut" placeholder="yt" />
         <Field field="url" label="URL with %s in place of query" placeholder="https://www.youtube.com/results?search_query=%s" />
+        <Field
+          field="suggestUrl"
+          label="Suggestions URL with %s in place of query (optional)"
+          placeholder="https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=%s"
+        />
         <div class="SearchEngines__dialog-buttons">
           <button type="button" class="Settings__btn Settings__btn--ghost" onClick={() => props.onCancel()}>
             Cancel

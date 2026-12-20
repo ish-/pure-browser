@@ -42,6 +42,7 @@ export interface BrowserSettings {
   defaultSearchEngine: string; // an id of searchEngines
   searchKeywordTrigger: KeywordTrigger; // Space or Tab after a shortcut, or Tab only
   searchExtensionKeywords: Record<string, string>; // extension id → its shortcut, '' for none
+  searchSuggestions: boolean; // ask the engine for suggestions as you type
 
   // Startup
   startupBehavior: 'restore' | 'home' | 'blank';

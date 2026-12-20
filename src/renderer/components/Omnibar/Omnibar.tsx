@@ -1,11 +1,14 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo, on, batch, untrack } from 'solid-js';
-import { Search, Clock, ArrowUpRight, Puzzle } from 'lucide-solid';
+import { Search, Clock, ArrowUpRight, Puzzle, Globe } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import { pageAddress } from '@/renderer/search/pageAddress';
 import { DEFAULT_SEARCH, fileUrlOfPath, loadSearchEngines, resolveInput, resolveTyped } from '@/renderer/search/resolveInput';
 import { parseDescription, descriptionText, type DescriptionPart } from '@/renderer/search/omniboxDescription';
 import {
-  MIXED_MIN_RUN, engineHome, engineHost, findKeyword, searchUrl, type ExtensionKeyword, type SearchEngine,
+  TYPED_RELEVANCE, engineRelevance, extensionRelevance, historyRelevance, preferHistory, rank, type Ranked,
+} from '@/renderer/search/omniboxRank';
+import {
+  MIXED_MIN_RUN, engineHome, engineHost, findKeyword, searchUrl, type EngineSuggestion, type ExtensionKeyword, type SearchEngine,
 } from '@/shared/searchEngines';
 import { PARTITION } from '@/renderer/components/Extensions/extensionActions';
 import type { OmniboxAnswer } from '@/preload/preload-ui';
@@ -29,13 +32,18 @@ type SuggestResult = NonNullable<OmniboxAnswer['suggestions']>[number];
 type Keyword = { kind: 'engine'; engine: SearchEngine } | { kind: 'extension'; ext: ExtensionKeyword };
 
 interface Suggestion {
-  /** `keyword`: an engine's search; `extension`: an extension's row, the first one the typed text. */
-  type: 'history' | 'search' | 'keyword' | 'extension';
+  /**
+   * `keyword`: an engine's search; `extension`: an extension's row, the first one the typed text;
+   * `suggest`: a search the engine suggested (src/main/searchSuggest.ts); `site`: a site it suggested.
+   */
+  type: 'history' | 'search' | 'keyword' | 'extension' | 'suggest' | 'site';
   title: string;
   url: string;
   matchIndices?: { title?: Ranges; url?: Ranges };
   /** The second line, when it is not the URL. */
   detail?: string;
+  /** A suggested search: the text typed, which it starts with (drawn plain, the rest bold). */
+  typed?: string;
   /** An extension's row: the extension, its description, and what Enter hands the extension. */
   extensionId?: string;
   parts?: DescriptionPart[];
@@ -45,10 +53,14 @@ interface Suggestion {
 /** The same row in another list, so that the selection stays on it when rows come in. */
 const rowKey = (s: Suggestion) => `${s.type}\n${s.extensionId ?? ''}\n${s.content ?? s.url}`;
 
+/** History pages weighed against the other rows (omniboxRank.ts), best word matches first. */
+const HISTORY_CANDIDATES = 30;
 /** At most this many rows of each extension without a shortcut among the others. */
 const MIXED_MAX_ROWS = 4;
 /** Typing pauses this long before those extensions are asked. */
 const MIXED_DELAY_MS = 150;
+/** Typing pauses this long before the search engine is asked for suggestions. */
+const SUGGEST_DELAY_MS = 100;
 
 const isMac = navigator.platform.startsWith('Mac');
 /** ⌘ on macOS, Ctrl elsewhere, held with Enter or a click: open in a background tab. */
@@ -79,6 +91,8 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   /** An extension's setDefaultSuggestion, and its latest suggestions. */
   const [extDefault, setExtDefault] = createSignal<string | null>(null);
   const [extSuggestions, setExtSuggestions] = createSignal<SuggestResult[]>([]);
+  /** The search engine's suggestions (setting `searchSuggestions`) and the text they are for. */
+  const [engineSuggest, setEngineSuggest] = createSignal<{ engineId: string; query: string; items: EngineSuggestion[] } | null>(null);
   /** Extensions without a shortcut (`searchExtensionKeywords`): id → their rows for the text typed. */
   const [mixed, setMixed] = createSignal<Record<string, SuggestResult[]>>({});
   /** The extension Enter went to: closing the omnibar then is no cancel for it. */
@@ -224,6 +238,60 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     onCleanup(() => clearTimeout(timer));
   }));
 
+  // The search engine's suggestions, as Chrome asks its engine: for text that would be searched
+  // (no address or path), of the default engine or of the engine whose shortcut the omnibar is in.
+  // Main fetches them (search:suggest); only the answer to the latest text counts.
+  const suggestTarget = createMemo(
+    (): { engine: SearchEngine; query: string } | null => {
+      const k = keyword();
+      const text = inputUrl().trim();
+      if (!search().suggest || !text || k?.kind === 'extension') return null;
+      if (k?.kind === 'engine') return k.engine.suggestUrl ? { engine: k.engine, query: text } : null;
+      const r = resolveTyped(text, search(), window.browserAPI?.homeDir());
+      return r.engine?.suggestUrl && r.query === text ? { engine: r.engine, query: text } : null;
+    },
+    null,
+    { equals: (a, b) => a?.engine.id === b?.engine.id && a?.engine.suggestUrl === b?.engine.suggestUrl && a?.query === b?.query },
+  );
+  let suggestSeq = 0;
+  createEffect(on(suggestTarget, (target) => {
+    const mine = ++suggestSeq;
+    if (!target) {
+      setEngineSuggest(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      window.browserAPI?.searchSuggest?.(target.engine.id, target.query).then((items) => {
+        if (mine === suggestSeq && items) setEngineSuggest({ engineId: target.engine.id, query: target.query, items });
+      }, () => {});
+    }, SUGGEST_DELAY_MS);
+    onCleanup(() => clearTimeout(timer));
+  }));
+
+  /**
+   * The engine's suggestions for `query` as rows, best first, not the query itself: searches, and
+   * sites (Google's). An answer for earlier text stays, those of its searches that still start with
+   * what is typed, until the next one comes.
+   */
+  const engineRows = (engine: SearchEngine, query: string): Ranked<Suggestion>[] => {
+    const got = engineSuggest();
+    if (!got || got.engineId !== engine.id || !suggestTarget()) return [];
+    const q = query.toLowerCase();
+    const fresh = got.query === query;
+    const rows: Ranked<Suggestion>[] = [];
+    got.items.forEach((s, i) => {
+      const relevance = engineRelevance(s.relevance, i);
+      if (s.url) {
+        if (!fresh) return;
+        rows.push({ key: `url:${s.url}`, relevance, row: { type: 'site', title: s.title ?? pageAddress(s.url), url: s.url, detail: pageAddress(s.url) } });
+      } else if (s.text.toLowerCase() !== q && (fresh || s.text.toLowerCase().startsWith(q))) {
+        const url = searchUrl(engine.url, s.text);
+        rows.push({ key: `search:${url}`, relevance, row: { type: 'suggest', title: s.text, url, typed: query } });
+      }
+    });
+    return rows;
+  };
+
   const index = createMemo(() => wordIndex(historyEntries(), PAGE_FIELDS));
 
   /** The shortcut the text is, for the Tab hint. */
@@ -258,7 +326,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
         title: query ? `Search ${k.engine.name} for "${query}"` : `Go to ${k.engine.name}`,
         url,
         detail: engineHost(k.engine.url),
-      }], 0, shownText);
+      }, ...(query ? rank(engineRows(k.engine, query)) : [])], 0, shownText);
       return;
     }
 
@@ -290,30 +358,40 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       return;
     }
 
-    const results = index().search(query, 8);
-
-    // Deduplicate by URL
-    const seen = new Set<string>();
-    const historySuggestions: Suggestion[] = [];
-    for (const r of results) {
-      if (seen.has(r.item.url)) continue;
-      seen.add(r.item.url);
-      historySuggestions.push({
-        type: 'history',
-        title: r.item.title,
-        url: r.item.url,
-        matchIndices: { title: r.ranges[0], url: r.ranges[1] },
+    // One order for every row (omniboxRank.ts): the first is what Enter takes, the Search row or a
+    // page whose address starts with the text; the rest by relevance, re-sorted as answers come.
+    const now = Date.now();
+    const terms = new Set(query.toLowerCase().split(/\s+/)).size;
+    const historyUrls = new Set<string>();
+    const pages: Array<Ranked<Suggestion> & { inline?: number }> = [];
+    for (const r of index().search(query, HISTORY_CANDIDATES)) {
+      if (historyUrls.has(r.item.url)) continue;
+      historyUrls.add(r.item.url);
+      pages.push({
+        key: `url:${r.item.url}`,
+        ...historyRelevance(r.item, r.score, terms, query, now),
+        row: { type: 'history', title: r.item.title, url: r.item.url, matchIndices: { title: r.ranges[0], url: r.ranges[1] } },
       });
     }
+    preferHistory(pages);
+    const candidates: Ranked<Suggestion>[] = [...pages];
 
-    // The rows of extensions without a shortcut, after history; none that history has.
-    const extensionRows: Suggestion[] = [];
+    candidates.push({
+      key: 'typed',
+      relevance: TYPED_RELEVANCE,
+      canDefault: true,
+      row: { type: 'search', title: `${fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search'} "${query}"`, url: query },
+    });
+
+    // Extensions without a shortcut: none of their rows that history has.
     if (mixedQuery() !== null) {
       const results = mixed();
       for (const ext of mixedExtensions()) {
-        const rows = (results[ext.extensionId] ?? []).filter((s) => !seen.has(s.content)).slice(0, MIXED_MAX_ROWS);
-        for (const s of rows) {
-          extensionRows.push({
+        const rows = (results[ext.extensionId] ?? []).filter((s) => !historyUrls.has(s.content)).slice(0, MIXED_MAX_ROWS);
+        rows.forEach((s, i) => candidates.push({
+          key: `ext:${ext.extensionId}:${s.content}`,
+          relevance: extensionRelevance(i),
+          row: {
             type: 'extension',
             title: '',
             url: '',
@@ -321,19 +399,22 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
             parts: parseDescription(s.description),
             content: s.content,
             detail: ext.name,
-          });
-        }
+          },
+        }));
       }
     }
 
-    // Always add a "search" suggestion at the end
-    const allSuggestions: Suggestion[] = [
-      ...historySuggestions,
-      ...extensionRows,
-      { type: 'search', title: `${fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search'} "${query}"`, url: query },
-    ];
+    // The engine's: a site that history has raises that page instead (same key, the higher relevance).
+    const target = suggestTarget();
+    if (target) {
+      for (const c of engineRows(target.engine, query)) {
+        const page = c.row.type === 'site' && candidates.find((h) => h.key === c.key);
+        if (page) page.relevance = Math.max(page.relevance, c.relevance);
+        else candidates.push(c);
+      }
+    }
 
-    show(allSuggestions, historySuggestions.length > 0 ? 0 : allSuggestions.length - 1, shownText);
+    show(rank(candidates), 0, shownText);
   });
 
   // Scroll selected into view
@@ -368,7 +449,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       entered = extensionId;
       const intent = background ? 'background-tab' : props.intent ?? 'new-tab';
       window.browserAPI?.omniboxEnter?.(extensionId, sug?.content ?? inputUrl(), intent);
-    } else if (sug?.type === 'history' || sug?.type === 'keyword') {
+    } else if (sug?.type === 'history' || sug?.type === 'keyword' || sug?.type === 'suggest' || sug?.type === 'site') {
       submit(sug.url, true, background);
     } else {
       submit(inputUrl(), false, background);
@@ -409,8 +490,12 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
         e.preventDefault();
         // Autocomplete from selected suggestion
         const idx = selectedIndex();
-        if (idx >= 0 && idx < sugs.length && sugs[idx].type === 'history') {
+        if (idx >= 0 && idx < sugs.length && (sugs[idx].type === 'history' || sugs[idx].type === 'site')) {
           setInputUrl(pageAddress(sugs[idx].url));
+        } else if (idx >= 0 && idx < sugs.length && sugs[idx].type === 'suggest') {
+          // A suggested search becomes the text, to go on typing
+          setInputUrl(sugs[idx].title);
+          caretTo(sugs[idx].title, sugs[idx].title.length);
         }
       } else if (e.key === 'Backspace' && keyword() && inputRef?.selectionStart === 0 && inputRef?.selectionEnd === 0) {
         e.preventDefault();
@@ -448,6 +533,17 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     );
   };
 
+  /** A suggested search, as Chrome draws it: what was typed plain, the rest bold. */
+  const Completion = (props: { text: string; typed: string }) => {
+    const n = props.text.toLowerCase().startsWith(props.typed.toLowerCase()) ? props.typed.length : 0;
+    return (
+      <>
+        {props.text.slice(0, n)}
+        <span class="Omnibar__completion">{props.text.slice(n)}</span>
+      </>
+    );
+  };
+
   /** An extension's description: its `<url>`, `<match>` and `<dim>` runs. */
   const Description = (props: { parts: DescriptionPart[] }) => (
     <For each={props.parts}>
@@ -459,6 +555,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
 
   const RowIcon = (props: { sug: Suggestion }) => {
     if (props.sug.extensionId) return <ExtensionIcon id={props.sug.extensionId} />;
+    if (props.sug.type === 'site') return <Globe size={14} />;
     return props.sug.type === 'history' ? <Clock size={14} /> : <Search size={14} />;
   };
 
@@ -512,7 +609,9 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
                 <div class="Omnibar__suggestion-body">
                   <span class="Omnibar__suggestion-title">
                     <Show when={sug.title} fallback={<Description parts={sug.parts ?? []} />}>
-                      <HighlightedText text={sug.title} indices={sug.matchIndices?.title} />
+                      <Show when={sug.typed !== undefined} fallback={<HighlightedText text={sug.title} indices={sug.matchIndices?.title} />}>
+                        <Completion text={sug.title} typed={sug.typed!} />
+                      </Show>
                     </Show>
                   </span>
                   <Show when={sug.type === 'history'}>

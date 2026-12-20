@@ -3,7 +3,7 @@ import { extensionKeywords } from './extensionOmnibox';
 
 /**
  * The search engine settings in settings.json (src/shared/searchEngines.ts): `searchEngines`,
- * `defaultSearchEngine`, `searchKeywordTrigger`, `searchExtensionKeywords`.
+ * `defaultSearchEngine`, `searchKeywordTrigger`, `searchExtensionKeywords`, `searchSuggestions`.
  */
 
 /**
@@ -47,6 +47,7 @@ export function normalizeSearchSettings(settings: Record<string, any>): void {
     }
   }
   settings.searchExtensionKeywords = keywords;
+  settings.searchSuggestions = settings.searchSuggestions !== false;
 }
 
 /** For the omnibar, the Cmd+P box and browser://settings (`search:engines`). */
@@ -59,5 +60,6 @@ export function searchEnginesInfo(settings: Record<string, any>): SearchEnginesI
       const own = settings.searchExtensionKeywords?.[ext.extensionId];
       return typeof own === 'string' ? { ...ext, keyword: own } : ext;
     }),
+    suggest: settings.searchSuggestions !== false,
   };
 }

@@ -15,6 +15,11 @@ export interface SearchEngine {
   keyword: string;
   /** The search page, `%s` where the query goes. */
   url: string;
+  /**
+   * Where the omnibar asks for suggestions as you type (setting `searchSuggestions`), `%s` where the
+   * text goes; the answer is OpenSearch JSON, `[text, [suggestion, …], …]`. Empty or absent: none.
+   */
+  suggestUrl?: string;
 }
 
 /**
@@ -49,21 +54,49 @@ export interface SearchEnginesInfo {
   defaultId: string;
   trigger: KeywordTrigger;
   extensions: ExtensionKeyword[];
+  /** Setting `searchSuggestions`: the engine's suggestions as you type. */
+  suggest: boolean;
 }
 
-/** Chrome's prepopulated engines, with short shortcuts of ours (Chrome's are the domains). */
+/**
+ * Chrome's prepopulated engines, with short shortcuts of ours (Chrome's are the domains). Their
+ * suggestion URLs are the ones browsers use, documented by none but Bing's (all answered OpenSearch
+ * JSON in UTF-8 on 2026-12-20); they may change. Google's adds Chrome's extras (parseSuggestions).
+ */
 export const BUILTIN_SEARCH_ENGINES: readonly SearchEngine[] = [
-  { id: 'google', name: 'Google', keyword: 'go', url: 'https://www.google.com/search?q=%s' },
-  { id: 'duckduckgo', name: 'DuckDuckGo', keyword: 'dd', url: 'https://duckduckgo.com/?q=%s' },
-  { id: 'bing', name: 'Bing', keyword: 'bi', url: 'https://www.bing.com/search?q=%s' },
-  { id: 'brave', name: 'Brave Search', keyword: 'br', url: 'https://search.brave.com/search?q=%s' },
-  { id: 'ecosia', name: 'Ecosia', keyword: 'eco', url: 'https://www.ecosia.org/search?q=%s' },
-  { id: 'startpage', name: 'Startpage', keyword: 'sta', url: 'https://www.startpage.com/do/dsearch?query=%s' },
+  {
+    id: 'google', name: 'Google', keyword: 'go', url: 'https://www.google.com/search?q=%s',
+    // client=chrome: with Google's relevance of each suggestion, and sites (NAVIGATION) among them
+    suggestUrl: 'https://suggestqueries.google.com/complete/search?client=chrome&q=%s',
+  },
+  {
+    id: 'duckduckgo', name: 'DuckDuckGo', keyword: 'dd', url: 'https://duckduckgo.com/?q=%s',
+    suggestUrl: 'https://duckduckgo.com/ac/?type=list&q=%s',
+  },
+  {
+    id: 'bing', name: 'Bing', keyword: 'bi', url: 'https://www.bing.com/search?q=%s',
+    suggestUrl: 'https://api.bing.com/osjson.aspx?query=%s',
+  },
+  {
+    id: 'brave', name: 'Brave Search', keyword: 'br', url: 'https://search.brave.com/search?q=%s',
+    suggestUrl: 'https://search.brave.com/api/suggest?q=%s',
+  },
+  {
+    id: 'ecosia', name: 'Ecosia', keyword: 'eco', url: 'https://www.ecosia.org/search?q=%s',
+    suggestUrl: 'https://ac.ecosia.org/autocomplete?type=list&q=%s',
+  },
+  {
+    id: 'startpage', name: 'Startpage', keyword: 'sta', url: 'https://www.startpage.com/do/dsearch?query=%s',
+    suggestUrl: 'https://www.startpage.com/osuggestions?q=%s',
+  },
 ];
 
 /** Sites searched out of the box; browser://settings lists them under Site search. */
 export const BUILTIN_SITE_SEARCH: readonly SearchEngine[] = [
-  { id: 'wikipedia', name: 'Wikipedia', keyword: 'wi', url: 'https://en.wikipedia.org/w/index.php?title=Special:Search&search=%s' },
+  {
+    id: 'wikipedia', name: 'Wikipedia', keyword: 'wi', url: 'https://en.wikipedia.org/w/index.php?title=Special:Search&search=%s',
+    suggestUrl: 'https://en.wikipedia.org/w/api.php?action=opensearch&format=json&namespace=0&limit=10&search=%s',
+  },
 ];
 
 export const DEFAULT_SEARCH_ENGINE_ID = 'google';
@@ -75,6 +108,8 @@ export const SEARCH_DEFAULTS = {
   searchKeywordTrigger: 'tab' as KeywordTrigger,
   /** Extension id → the shortcut the user gave it, `''` for none; absent: the manifest's. */
   searchExtensionKeywords: {} as Record<string, string>,
+  /** Ask the engine for suggestions as you type (its `suggestUrl`), as Chrome does. */
+  searchSuggestions: true,
 };
 
 /** The engine that searches typed text: the default one, or the first when it is gone. */
@@ -124,14 +159,21 @@ export function keywordPrefix<T extends { keyword: string }>(text: string, candi
   return match ? { match, query: m[2].trimStart() } : null;
 }
 
-export type EngineField = 'name' | 'keyword' | 'url';
+export type EngineField = 'name' | 'keyword' | 'url' | 'suggestUrl';
+
+/** Why a URL with `%s` cannot be used; null when it can. */
+function templateProblem(url: string): string | null {
+  if (!url.includes('%s')) return 'Put %s where the query goes';
+  if (engineHome(url) === null) return 'Enter an http or https URL';
+  return null;
+}
 
 /**
  * Why an engine cannot be saved as typed, field by field; empty when it can. `others` are the
  * other engines and the extensions' shortcuts, whose shortcuts it may not take.
  */
 export function engineProblems(
-  engine: Pick<SearchEngine, 'name' | 'keyword' | 'url'>,
+  engine: Pick<SearchEngine, 'name' | 'keyword' | 'url' | 'suggestUrl'>,
   others: readonly { name: string; keyword: string }[],
 ): Partial<Record<EngineField, string>> {
   const problems: Partial<Record<EngineField, string>> = {};
@@ -144,9 +186,12 @@ export function engineProblems(
   else if (taken) problems.keyword = `${taken.name} has this shortcut`;
 
   const url = engine.url.trim();
-  if (!url) problems.url = 'Enter the URL of a search';
-  else if (!url.includes('%s')) problems.url = 'Put %s where the query goes';
-  else if (engineHome(url) === null) problems.url = 'Enter an http or https URL';
+  const urlProblem = url ? templateProblem(url) : 'Enter the URL of a search';
+  if (urlProblem) problems.url = urlProblem;
+
+  const suggestUrl = engine.suggestUrl?.trim();
+  const suggestProblem = suggestUrl ? templateProblem(suggestUrl) : null;
+  if (suggestProblem) problems.suggestUrl = suggestProblem;
   return problems;
 }
 
@@ -162,20 +207,79 @@ export function extensionKeywordProblem(keyword: string, others: readonly { name
   return taken ? `${taken.name} has this shortcut` : null;
 }
 
-/** A setting's list as engines, invalid entries and repeated ids or shortcuts left out. */
+/**
+ * A setting's list as engines, invalid entries and repeated ids or shortcuts left out. A suggestion
+ * URL that cannot be used is dropped; a built-in engine saved without one (from before they had
+ * them) gets its own, while one the user emptied stays empty.
+ */
 export function sanitizeEngines(value: unknown): SearchEngine[] {
   if (!Array.isArray(value)) return [];
+  const builtin = [...BUILTIN_SEARCH_ENGINES, ...BUILTIN_SITE_SEARCH];
   const engines: SearchEngine[] = [];
   for (const item of value) {
     if (!item || typeof item !== 'object') continue;
-    const { id, name, keyword, url } = item as Record<string, unknown>;
+    const { id, name, keyword, url, suggestUrl } = item as Record<string, unknown>;
     if (typeof id !== 'string' || !id || typeof name !== 'string' || typeof keyword !== 'string' || typeof url !== 'string') continue;
-    const engine = { id, name, keyword: keyword.trim(), url: url.trim() };
+    const engine: SearchEngine = { id, name, keyword: keyword.trim(), url: url.trim() };
     const others = engines.map((e) => ({ name: e.name, keyword: e.keyword }));
     if (engines.some((e) => e.id === id) || Object.keys(engineProblems(engine, others)).length) continue;
+    const suggest = typeof suggestUrl === 'string' ? suggestUrl.trim() : builtin.find((b) => b.id === id)?.suggestUrl;
+    if (suggest !== undefined) engine.suggestUrl = suggest && !templateProblem(suggest) ? suggest : '';
     engines.push(engine);
   }
   return engines;
+}
+
+/** At most this many of an engine's suggestions. */
+export const MAX_ENGINE_SUGGESTIONS = 8;
+
+/** One of an engine's suggestions: a search, or (`url`) a site to open. */
+export interface EngineSuggestion {
+  text: string;
+  /** The engine's own relevance, on Chrome's scale (Google's `google:suggestrelevance`). */
+  relevance?: number;
+  /** A site the engine suggests (Google's NAVIGATION), with its title when given. */
+  url?: string;
+  title?: string;
+}
+
+/**
+ * An OpenSearch suggestions answer, `[text, [suggestion, …], [description, …], …]`, as its
+ * suggestions, best first. Google's `client=chrome` adds `{ "google:suggestrelevance": […],
+ * "google:suggesttype": ["QUERY" | "NAVIGATION" | …] }` as the fifth item: the relevance is kept,
+ * a NAVIGATION is a site, and other kinds but queries (a calculator's answer) are left out.
+ */
+export function parseSuggestions(json: unknown): EngineSuggestion[] {
+  if (!Array.isArray(json) || !Array.isArray(json[1])) return [];
+  const extra = json[4] && typeof json[4] === 'object' ? (json[4] as Record<string, unknown>) : {};
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const relevances = list(extra['google:suggestrelevance']);
+  const types = list(extra['google:suggesttype']);
+  const descriptions = list(json[2]);
+  const seen = new Set<string>();
+  const suggestions: EngineSuggestion[] = [];
+  json[1].forEach((item: unknown, i: number) => {
+    if (typeof item !== 'string') return;
+    const text = item.trim();
+    if (!text || text.length > 2048 || seen.has(text.toLowerCase())) return;
+    const type = types[i];
+    if (type !== undefined && type !== 'QUERY' && type !== 'NAVIGATION' && type !== 'ENTITY') return;
+    const relevance = typeof relevances[i] === 'number' && Number.isFinite(relevances[i]) ? (relevances[i] as number) : undefined;
+    const suggestion: EngineSuggestion = { text, relevance };
+    if (type === 'NAVIGATION') {
+      if (engineHome(text) === null) return; // http(s) only
+      suggestion.url = text;
+      const title = typeof descriptions[i] === 'string' ? (descriptions[i] as string).trim() : '';
+      if (title) suggestion.title = title;
+    } else if (text.length > 200) {
+      return;
+    }
+    seen.add(text.toLowerCase());
+    suggestions.push(suggestion);
+  });
+  // Sorting is stable: without relevances the engine's order stays.
+  suggestions.sort((a, b) => (b.relevance ?? 0) - (a.relevance ?? 0));
+  return suggestions.slice(0, MAX_ENGINE_SUGGESTIONS);
 }
 
 /** A fresh id for an engine the user adds. */

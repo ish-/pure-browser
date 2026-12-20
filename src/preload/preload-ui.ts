@@ -15,7 +15,7 @@ import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
-import type { SearchEnginesInfo } from '../shared/searchEngines';
+import type { EngineSuggestion, SearchEnginesInfo } from '../shared/searchEngines';
 import type { OmniboxAnswer } from '../main/extensionOmnibox';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
@@ -26,7 +26,7 @@ export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
 export type { AgentConnectInfo };
-export type { SearchEnginesInfo, OmniboxAnswer };
+export type { EngineSuggestion, SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
 /** The page in the overlay: its inset from the overlay's edges (the page border, 0 without one) and its corner radius, in px. */
@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
 
   // Search engines and shortcuts (src/shared/searchEngines.ts); an extension's shortcut (src/main/extensionOmnibox.ts)
   searchEngines: (): Promise<SearchEnginesInfo> => ipcRenderer.invoke('search:engines'),
+  searchSuggest: (engineId: string, text: string): Promise<EngineSuggestion[] | null> => ipcRenderer.invoke('search:suggest', engineId, text),
   omniboxStart: (extensionId: string): Promise<string | null> => ipcRenderer.invoke('omnibox:start', extensionId),
   omniboxInput: (extensionId: string, text: string): Promise<OmniboxAnswer> => ipcRenderer.invoke('omnibox:input', extensionId, text),
   omniboxEnter: (extensionId: string, text: string, intent: 'new-tab' | 'current-tab' | 'background-tab') =>
@@ -358,6 +359,8 @@ declare global {
       onSettingChanged: (callback: (key: string, value: any) => void) => void;
       /** The engines with their shortcuts, the default one, and the extensions' shortcuts. */
       searchEngines: () => Promise<SearchEnginesInfo>;
+      /** The engine's suggestions for the text (src/main/searchSuggest.ts); null when there are none to show. */
+      searchSuggest: (engineId: string, text: string) => Promise<EngineSuggestion[] | null>;
       /** The omnibar went into an extension's shortcut (onInputStarted); its default suggestion's description. */
       omniboxStart: (extensionId: string) => Promise<string | null>;
       /** onInputChanged: the extension's suggestions for the text, null when it did not answer or newer text came. */

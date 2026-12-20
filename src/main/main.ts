@@ -45,6 +45,7 @@ import { setupDrmNotice } from './drmNotice';
 import { setupLoadErrors } from './loadErrors';
 import { writeFileAtomic } from './writeFileAtomic';
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
+import { setupSearchSuggest } from './searchSuggest';
 import { SEARCH_DEFAULTS } from '../shared/searchEngines';
 
 interface WindowState extends TabManagerState {
@@ -1086,6 +1087,8 @@ ipcMain.on('settings:choose-download-path', async (event) => {
 
 // Search engines and shortcuts, the extensions' among them (searchEngines.ts, extensionOmnibox.ts)
 ipcMain.handle('search:engines', () => searchEnginesInfo(browserSettings));
+// The search engine's suggestions as you type (searchSuggest.ts)
+setupSearchSuggest(() => browserSettings);
 
 // Site permissions (camera, microphone, location, …), see sitePermissions.ts
 ipcMain.handle('permissions:list', () => listSitePermissions());

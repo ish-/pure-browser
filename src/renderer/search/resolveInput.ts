@@ -8,6 +8,7 @@ export const DEFAULT_SEARCH: SearchEnginesInfo = {
   defaultId: SEARCH_DEFAULTS.defaultSearchEngine,
   trigger: SEARCH_DEFAULTS.searchKeywordTrigger,
   extensions: [],
+  suggest: SEARCH_DEFAULTS.searchSuggestions,
 };
 
 /** The engines and shortcuts from main, asked once per mount of a box (the overlay mounts it on every open). */
