@@ -14,6 +14,13 @@ export interface ContextMenuLinkHandlers {
   openInNewTabAndSwitch?: (url: string) => void;
 }
 
+/** Open a URL as the one tab of a new window (main.ts: createWindowWithUrls). */
+let openInNewWindow: ((url: string) => void) | null = null;
+
+export function setupContextMenu(host: { openInNewWindow: (url: string) => void }) {
+  openInNewWindow = host.openInNewWindow;
+}
+
 type Template = Array<MenuItemConstructorOptions | MenuItem>;
 
 const isSeparator = (item: MenuItemConstructorOptions | MenuItem) => item.type === 'separator';
@@ -66,6 +73,10 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
         {
           label: 'Open Link in New Tab and Switch',
           click: () => linkHandlers.openInNewTabAndSwitch?.(params.linkURL)
+        },
+        {
+          label: 'Open Link in New Window',
+          click: () => openInNewWindow?.(params.linkURL)
         },
         {
           label: 'Copy Link Address',

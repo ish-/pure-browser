@@ -2,7 +2,7 @@ import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
-import { registerContextMenu, popupListMenu } from './contextMenu';
+import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
 import { setupExtensionCommands, extensionCommandsMenu, extensionKeys } from './extensionCommands';
@@ -1150,6 +1150,8 @@ app.whenReady().then(async () => {
     createWindow: () => createWindow(),
     toggleSetting,
   });
+  // A page's right-click → Open Link in New Window
+  setupContextMenu({ openInNewWindow: (url) => createWindowWithUrls([url]) });
   // Before the first menu: its accelerators are the user's hotkeys
   loadKeyBindings(keyBindingsChanged);
   setupMenu();
