@@ -287,11 +287,36 @@ async function restoreSessionCookies() {
     if (!fs.existsSync(SESSION_COOKIES_FILE)) return;
     const raw = fs.readFileSync(SESSION_COOKIES_FILE, 'utf-8');
     const cookies: Electron.Cookie[] = JSON.parse(raw);
+    // Domain cookies that might be such a copy (see below), keyed `.host|name|path`.
+    const domainCookies = new Set(
+      (await session.defaultSession.cookies.get({}))
+        .filter(c => !c.hostOnly)
+        .map(c => `${c.domain}|${c.name}|${c.path}`)
+    );
     let restored = 0;
+    let dropped = 0;
     for (const cookie of cookies) {
       try {
         const domain = cookie.domain?.startsWith('.') ? cookie.domain.slice(1) : cookie.domain;
         const url = `http${cookie.secure ? 's' : ''}://${domain}${cookie.path || '/'}`;
+        // Restores before the fix below left a domain copy of a host-only cookie for `.host`,
+        // persistent for a year, which still goes first in every request: github.com read its
+        // stale `_gh_sess`, took the password, then answered /sessions/verified-device with 404.
+        // An expired cookie with the copy's domain, name and path removes the copy alone (the
+        // host-only one stayed, tested).
+        if (cookie.hostOnly && domainCookies.has(`.${domain}|${cookie.name}|${cookie.path}`)) {
+          await session.defaultSession.cookies.set({
+            url,
+            name: cookie.name,
+            value: '',
+            domain,
+            path: cookie.path,
+            secure: cookie.secure,
+            httpOnly: cookie.httpOnly,
+            expirationDate: 1,
+          });
+          dropped++;
+        }
         await session.defaultSession.cookies.set({
           url,
           name: cookie.name,
@@ -313,7 +338,8 @@ async function restoreSessionCookies() {
         // Skip individual cookie errors (e.g. invalid domain)
       }
     }
-    console.log(`[Main] Restored ${restored}/${cookies.length} session cookies.`);
+    console.log(`[Main] Restored ${restored}/${cookies.length} session cookies` +
+      (dropped ? `, dropped ${dropped} stale domain copies.` : '.'));
   } catch (err) {
     console.error('[Main] Failed to restore session cookies:', err);
   }
