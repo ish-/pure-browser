@@ -1,5 +1,6 @@
 import { BrowserWindow, Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
 import { getExtensionContextMenuItems } from './extensions';
+import { downloadAsked } from './downloads';
 
 /*
  * Right-click menus. Editing only in a text field, Copy for a selection. A web page's
@@ -86,7 +87,7 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
         // Alt+click follows a link instead of saving it (src/preload/altClick.ts); saving is here.
         // Into the Downloads folder, or the save dialog, as the settings say (downloads.ts).
         ...(/^(https?|data):/i.test(params.linkURL)
-          ? [{ label: 'Download Link', click: () => webContents.downloadURL(params.linkURL) }]
+          ? [{ label: 'Download Link', click: () => downloadAsked(webContents, params.linkURL) }]
           : []),
         { type: 'separator' }
       );

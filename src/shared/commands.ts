@@ -30,6 +30,8 @@ export const COMMANDS = {
   'tab.new': { title: 'New Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+T' },
   'tab.close': { title: 'Close Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+W' },
   'tab.reopenClosed': { title: 'Reopen Closed Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+Shift+T' },
+  // Chrome's key. Each file in a new tab next to the current one (src/main/localFiles.ts).
+  'tab.openFile': { title: 'Open File…', category: 'Tabs', accelerator: 'CmdOrCtrl+O' },
   'tab.switch': { title: 'Switch Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+P' },
   'tab.search': { title: 'Search Tabs', category: 'Tabs', accelerator: 'CmdOrCtrl+E' },
   'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },

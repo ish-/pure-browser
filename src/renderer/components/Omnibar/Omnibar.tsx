@@ -1,7 +1,7 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo } from 'solid-js';
 import { Search, Clock, ArrowUpRight } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
-import { DEFAULT_SEARCH_URL_TEMPLATE, resolveInput } from '@/renderer/search/resolveInput';
+import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
 import './Omnibar.css';
 
 interface HistoryEntry {
@@ -89,7 +89,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     // Always add a "search" suggestion at the end
     const allSuggestions: Suggestion[] = [
       ...historySuggestions,
-      { type: 'search', title: `Search "${query}"`, url: query },
+      { type: 'search', title: `${fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search'} "${query}"`, url: query },
     ];
 
     setSuggestions(allSuggestions);
@@ -104,7 +104,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     }
   });
 
-  const resolveUrl = (val: string): string => resolveInput(val, searchUrlTemplate());
+  const resolveUrl = (val: string): string => resolveInput(val, searchUrlTemplate(), window.browserAPI?.homeDir());
 
   const submit = (url: string, isHistoryUrl: boolean = false) => {
     if (!url || !window.browserAPI) return;

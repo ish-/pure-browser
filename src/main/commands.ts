@@ -1,8 +1,9 @@
-import { BrowserWindow, clipboard, MenuItemConstructorOptions, webContents } from 'electron';
+import { BrowserWindow, clipboard, dialog, MenuItemConstructorOptions, webContents } from 'electron';
 import { CommandId, commandSpec, commandAccelerator, heldKeysOf } from '../shared/commands';
 import type { TabManager } from './TabManager';
 import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
 import { sleepOtherTabs } from './tabLifecycle';
+import { localPaths } from './localFiles';
 
 /**
  * What each command in src/shared/commands.ts does. The menu (main.ts) and the
@@ -99,6 +100,12 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   },
   'tab.reopenClosed': ({ manager }) => {
     if (manager && !manager.reopenClosedTab()) manager.showToast('No closed tabs to reopen');
+  },
+  'tab.openFile': ({ win, manager }) => {
+    if (!win || !manager) return;
+    void dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] }).then(({ canceled, filePaths }) => {
+      if (!canceled && !win.isDestroyed()) manager.openFilesAndLinks(localPaths(filePaths));
+    });
   },
   'tab.switch': ({ manager, byKey }) => manager?.showTabSwitcher('search', '', byKey ? heldKeys('tab.switch') : []),
   'tab.search': ({ manager, byKey }) => manager?.showTabSwitcher('search', '', byKey ? heldKeys('tab.search') : []),

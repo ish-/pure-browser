@@ -5,7 +5,7 @@ import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands'
 import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
-import { DEFAULT_SEARCH_URL_TEMPLATE, resolveInput } from '@/renderer/search/resolveInput';
+import { DEFAULT_SEARCH_URL_TEMPLATE, fileUrlOfPath, resolveInput } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
 
@@ -207,8 +207,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
   };
   /** Opens the query in a new tab: a URL as typed, else a search with the engine of the settings. */
   const searchRow = (query: string): Row => {
-    const url = resolveInput(query, searchUrlTemplate());
-    return { id: SEARCH_ID, title: `Search "${query}"`, url, searchUrl: url, audible: false, muted: false };
+    const url = resolveInput(query, searchUrlTemplate(), window.browserAPI?.homeDir());
+    const verb = fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search';
+    return { id: SEARCH_ID, title: `${verb} "${query}"`, url, searchUrl: url, audible: false, muted: false };
   };
   const filteredTabs = () => rowsFor(props.tabs);
   /** The keyboard's row. Highlighted by id, so a row being dragged keeps it. */
@@ -324,7 +325,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         e.preventDefault();
         // Nothing matches in the Ctrl+Tab list (Cmd+P has its Search row): open the query.
         if (filteredTabs().length === 0 && searchQuery().trim() !== '') {
-          window.browserAPI?.openUrl(resolveInput(searchQuery().trim(), searchUrlTemplate()));
+          window.browserAPI?.openUrl(resolveInput(searchQuery().trim(), searchUrlTemplate(), window.browserAPI?.homeDir()));
         } else {
           activate(filteredTabs()[selectedIndex()]);
         }

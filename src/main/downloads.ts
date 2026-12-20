@@ -1,6 +1,7 @@
 /**
  * Downloads: every download of the default session, listed on browser://downloads.
  *
+ * - A local file (`file:`, one Chromium does not show) is not downloaded: `openLocalFile` shows it.
  * - `will-download` picks the save path: the folder from Settings → Downloads, with " (1)",
  *   " (2)"… added when the name is taken, or Electron's save dialog opened in that folder while
  *   "Ask where to save each file" is on. A download whose dialog was cancelled is not listed.
@@ -16,6 +17,7 @@ import { app, BrowserWindow, session, shell } from 'electron';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { writeFileAtomic } from './writeFileAtomic';
 
 export type DownloadState = 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted';
@@ -61,6 +63,11 @@ interface DownloadsDeps {
   getSettings: () => { downloadPath: string; askBeforeDownload: boolean; clearDataOnExit: boolean };
   /** Send a delta to every browser:// page. */
   broadcast: (delta: DownloadsDelta) => void;
+  /**
+   * A local file Chromium does not show (a .mov, a .docx, a .csv) was opened: it is shown instead
+   * of copied into the Downloads folder (localFiles.ts).
+   */
+  openLocalFile: (filePath: string, webContents: Electron.WebContents) => void;
 }
 
 const MAX_ENTRIES = 500;
@@ -69,6 +76,8 @@ const SAVE_MS = 1000;
 const STATES: readonly DownloadState[] = ['progressing', 'paused', 'completed', 'cancelled', 'interrupted'];
 
 const entries = new Map<string, DownloadEntry>();
+/** URLs asked for as downloads (downloadAsked): a local file among them is copied all the same. */
+const askedFor = new Set<string>();
 /** Items of this run that have not finished; an interrupted item stays here, it may resume. */
 const live = new Map<string, Electron.DownloadItem>();
 let deps: DownloadsDeps;
@@ -88,7 +97,18 @@ export function setupDownloads(d: DownloadsDeps) {
   deps = d;
   load();
 
-  session.defaultSession.on('will-download', (_event, item) => {
+  session.defaultSession.on('will-download', (event, item, webContents) => {
+    // A file of this disk is no download: a copy of it in Downloads is not what opening it meant,
+    // unless a copy was asked for (Download Link, Retry).
+    if (item.getURL().startsWith('file:') && !askedFor.delete(item.getURL())) {
+      event.preventDefault();
+      try {
+        deps.openLocalFile(fileURLToPath(item.getURL()), webContents);
+      } catch (err) {
+        console.error('[Downloads] Not a file path:', item.getURL(), err);
+      }
+      return;
+    }
     const { downloadPath, askBeforeDownload } = deps.getSettings();
     const dir = downloadPath || app.getPath('downloads');
     if (askBeforeDownload) {
@@ -107,6 +127,15 @@ export function setupDownloads(d: DownloadsDeps) {
     save();
     quitting = true;
   });
+}
+
+/**
+ * Download `url` because the user asked for a copy of it (Download Link, Retry): a local file too
+ * is then copied, where opening one only shows it.
+ */
+export function downloadAsked(target: Electron.WebContents | Electron.Session, url: string): void {
+  if (url.startsWith('file:')) askedFor.add(url);
+  target.downloadURL(url);
 }
 
 /** Every listed download, newest first. */
@@ -145,7 +174,7 @@ export function downloadAction(id: string, action: DownloadAction) {
       } else {
         item?.cancel();
         removeEntry(id);
-        session.defaultSession.downloadURL(entry.url);
+        downloadAsked(session.defaultSession, entry.url);
       }
       break;
     case 'open':

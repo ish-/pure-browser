@@ -22,6 +22,7 @@ import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
+import type { FilesAndLinks } from './localFiles';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
@@ -160,6 +161,8 @@ const HIDDEN_TAB_MAX_WAIT_MS = 250;
 const TOAST_PREPARE_DELAY_MS = 2000;
 /** Links opened in background tabs this close together count up in one notice (shown 2.8 s after the last, toast.ts). */
 const BACKGROUND_TOAST_COUNT_MS = 2500;
+/** How long a local file's tab may take to show its page or turn into a download (TabManager.openFilesAndLinks). */
+const LOCAL_FILE_MAX_WAIT_MS = 10_000;
 
 /** A number setting, clamped to its range; `def` when unset or not a number. */
 function numberSetting(v: unknown, min: number, max: number, def: number): number {
@@ -759,6 +762,93 @@ export class TabManager {
     this.broadcastTabsUpdate();
     this.onStateChange();
     return id;
+  }
+
+  /**
+   * Local files and links (localFiles.ts: dropped on the window, chosen with ⌘O, a path typed in
+   * the omnibar) open in new tabs right after the current one, in their order, the current tab
+   * their opener: back in such a tab closes it and comes back.
+   * Links come to the front at once, the first of them. Files load in the background, and the
+   * first of them that shows a page (or fails to load) comes to the front once it has committed:
+   * a file Chromium does not show becomes a download instead (downloads.ts), and its tab closes
+   * unseen (closeUnloadedTab). Once every file has settled, a notice counts the tabs left behind.
+   */
+  public openFilesAndLinks({ files, folders, links }: FilesAndLinks) {
+    const opener = this.activeTabId;
+    // In reverse: each goes right after the current tab.
+    const openAll = (urls: string[]) => [...urls].reverse().map(url => this.openTabInBackground(url, opener ?? undefined)).reverse();
+
+    if (links.length) {
+      const ids = openAll(links);
+      this.switchToTab(ids[0]);
+      const others = ids.length - 1;
+      if (others) this.showToast(others === 1 ? 'Another link opened in a background tab' : `${others} more links opened in background tabs`);
+    }
+
+    if (files.length) {
+      const ids = openAll(files);
+      // Per file, in drop order: undefined while it loads, then whether it shows a page.
+      const shows: (boolean | undefined)[] = ids.map(() => undefined);
+      let shownId: string | undefined;
+      let given = false;
+      const showFirst = () => {
+        if (given) return;
+        const at = shows.findIndex(s => s !== false);
+        // Still waiting for an earlier file, or none shows a page.
+        if (at < 0 || shows[at] === undefined) return;
+        given = true;
+        // Not once the user has gone to another tab meanwhile.
+        if (this.activeTabId !== opener) return;
+        shownId = ids[at];
+        this.switchToTab(shownId);
+      };
+      const settled = ids.map((id, i) => new Promise<void>(resolve => {
+        const wc = this.tabs.get(id)?.view?.webContents;
+        let done = false;
+        const settle = (showsPage: boolean) => {
+          if (done) return;
+          done = true;
+          if (wc && !wc.isDestroyed()) {
+            wc.off('did-navigate', navigated);
+            wc.off('did-fail-load', failed);
+            wc.off('destroyed', gone);
+          }
+          shows[i] = showsPage && this.tabs.has(id);
+          showFirst();
+          resolve();
+        };
+        const navigated = () => settle(true);
+        const failed = (_e: Electron.Event, code: number, _desc: string, _url: string, isMainFrame: boolean) => {
+          if (isMainFrame && code !== -3) settle(true);
+        };
+        const gone = () => settle(false);
+        if (!wc) return settle(false);
+        wc.on('did-navigate', navigated);
+        wc.on('did-fail-load', failed);
+        wc.once('destroyed', gone);
+        setTimeout(() => settle(false), LOCAL_FILE_MAX_WAIT_MS);
+      }));
+      void Promise.all(settled).then(() => {
+        if (!shownId) return;
+        const others = ids.filter(id => id !== shownId && this.tabs.has(id)).length;
+        if (others) this.showToast(others === 1 ? 'Another file opened in a background tab' : `${others} more files opened in background tabs`);
+      });
+    }
+
+    if (folders.length) {
+      this.showToast(folders.length === 1 ? 'A folder does not open in a tab' : 'Folders do not open in tabs', folders.join(', '));
+    }
+  }
+
+  /**
+   * A tab opened for a file that became a download (downloads.ts → localFiles.ts) has shown
+   * nothing: it closes, with no place in ⌘⇧T's closedTabs. False for a tab that holds a page.
+   */
+  public closeUnloadedTab(wc: Electron.WebContents): boolean {
+    const id = this.findTabIdByWebContentsId(wc.id);
+    if (!id || wc.getURL() !== '') return false;
+    this.closeTab(id, false, false);
+    return true;
   }
 
   /**

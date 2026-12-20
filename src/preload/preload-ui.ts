@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 
 import type { FindOptions, FindResult } from '../main/findInPage';
@@ -86,6 +86,8 @@ export interface HistoryEntry {
   visitCount: number;
 }
 
+let homeDir: string | undefined;
+
 contextBridge.exposeInMainWorld('browserAPI', {
   // Receives state from Main
   onModeChanged: (callback: (mode: UiMode, payload?: any) => void) => {
@@ -104,6 +106,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   },
 
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
+  // The home folder, for paths typed as ~/… (src/renderer/search/resolveInput.ts). Asked once.
+  homeDir: (): string => (homeDir ??= ipcRenderer.sendSync('app:home-dir') as string),
   navigateActiveTab: (url: string) => ipcRenderer.send('navigate-active-tab', url),
   switchTab: (tabId: string) => ipcRenderer.send('switch-tab', tabId),
   closeCurrentTab: () => ipcRenderer.send('close-current-tab'),
@@ -245,6 +249,38 @@ ipcRenderer.on('tab:shown', () => {
   requestAnimationFrame(() => requestAnimationFrame(() => ipcRenderer.send('tab:frame')));
 });
 
+// Files and links dropped on the overlay, a browser:// page, the title bar strip or the page border
+// open in new tabs, as on a web page (src/preload/fileDrop.ts, which this copies: preloads cannot
+// share a chunk). Our pages take no drops of their own, so nothing waits for the page to decide.
+// A link dropped on a text field is inserted there, as Chromium does.
+{
+  let draggingFromHere = false;
+  window.addEventListener('dragstart', (e) => { if (e.isTrusted) draggingFromHere = true; }, true);
+  window.addEventListener('dragend', () => { draggingFromHere = false; }, true);
+  const ours = (e: DragEvent) => {
+    const types = e.dataTransfer?.types ?? [];
+    const files = types.includes('Files');
+    if (!e.isTrusted || draggingFromHere || !(files || types.includes('text/uri-list'))) return false;
+    const target = e.composedPath()[0];
+    if (target instanceof HTMLInputElement && target.type === 'file') return false;
+    return files || !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+      || (target instanceof HTMLElement && target.isContentEditable));
+  };
+  window.addEventListener('dragover', (e) => {
+    if (e.defaultPrevented || !ours(e)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'copy';
+  });
+  window.addEventListener('drop', (e) => {
+    if (e.defaultPrevented || !ours(e)) return;
+    e.preventDefault();
+    const dt = e.dataTransfer!;
+    const paths = Array.from(dt.files).map(f => webUtils.getPathForFile(f)).filter(Boolean);
+    const urls = paths.length ? [] : dt.getData('text/uri-list').split(/\r?\n/).map(l => l.trim()).filter(l => /^https?:\/\//i.test(l));
+    if (paths.length || urls.length) ipcRenderer.send('files:dropped', { paths, urls });
+  });
+}
+
 // Add TypeScript definition for window
 declare global {
   interface Window {
@@ -256,6 +292,8 @@ declare global {
       /** Keys main sends to the open switcher (Ctrl+Tab, Cmd+D). Returns the unsubscribe: the switcher mounts on every open. */
       onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;
       openUrl: (url: string) => void;
+      /** The user's home folder, for paths typed as ~/…. */
+      homeDir: () => string;
       navigateActiveTab: (url: string) => void;
       switchTab: (tabId: string) => void;
       closeCurrentTab: () => void;

@@ -15,9 +15,7 @@
 // leave the page `defaultPrevented` from its first listener, and leave us not knowing whether it
 // took the click.
 //
-// - "Where the event ends": on every node of its path, one listener of ours added while the event
-//   is in capture at window, so after the page's own on that node, in both phases. The one that
-//   finds `cancelBubble` (the page stopped propagation there) acts, or else the one on window.
+// - "Where the event ends": after the page's listeners on every node of its path (eventEnd.ts).
 // - The copy is clicked DOUBLE_CLICK_MS later, as Chromium delays its download (`kDoubleClickTimeMs`
 //   in html_anchor_element.cc): a second click meanwhile makes a double click, which selects a word
 //   of the link, and nothing is followed. Alt+drag selects text and makes no click at all.
@@ -28,6 +26,8 @@
 // (composedPath() hides them from window). The page can tell only by reading `defaultPrevented`
 // after the event: true.
 // ---------------------------------------------------------------------------
+
+import { atEventEnd } from './eventEnd';
 
 /** Chromium's delay of an Alt+click download, the time a second click has to make a double click. */
 const DOUBLE_CLICK_MS = 500;
@@ -73,16 +73,9 @@ export function followLinksOnAltClick(): void {
     if (at < 0) return;
     const link = path[at] as Link;
 
-    const forget = () => {
-      for (const node of path) {
-        node.removeEventListener('click', atEnd, true);
-        node.removeEventListener('click', atEnd);
-      }
-    };
-    function atEnd(event: Event) {
-      // Deprecated, but the only way to read whether propagation was stopped.
-      if (event !== e || !(e.cancelBubble || event.currentTarget === window)) return;
-      forget();
+    // The whole path, from the clicked node: the link follows itself even if propagation stops
+    // below it, on a <span> inside.
+    atEventEnd(e, () => {
       if (e.defaultPrevented) return;
       e.preventDefault();
       const copy = detachedCopy(link);
@@ -91,16 +84,6 @@ export function followLinksOnAltClick(): void {
         pending = undefined;
         copy.click();
       }, DOUBLE_CLICK_MS);
-    }
-
-    // The whole path, from the clicked node: the link follows itself even if propagation stops
-    // below it, on a <span> inside.
-    for (const node of path) {
-      // Window's capture listeners are past: this one is running among them.
-      if (node !== window) node.addEventListener('click', atEnd, true);
-      node.addEventListener('click', atEnd);
-    }
-    // When none of ours ran (stopImmediatePropagation), none stays behind.
-    setTimeout(forget);
+    });
   }, true);
 }

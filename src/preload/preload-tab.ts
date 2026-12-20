@@ -5,12 +5,15 @@ import { drawLoadErrorPage } from './errorPage';
 import { closedShadow, h } from './shadowDom';
 import { answerLifecycleQuestions } from './tabLifecycle';
 import { followLinksOnAltClick } from './altClick';
+import { openDroppedFiles } from './fileDrop';
 
 watchProtectedContent();
 // A background tab's media waits until the tab is shown (backgroundMedia.ts).
 holdMediaUntilShown();
 // Alt+click on a link follows it instead of downloading it, unless the page took the click (altClick.ts).
 followLinksOnAltClick();
+// Files and links dropped on the page open in new tabs, unless the page takes them (fileDrop.ts).
+openDroppedFiles();
 // Whether the page holds typed text or Web Locks, before it freezes or sleeps (src/main/tabLifecycle.ts).
 answerLifecycleQuestions();
 // Only in Chromium's chrome-error:// document of a failed load (src/main/loadErrors.ts).

@@ -57,6 +57,7 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
     items: [
       { keys: keysOf('tab.new'), label: 'New tab' },
       { keys: keysOf('page.openUrl'), label: 'Open URL or search in this tab' },
+      { keys: keysOf('tab.openFile'), label: 'Open a file in a new tab (or drop it on the window)' },
       { keys: keysOf('nav.back', 'nav.forward'), label: 'Back / forward' },
       ...(isMac ? [{ keys: [], gesture: 'Two-finger swipe', label: 'Back / forward' }] : []),
       { keys: keysOf('nav.backAcrossTabs', 'nav.forwardAcrossTabs'), label: 'Back / forward across tabs' },

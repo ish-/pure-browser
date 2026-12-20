@@ -28,6 +28,7 @@ import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
+import { droppedItems, fileUrlItems, localFolderName, showLocalFile } from './localFiles';
 import { sampleTasks, endTaskProcess } from './tasks';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
@@ -338,6 +339,7 @@ function setupMenu() {
       submenu: [
         cmd('window.new'),
         cmd('tab.new'),
+        cmd('tab.openFile'),
         cmd('tab.close'),
         cmd('tab.reopenClosed'),
         { type: 'separator' },
@@ -598,7 +600,10 @@ function createWindowWithUrls(urls: string[], bounds: Partial<Electron.Rectangle
 // Global IPC Handlers
 ipcMain.on('open-url', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) windowManagers.get(win.id)?.openTab(url);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  // A local file or folder (a path typed in the omnibar, see localFiles.ts) opens as dropped files do.
+  if (typeof url === 'string' && url.startsWith('file:')) manager?.openFilesAndLinks(fileUrlItems(url));
+  else manager?.openTab(url);
 });
 
 ipcMain.on('switch-tab', (event, tabId) => {
@@ -677,9 +682,18 @@ ipcMain.on('auth:submit', (event, username: unknown, password: unknown) => {
   if (win) windowManagers.get(win.id)?.authSubmit(String(username ?? ''), String(password ?? ''));
 });
 
+// For paths typed as ~/… in the omnibar (preload-ui's homeDir, resolveInput.ts). Synchronous.
+ipcMain.on('app:home-dir', (event) => {
+  event.returnValue = app.getPath('home');
+});
+
 ipcMain.on('navigate-active-tab', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) windowManagers.get(win.id)?.navigateActiveTab(url);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  // A folder shows no page in Electron, only an error (localFiles.ts).
+  const folder = typeof url === 'string' ? localFolderName(url) : null;
+  if (folder) manager?.showToast('A folder does not open in a tab', folder);
+  else manager?.navigateActiveTab(url);
 });
 
 // Command palette (`>` in the Cmd+P box): a command of src/shared/commands.ts
@@ -1089,6 +1103,17 @@ ipcMain.on('tab:in-front', (event) => {
   event.returnValue = inFront;
 });
 
+// Files or links dropped on a page (src/preload/fileDrop.ts), the overlay, a browser:// page or the
+// title bar (its copy in preload-ui): new tabs in that window (TabManager.openFilesAndLinks).
+ipcMain.on('files:dropped', (event, payload) => {
+  let manager = [...windowManagers.values()].find(m => m.hasTabWebContents(event.sender.id));
+  if (!manager) {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    manager = win ? windowManagers.get(win.id) : undefined;
+  }
+  manager?.openFilesAndLinks(droppedItems(payload));
+});
+
 // A tab's page drew a frame after its tab was shown (preload-tab, preload-ui): a hidden tab
 // waiting under the tab in front comes to the front (TabManager.pendingShow).
 ipcMain.on('tab:frame', (event) => {
@@ -1165,6 +1190,17 @@ app.whenReady().then(async () => {
     }),
     broadcast: (delta) => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('downloads:changed', delta);
+    },
+    // A local file Chromium does not show (localFiles.ts): the tab opened for it closes unseen, and
+    // the file shows in Quick Look over the tab's window.
+    openLocalFile: (filePath, wc) => {
+      for (const [id, manager] of windowManagers) {
+        if (!manager.hasTabWebContents(wc.id)) continue;
+        manager.closeUnloadedTab(wc);
+        showLocalFile(BrowserWindow.fromId(id), filePath);
+        return;
+      }
+      showLocalFile(BrowserWindow.fromWebContents(wc) ?? BrowserWindow.getFocusedWindow(), filePath);
     },
   });
   // The window a tab's webContents belongs to, also for tabs not on screen: where dialogs go
