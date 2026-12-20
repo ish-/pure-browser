@@ -3,7 +3,12 @@ import { Dynamic } from 'solid-js/web';
 import { Puzzle, SlidersHorizontal, Store } from 'lucide-solid';
 import type { BrowserActionState, ExtensionActionState, ExtensionInfo } from '../../../preload/preload-ui';
 import { PARTITION, actionValue, runExtensionAction } from './extensionActions';
+import { isRemoveRowKey, removeRowAccelerator } from '@/shared/commands';
+import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import './Extensions.css';
+
+/** ⌘⌫ on macOS, Shift+Delete elsewhere. */
+const REMOVE_KEYS = formatAccelerator(removeRowAccelerator(isMac)).join(isMac ? '' : '+');
 
 const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/';
 
@@ -102,7 +107,7 @@ export function Extensions() {
         e.preventDefault();
         const row = rows()[selectedIndex()];
         if (row) activate(row);
-      } else if (e.key === 'Backspace' && (e.metaKey || e.ctrlKey)) {
+      } else if (isRemoveRowKey(e, isMac)) {
         e.preventDefault();
         const row = rows()[selectedIndex()];
         if (row) remove(row);
@@ -204,7 +209,7 @@ export function Extensions() {
                             when={pendingRemoval() === ext().ext.id}
                             fallback={<>{ext().ext.version}{ext().ext.hasAction ? '' : ' · no action'}</>}
                           >
-                            <span class="Extensions__confirm">Press ⌘⌫ again to remove</span>
+                            <span class="Extensions__confirm">Press {REMOVE_KEYS} again to remove</span>
                           </Show>
                         </span>
                       </div>
@@ -219,7 +224,7 @@ export function Extensions() {
 
       <div class="Extensions__footer">
         <span><kbd>↵</kbd> open</span>
-        <span><kbd>⌘⌫</kbd> remove</span>
+        <span><kbd>{REMOVE_KEYS}</kbd> remove</span>
         <span><kbd>esc</kbd> close</span>
       </div>
     </div>

@@ -19,7 +19,8 @@ import {
 } from 'lucide-solid';
 import type { TaskEntry, TaskKind, TaskProcess } from '@/preload/preload-ui';
 import { PARTITION } from '@/renderer/components/Extensions/extensionActions';
-import { isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
+import { formatAccelerator, isMac } from '@/renderer/components/Hotkeys/hotkeyGroups';
+import { isRemoveRowKey, removeRowAccelerator } from '@/shared/commands';
 import './TaskManager.css';
 
 /*
@@ -293,7 +294,7 @@ export function TaskManager() {
       } else if (e.key === 'Enter') {
         e.preventDefault();
         open(current()?.t);
-      } else if (e.key === 'Backspace' && (e.metaKey || e.ctrlKey)) {
+      } else if (isRemoveRowKey(e, isMac)) {
         e.preventDefault();
         void endSelected();
       }
@@ -306,7 +307,7 @@ export function TaskManager() {
     });
   });
 
-  const endKeys = isMac ? '⌘⌫' : 'Ctrl+⌫';
+  const endKeys = formatAccelerator(removeRowAccelerator(isMac)).join(isMac ? '' : '+');
 
   return (
     <div class="TaskManager" onClick={(e) => e.stopPropagation()}>

@@ -158,8 +158,8 @@ the update asks for do.
 ### The overlay (`Cmd+Shift+E`)
 
 Type to filter, `↑/↓` to select, `Enter` to activate (opens the popup or fires
-`chrome.action.onClicked`), `⌘⌫` twice to uninstall, `Esc` to close. The last two rows open
-`browser://extensions` and the Chrome Web Store in a tab. Extensions without an action are listed
+`chrome.action.onClicked`), `⌘⌫` (Shift+Delete outside macOS) twice to uninstall, `Esc` to
+close. The last two rows open `browser://extensions` and the Chrome Web Store in a tab. Extensions without an action are listed
 but inert; extensions that are off are not listed.
 
 ### The page (`browser://extensions`)

@@ -1,4 +1,4 @@
-import { CommandId, commandAccelerator } from '@/shared/commands';
+import { CommandId, commandAccelerator, removeRowAccelerator } from '@/shared/commands';
 
 /**
  * The shortcut cheat sheet shown on browser://home.
@@ -110,7 +110,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: ['Enter'], label: 'Open the selected item' },
       { keys: ['Tab'], label: 'Complete the URL from history' },
       { keys: ['/'], label: 'Search in the recent-tabs list' },
-      { keys: ['CmdOrCtrl+Backspace'], label: 'Remove the selected extension' },
+      { keys: [removeRowAccelerator(isMac)], label: 'Remove the selected extension' },
     ],
   },
 ];

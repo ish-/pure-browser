@@ -2,6 +2,7 @@ import { BaseWindow, BrowserWindow, MenuItemConstructorOptions, session } from '
 import { localizer } from './extensionLocale';
 import { extensionPopupWindow, openExtensionPopup } from './extensionPopup';
 import type { TabManager } from './TabManager';
+import { removeRowAccelerator } from '../shared/commands';
 
 /**
  * chrome.commands: the keyboard shortcuts extensions declare in their manifest
@@ -107,7 +108,7 @@ const ROLE_ACCELERATORS: Record<string, string | undefined> = {
  * Keys the overlays handle themselves (the overlay section of hotkeyGroups.ts): a menu
  * accelerator would get them first.
  */
-const OVERLAY_KEYS = ['CmdOrCtrl+Enter', 'CmdOrCtrl+G', 'CmdOrCtrl+Shift+G', 'CmdOrCtrl+Alt+R', 'CmdOrCtrl+Alt+C', 'CmdOrCtrl+Backspace'];
+const OVERLAY_KEYS = ['CmdOrCtrl+Enter', 'CmdOrCtrl+G', 'CmdOrCtrl+Shift+G', 'CmdOrCtrl+Alt+R', 'CmdOrCtrl+Alt+C', removeRowAccelerator(isMac)];
 
 let host: ExtensionCommandsHost | null = null;
 let commands: Command[] = [];

@@ -120,3 +120,21 @@ export function paletteCommands(isMac: boolean): CommandId[] {
     return !spec.hidden && (!spec.macOnly || isMac);
   });
 }
+
+/**
+ * Removes the selected row in the Extensions and Task Manager overlays, which handle it themselves
+ * (not a menu item): ⌘⌫ on macOS; elsewhere Chrome's Shift+Delete (removing an omnibox suggestion),
+ * since Ctrl+Backspace deletes a word in their search box: deleting two words would uninstall an extension.
+ */
+export function removeRowAccelerator(isMac: boolean): string {
+  return isMac ? 'Cmd+Backspace' : 'Shift+Delete';
+}
+
+export function isRemoveRowKey(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  isMac: boolean,
+): boolean {
+  return isMac
+    ? e.key === 'Backspace' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+    : e.key === 'Delete' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
