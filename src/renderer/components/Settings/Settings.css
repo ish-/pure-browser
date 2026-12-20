@@ -180,7 +180,7 @@
 }
 
 .Settings__btn--primary {
-  @apply bg-blue-50 text-blue-600 hover:bg-blue-100;
+  @apply bg-blue-500 text-white hover:bg-blue-600;
 }
 
 .Settings__btn--danger {
