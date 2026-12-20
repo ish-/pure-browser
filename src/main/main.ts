@@ -22,6 +22,7 @@ import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, titleBarInset, TitleBarAction, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
+import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
 import { sampleTasks, endTaskProcess } from './tasks';
@@ -1036,18 +1037,22 @@ app.whenReady().then(async () => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('downloads:changed', delta);
     },
   });
+  // The window a tab's webContents belongs to, also for tabs not on screen: where dialogs go
+  const windowFor = (wc: Electron.WebContents) => {
+    for (const [id, manager] of windowManagers) {
+      if (manager.hasTabWebContents(wc.id)) return BrowserWindow.fromId(id) ?? undefined;
+    }
+    return BrowserWindow.fromWebContents(wc) ?? undefined;
+  };
   // Before any tab exists: without these handlers Electron grants every permission silently
   setupSitePermissions({
-    windowFor: (wc) => {
-      for (const [id, manager] of windowManagers) {
-        if (manager.hasTabWebContents(wc.id)) return BrowserWindow.fromId(id) ?? undefined;
-      }
-      return BrowserWindow.fromWebContents(wc) ?? undefined;
-    },
+    windowFor,
     onChange: () => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('permissions:changed');
     },
   });
+  // Screen sharing (getDisplayMedia): without a handler Electron refuses it
+  setupDisplayCapture({ windowFor });
   // Tabs not looked at for a while freeze, sleep and get archived (tabLifecycle.ts)
   setupTabLifecycle({ managers: () => windowManagers.values(), settings: () => browserSettings });
   // Agents over MCP: only tabs the user shares (agentAccess.ts), through the socket of mcpServer.ts

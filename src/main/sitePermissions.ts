@@ -47,6 +47,8 @@ const ALWAYS_ALLOW = new Set<string>([
   // takes the status of every picked file from it, and `false` breaks reading them
   // (shell/browser/file_system_access/file_system_access_permission_context.cc, GetStatus).
   'fileSystem',
+  // Screen sharing (getDisplayMedia): the picker in displayCapture.ts is the consent, as in Chrome.
+  'display-capture',
 ]);
 
 /** Permissions that prompt, mapped to the key their decision is stored under. */
