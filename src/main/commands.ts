@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, clipboard, MenuItemConstructorOptions, webContents } from 'electron';
 import { CommandId, commandSpec, commandAccelerator, heldKeysOf } from '../shared/commands';
 import type { TabManager } from './TabManager';
 import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
@@ -61,6 +61,16 @@ function markdownLink(title: string, url: string) {
 const toggle = (key: string) => () => host?.toggleSetting(key);
 
 /**
+ * Close the DevTools that have the keyboard, docked in a tab or in a window of their own, for ⌘W.
+ * A detached DevTools window is no BrowserWindow: getFocusedWindow() gives null there.
+ */
+function closeFocusedDevTools(): boolean {
+  const target = webContents.getAllWebContents().find((wc) => !wc.isDestroyed() && wc.isDevToolsOpened() && wc.isDevToolsFocused());
+  target?.closeDevTools();
+  return !!target;
+}
+
+/**
  * A setting that changes nothing on screen: flip it (the command's `setting`), then say its
  * new state and what it applies to.
  */
@@ -81,8 +91,12 @@ const selectTab = (n: number) => ({ manager }: CommandContext) => {
 
 const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.new': ({ manager }) => manager?.showOmnibar('new-tab'),
-  // Browser windows close a tab; other windows (extension popups) close themselves.
-  'tab.close': ({ win, manager }) => (manager ? manager.closeCurrentTab() : win?.close()),
+  // Focused DevTools close first; then browser windows close a tab, other windows (extension popups) themselves.
+  'tab.close': ({ win, manager }) => {
+    if (closeFocusedDevTools()) return;
+    if (manager) manager.closeCurrentTab();
+    else win?.close();
+  },
   'tab.reopenClosed': ({ manager }) => {
     if (manager && !manager.reopenClosedTab()) manager.showToast('No closed tabs to reopen');
   },
