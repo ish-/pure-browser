@@ -93,6 +93,49 @@
   @apply text-xs text-gray-400;
 }
 
+/* A row whose control is a block below its label (Title bar buttons) */
+.Settings__row.--block {
+  @apply flex-col items-stretch gap-2;
+}
+
+/* ─── Title bar buttons ─── */
+.Settings__tb-list {
+  @apply flex flex-col;
+}
+
+.Settings__tb-item {
+  @apply flex items-center gap-2.5 py-1 px-2 -mx-2 rounded-md cursor-pointer hover:bg-gray-50;
+}
+
+.Settings__tb-check {
+  @apply w-3.5 h-3.5 accent-blue-500 cursor-pointer;
+}
+
+.Settings__tb-icon {
+  @apply text-gray-500 shrink-0;
+}
+
+/* Pin Tab: tilted, as in the title bar */
+.Settings__tb-icon.--tilted {
+  transform: rotate(45deg);
+}
+
+.Settings__tb-label {
+  @apply text-sm text-gray-800 w-32 shrink-0;
+}
+
+.Settings__tb-desc {
+  @apply text-xs text-gray-400 flex-1 min-w-0 truncate;
+}
+
+.Settings__tb-keys {
+  @apply flex gap-0.5 shrink-0;
+}
+
+.Settings__tb-key {
+  @apply min-w-[18px] px-1 text-center text-[11px] leading-[18px] font-sans text-gray-500 bg-gray-100 rounded;
+}
+
 /* ─── Controls ─── */
 .Settings__select {
   @apply bg-white border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-700 outline-none

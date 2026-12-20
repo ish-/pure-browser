@@ -1,16 +1,20 @@
 /**
  * The page of the title bar strip (see windowControls.ts), as a data: URL.
  *
- * Left (on macOS, right of the traffic lights): back, forward, reload (stop while
- * the tab loads; Shift+click ignores the cache). Middle, split in two halves at
+ * Left (on macOS, right of the traffic lights): Tabs (the tab switcher, like ⌘P) and
+ * Pin Tab (a pin tilted like 📌, filled while the active tab is pinned), then back, forward, reload (stop
+ * while the tab loads; Shift+click ignores the cache). Middle, split in two halves at
  * the window's centre whatever the widths of the button groups: the active tab's
  * URL, host emphasised, with a braille spinner while it loads, then the page's
  * title, each aligned left in its half. A click on either opens the omnibar on
  * the current tab, like ⌘L. Right: extension action icons with badges, then
- * Search Tabs, History, Extensions and Settings, and outside macOS minimize,
- * maximize (restore while maximized) and close.
+ * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧B, the
+ * setting showWindowControls: a window whose top band is solid in the pinned strip,
+ * dashed in the auto-hiding one), and outside macOS minimize, maximize (restore while maximized) and close.
+ * The buttons, their tooltips (what each is for, with its hotkey) and which of them
+ * Settings can hide are in src/shared/titleBarButtons.ts.
  *
- * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, color, maximized, framed }
+ * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden, framed }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -20,6 +24,7 @@
  */
 
 import { CommandId, commandAccelerator } from '../shared/commands';
+import { TITLE_BAR_BUTTONS, TitleBarButtonSpec } from '../shared/titleBarButtons';
 
 /** Height of a standard macOS title bar; the traffic lights are centred in it. */
 export const TITLE_BAR_HEIGHT = 28;
@@ -30,7 +35,8 @@ export const TITLE_BAR_SLIDE_MS = 120;
 /** macOS draws the window buttons itself (traffic lights); elsewhere the strip does. */
 const IS_MAC = process.platform === 'darwin';
 
-const MAC_MODIFIERS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['CmdOrCtrl', '⌘']];
+// Accelerators name ⌘ as CmdOrCtrl, or as Cmd where macOS and the others differ (view.downloads).
+const MAC_MODIFIERS: [string, string][] = [['Ctrl', '⌃'], ['Alt', '⌥'], ['Shift', '⇧'], ['CmdOrCtrl', '⌘'], ['Cmd', '⌘']];
 
 /** A command's hotkey for a tooltip: ⇧⌘E on macOS, Ctrl+Shift+E elsewhere. */
 function shortcut(id: CommandId): string {
@@ -55,7 +61,14 @@ const ICONS = {
   maximize: '<rect width="16" height="16" x="4" y="4" rx="2"/>',
   restore: '<rect width="13" height="13" x="8" y="8" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>',
   close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-  tabs: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  // gallery-vertical-end: a stack of tabs
+  tabs: '<path d="M7 2h10"/><path d="M5 6h14"/><rect width="18" height="12" x="3" y="10" rx="2"/>',
+  downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  // panel-top-dashed, and panel-top with its band filled: Pin Title Bar while the bar slides in, and while it stays
+  'bar-auto': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 9h1"/><path d="M19 9h2"/><path d="M3 9h2"/><path d="M9 9h1"/>',
+  'bar-pinned': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4z" fill="currentColor"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   // circle-arrow-up, shield-alert: extension updates waiting, extensions Google flagged
   update: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
   alert: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
@@ -119,9 +132,35 @@ export const STRIP_COLOR_SCRIPT = `
     root.classList.add((L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? 'ink-dark' : 'ink-light');
   }`;
 
-/** id, tooltip (with the menu shortcut), icon. */
+/** id, tooltip (with the menu shortcut), icon. Buttons of TITLE_BAR_BUTTONS get their tooltip from TIPS. */
 const button = (id: string, title: string, ...icons: (keyof typeof ICONS)[]) =>
   `<button id="${id}" class="btn" tabindex="-1" title="${title}">${icons.map(svg).join('')}</button>`;
+
+/** "Back (⌘[)", then on a second line what the button is for. */
+function tooltip(spec: TitleBarButtonSpec, on: boolean): string {
+  const text = on && spec.on ? spec.on : spec;
+  const command = on && spec.on?.command !== undefined ? spec.on.command : spec.command;
+  const keys = command ? shortcut(command) : '';
+  return `${text.label}${keys ? ` (${keys})` : ''}\n${text.what}`;
+}
+
+/**
+ * The strip's texts that name hotkeys: per button of TITLE_BAR_BUTTONS its tooltip, and the one
+ * for its state 'on' if it has one; the URL's and the agent badge's.
+ */
+export function titleBarTips() {
+  const share = shortcut('agent.shareTab');
+  const openUrl = shortcut('page.openUrl');
+  return {
+    buttons: Object.fromEntries(TITLE_BAR_BUTTONS.map((spec) => [
+      spec.id,
+      { off: tooltip(spec, false), on: spec.on ? tooltip(spec, true) : undefined },
+    ])),
+    openUrl: `Open URL or Search${openUrl ? ` (${openUrl})` : ''}`,
+    agentPaused: `Shared with agents, but this site is not allowed: they cannot use the tab here.${share ? ` ${share} allows it.` : ''}`,
+    agentOn: `Shared with agents: they can read and control this tab.${share ? ` ${share} stops sharing.` : ''}`,
+  };
+}
 
 // No backticks in the page script below: it lives inside this template literal.
 const HTML = `<!DOCTYPE html>
@@ -149,8 +188,13 @@ const HTML = `<!DOCTYPE html>
   /* On macOS right of the traffic lights, which end at about 70px. */
   #nav { left: ${IS_MAC ? 80 : 8}px; }
   #tools { right: ${IS_MAC ? 8 : 4}px; }
-  #actions { display: flex; align-items: center; gap: 2px; }
-  #actions:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 var(--sep); }
+  /* Buttons unchecked in Settings (update's info.hidden), and ext-notice and agent while there is nothing to show. */
+  [hidden] { display: none !important; }
+  #extension-icons { display: flex; align-items: center; gap: 2px; }
+  #extension-icons:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 var(--sep); }
+  /* Tabs and Pin Tab, apart from the arrows: they act on tabs, the arrows within one. */
+  #tab-buttons { display: flex; align-items: center; gap: 2px; margin-right: 6px; }
+  #tab-buttons:not(:has(.btn:not([hidden]))) { display: none; }
   #window { display: flex; align-items: center; gap: 2px; margin-left: 4px; padding-left: 6px; box-shadow: inset 1px 0 var(--sep); }
   #maximize .icon-restore, #maximize.maximized .icon-maximize { display: none; }
   #maximize.maximized .icon-restore { display: block; }
@@ -166,8 +210,14 @@ const HTML = `<!DOCTYPE html>
   .icon { width: 14px; height: 14px; }
   #reload .icon-stop, #reload.loading .icon-reload { display: none; }
   #reload.loading .icon-stop { display: block; }
+  .pinned { color: var(--fg); }
+  /* Pin Tab: a pin tilted like 📌, filled while the tab is pinned. */
+  #pin-tab .icon { transform: rotate(45deg); }
+  #pin-tab.pinned .icon { fill: currentColor; }
+  /* Pin Title Bar: a window with a dashed top band while the bar slides in, a solid one while it stays. */
+  #pin-title-bar .icon-bar-pinned, #pin-title-bar.pinned .icon-bar-auto { display: none; }
+  #pin-title-bar.pinned .icon-bar-pinned { display: block; }
   /* Extension updates waiting, or extensions Google flagged (extensionUpdates.ts): opens browser://extensions */
-  #ext-notice[hidden] { display: none; }
   #ext-notice { color: var(--fg); }
   #ext-notice .icon-alert, #ext-notice.alert .icon-update { display: none; }
   #ext-notice.alert .icon-alert { display: block; }
@@ -203,25 +253,30 @@ const HTML = `<!DOCTYPE html>
     font: 600 10px/16px -apple-system, system-ui, sans-serif; color: #fff; background: #7c3aed;
   }
   #agent.paused { color: var(--fg); background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
-  #agent[hidden] { display: none; }
 </style>
 <div id="bar">
   <div id="nav" class="group">
-    ${button('back', `Back (${shortcut('nav.back')})`, 'back')}
-    ${button('forward', `Forward (${shortcut('nav.forward')})`, 'forward')}
-    ${button('reload', `Reload (${shortcut('page.reload')})`, 'reload', 'stop')}
+    <div id="tab-buttons">
+      ${button('tabs', '', 'tabs')}
+      ${button('pin-tab', '', 'pin')}
+    </div>
+    ${button('back', '', 'back')}
+    ${button('forward', '', 'forward')}
+    ${button('reload', '', 'reload', 'stop')}
   </div>
   <div id="middle">
     <div class="half"><span id="spin"></span><div id="url" class="field"></div><span id="agent" hidden></span></div>
     <div class="half"><div id="page-title" class="field"></div></div>
   </div>
   <div id="tools" class="group">
-    <div id="actions"></div>
+    <div id="extension-icons"></div>
     ${button('ext-notice', '', 'update', 'alert')}
-    ${button('tabs', `Search tabs (${shortcut('tab.search')})`, 'tabs')}
-    ${button('history', `History (${shortcut('view.history')})`, 'history')}
-    ${button('extensions', `Extensions (${shortcut('view.extensions')})`, 'extensions')}
-    ${button('settings', `Settings (${shortcut('view.settings')})`, 'settings')}
+    ${button('search-tabs', '', 'search')}
+    ${button('history', '', 'history')}
+    ${button('downloads', '', 'downloads')}
+    ${button('extensions', '', 'extensions')}
+    ${button('settings', '', 'settings')}
+    ${button('pin-title-bar', '', 'bar-auto', 'bar-pinned')}
     ${IS_MAC ? '' : `<div id="window">
       ${button('minimize', 'Minimize', 'minimize')}
       ${button('maximize', 'Maximize', 'maximize', 'restore')}
@@ -231,6 +286,9 @@ const HTML = `<!DOCTYPE html>
 </div>
 <script>
   const FRAMES = '${SPINNER_FRAMES}';
+  /** Texts that name hotkeys (titleBarTips). */
+  const HINTS = ${JSON.stringify(titleBarTips())};
+  const TIPS = HINTS.buttons;
   /** browserAction APIs take a session partition; '_self' is this page's own (default) session. */
   const PARTITION = '_self';
   const $ = (id) => document.getElementById(id);
@@ -251,10 +309,24 @@ const HTML = `<!DOCTYPE html>
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   };
 
+  /** A button's tooltip: what it is for, with its hotkey; on: the one for its other state, where it has one. */
+  const tip = (id, on) => (on && TIPS[id].on) || TIPS[id].off;
+  /** The tooltips of buttons whose state update() does not change; update() sets the others. */
+  function showTips() {
+    for (const id in TIPS) if ($(id)) $(id).title = tip(id, false);
+    $('pin-title-bar').title = tip('pin-title-bar', location.hash !== '#autohide');
+  }
+
+  // The strip is pinned unless it is the auto-hiding one; the button flips the setting, which swaps strips.
+  $('pin-title-bar').classList.toggle('pinned', location.hash !== '#autohide');
+  showTips();
+
   $('back').onclick = () => send('back');
   $('forward').onclick = () => send('forward');
   $('reload').onclick = (e) => send(info.loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
-  for (const id of ['tabs', 'history', 'extensions', 'settings']) $(id).onclick = () => send(id);
+  // Search Tabs (⌘E) opens the same switcher as Tabs (⌘P).
+  $('search-tabs').onclick = () => send('tabs');
+  for (const id of ['tabs', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar']) $(id).onclick = () => send(id);
   $('ext-notice').hidden = true;
   $('ext-notice').onclick = () => send('extension-notice');
   // Window buttons exist outside macOS only.
@@ -265,8 +337,7 @@ const HTML = `<!DOCTYPE html>
   document.addEventListener('mousedown', (e) => { if (e.target.closest('.btn, .field')) e.preventDefault(); });
 
   /** The full text, which may be cut off, above the hint. */
-  const OPEN_URL_HINT = 'Open URL or Search (${shortcut('page.openUrl')})';
-  const tooltip = (text) => (text ? text + '\\n' : '') + OPEN_URL_HINT;
+  const tooltip = (text) => (text ? text + '\\n' : '') + HINTS.openUrl;
 
   /** Centre the split between URL and title: pad both sides by the wider of the two button groups. */
   function layout() {
@@ -277,7 +348,9 @@ const HTML = `<!DOCTYPE html>
     bar.style.paddingLeft = pad;
     bar.style.paddingRight = pad;
   }
-  new ResizeObserver(layout).observe($('tools'));
+  const resized = new ResizeObserver(layout);
+  resized.observe($('nav'));
+  resized.observe($('tools'));
   window.addEventListener('resize', layout);
   layout();
 
@@ -311,8 +384,8 @@ const HTML = `<!DOCTYPE html>
     el.classList.toggle('paused', state === 'paused');
     el.textContent = state === 'paused' ? 'Agent paused' : 'Agent';
     el.title = state === 'paused'
-      ? 'Shared with agents, but this site is not allowed: they cannot use the tab here. ${shortcut('agent.shareTab')} allows it.'
-      : 'Shared with agents: they can read and control this tab. ${shortcut('agent.shareTab')} stops sharing.';
+      ? HINTS.agentPaused
+      : HINTS.agentOn;
   }
 
   /** { updates, flagged } or null: the button to browser://extensions, which lists those extensions first. */
@@ -329,6 +402,8 @@ const HTML = `<!DOCTYPE html>
 
   window.update = (next) => {
     info = next;
+    const hidden = info.hidden || [];
+    for (const id in TIPS) $(id).hidden = hidden.includes(id);
     showAgent(info.agent);
     showExtensionNotice(info.extensionNotice);
     applyColor(info.color);
@@ -336,14 +411,16 @@ const HTML = `<!DOCTYPE html>
     showUrl(info.url);
     showTitle(info.title || '');
     $('back').disabled = !info.canGoBack;
-    $('back').title = info.backClosesTab
-      ? 'Close Tab and Return to Its Opener (${shortcut('nav.back')})'
-      : 'Back (${shortcut('nav.back')})';
+    $('back').title = tip('back', info.backClosesTab);
     $('forward').disabled = !info.canGoForward;
+    const pin = $('pin-tab');
+    pin.disabled = !info.url;
+    pin.classList.toggle('pinned', !!info.pinned);
+    pin.title = tip('pin-tab', info.pinned);
     const reload = $('reload');
     reload.disabled = !info.url;
     reload.classList.toggle('loading', info.loading);
-    reload.title = info.loading ? 'Stop' : 'Reload (${shortcut('page.reload')}, Shift: ignore cache)';
+    reload.title = tip('reload', info.loading);
     const maximize = $('maximize');
     if (maximize) {
       maximize.classList.toggle('maximized', !!info.maximized);
@@ -380,7 +457,7 @@ const HTML = `<!DOCTYPE html>
 
   function renderActions(state) {
     actionState = state;
-    $('actions').replaceChildren(...state.actions.map((action) => {
+    $('extension-icons').replaceChildren(...state.actions.map((action) => {
       const el = document.createElement('button');
       el.className = 'btn ext';
       el.tabIndex = -1;

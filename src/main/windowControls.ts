@@ -5,6 +5,7 @@ import { hasPageBorder, pageBorderColor, setPageBorderColor } from './pageBorder
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
+import { isTitleBarButtonId, TitleBarButtonId } from '../shared/titleBarButtons';
 
 /**
  * Window controls: the strip pinned above the page while the setting `showWindowControls` is on
@@ -29,12 +30,12 @@ import type { ExtensionNotice } from './extensionUpdates';
 
 export type TitleBarAction =
   | 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop' | 'open-url'
-  | 'tabs' | 'history' | 'extensions' | 'settings' | 'extension-notice'
+  | 'tabs' | 'pin-tab' | 'history' | 'downloads' | 'extensions' | 'settings' | 'pin-title-bar' | 'extension-notice'
   | 'minimize' | 'maximize' | 'close';
 
 export const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = [
   'back', 'forward', 'reload', 'hard-reload', 'stop', 'open-url',
-  'tabs', 'history', 'extensions', 'settings', 'extension-notice',
+  'tabs', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar', 'extension-notice',
   'minimize', 'maximize', 'close',
 ];
 
@@ -47,6 +48,8 @@ export interface TitleBarInfo {
   canGoForward: boolean;
   /** Back closes the tab and returns to the one that opened it (TabManager.backClosesTab). */
   backClosesTab: boolean;
+  /** The active tab is pinned (TabData.pinned): the Pin Tab button shows it filled. */
+  pinned: boolean;
   /** The active tab's colour (pageColor.ts), used when the title bar colour is 'page'. */
   pageColor: string | null;
   /** Whether the active tab is shared with agents (agentAccess.ts); absent when it is not. */
@@ -192,12 +195,23 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const maximized = win.isMaximized();
   const framed = hasPageBorder();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, framed })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, hidden: hiddenButtons, framed })})`)
     .catch(() => {});
 }
 
 /** The page border changed: every strip follows. */
 export function refreshTitleBars() {
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+}
+
+/** App-wide: the buttons unchecked in Settings (setting `titleBarHiddenButtons`, src/shared/titleBarButtons.ts). */
+let hiddenButtons: TitleBarButtonId[] = [];
+
+/** Apply the setting `titleBarHiddenButtons` to every window's strip. */
+export function setTitleBarHiddenButtons(value: unknown) {
+  const next = Array.isArray(value) ? value.filter(isTitleBarButtonId) : [];
+  if (JSON.stringify(next) === JSON.stringify(hiddenButtons)) return;
+  hiddenButtons = next;
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }
 

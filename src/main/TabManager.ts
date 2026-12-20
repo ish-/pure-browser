@@ -313,6 +313,7 @@ export class TabManager {
           // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.
           canGoBack: this.backClosesTab(tab) || (history ? history.canGoBack() : !!nh && nh.currentIndex > 0),
           backClosesTab: this.backClosesTab(tab),
+          pinned: !!tab?.pinned,
           canGoForward: history ? history.canGoForward() : !!nh && nh.currentIndex < nh.entries.length - 1,
           pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
           agent: wc && !wc.isDestroyed() ? agentTabState(wc) : undefined,
@@ -336,6 +337,9 @@ export class TabManager {
           case 'history': togglePanel('history', () => this.showHistory()); break;
           case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
           case 'settings': this.showSettings(); break;
+          // The active tab, which the button shows, even while the switcher is open (⌘D takes its selected row there).
+          case 'pin-tab': if (this.activeTabId) this.setPinned(this.activeTabId, !this.tabs.get(this.activeTabId)?.pinned); break;
+          case 'downloads': this.showDownloads(); break;
           // Updates waiting, or extensions Google turned off: the page lists those first
           case 'extension-notice': this.openTab('browser://extensions'); break;
           // Window buttons, drawn by the strip outside macOS (titleBarPage.ts).

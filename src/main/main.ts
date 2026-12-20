@@ -19,7 +19,7 @@ import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { isCommandId } from '../shared/commands';
-import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars, setPageColorTone } from './windowControls';
+import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
@@ -79,6 +79,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   titleBarRevealPx: 32, // 4 – 100: how near the top the pointer brings the hidden title bar, in the middle third of the width (titleBarAutoHide.ts)
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
   titleBarCustomColor: '#2e3440',
+  titleBarHiddenButtons: [], // ids from src/shared/titleBarButtons.ts that the title bar leaves out
   pageBorderWidth: 6,  // 0 – 32 px around the page, 0: none (pageBorder.ts)
   pageBorderRadius: 8, // 0 – 32 px, the page's corners inside the border
   pageBorderColor: 'titleBar', // 'titleBar' | 'system' | 'page' | 'custom'
@@ -144,6 +145,7 @@ function saveSettings(settings: Record<string, any>) {
 let browserSettings = loadSettings();
 setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
 setTitleBarRevealPx(browserSettings.titleBarRevealPx);
+setTitleBarHiddenButtons(browserSettings.titleBarHiddenButtons);
 setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
 setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
 setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
@@ -609,7 +611,9 @@ ipcMain.on('tab:move', (event, tabId: unknown, beforeId: unknown, pinned: unknow
 ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || event.sender !== titleBarContents(win) || !TITLE_BAR_ACTIONS.includes(action)) return;
-  windowManagers.get(win.id)?.titleBarAction(action);
+  // The pin at the right: ⌘⇧B, which flips the setting for every window.
+  if (action === 'pin-title-bar') runCommand('view.windowControls', win);
+  else windowManagers.get(win.id)?.titleBarAction(action);
 });
 
 // An extension icon in the title bar strip: its popup, below the icon.
@@ -740,6 +744,7 @@ function applySetting(key: string, value: any) {
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
   if (key === 'showWindowControls') applyWindowControls();
   if (key === 'titleBarRevealPx') setTitleBarRevealPx(value);
+  if (key === 'titleBarHiddenButtons') setTitleBarHiddenButtons(value);
   if (key.startsWith('pageBorder')) applyPageBorder();
   if (key.startsWith('pageColorTone')) setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
@@ -778,6 +783,7 @@ ipcMain.on('settings:reset', () => {
   applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   setTitleBarRevealPx(browserSettings.titleBarRevealPx);
+  setTitleBarHiddenButtons(browserSettings.titleBarHiddenButtons);
   applyPageBorder();
   setPageColorTone(browserSettings.pageColorTone, browserSettings.pageColorToneDirection);
   extensionUpdateSettingsChanged();

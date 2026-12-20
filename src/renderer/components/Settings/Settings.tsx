@@ -12,8 +12,20 @@ import {
   RotateCcw,
   KeyRound,
   Gauge,
+  GalleryVerticalEnd,
+  Pin,
+  ArrowLeft,
+  ArrowRight,
+  RotateCw,
+  Blocks,
+  History,
+  Puzzle,
+  PanelTop,
 } from 'lucide-solid';
 import type { SitePermissionEntry } from '../../../preload/preload-ui';
+import { commandAccelerator } from '@/shared/commands';
+import { TITLE_BAR_BUTTONS, TitleBarButtonId } from '@/shared/titleBarButtons';
+import { formatAccelerator } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import './Settings.css';
 
 /* ────────────────────────────────────────────────────── */
@@ -35,6 +47,7 @@ export interface BrowserSettings {
   titleBarRevealPx: number; // 4 – 100, the hidden title bar's hover zone in the middle third of the width
   titleBarColor: 'system' | 'page' | 'custom';
   titleBarCustomColor: string; // #rrggbb, for 'custom'
+  titleBarHiddenButtons: TitleBarButtonId[]; // unchecked in Title bar buttons
   pageBorderWidth: number; // 0 – 32 px around the page, 0: none
   pageBorderRadius: number; // 0 – 32 px, the page's corners inside the border
   pageBorderColor: 'titleBar' | 'system' | 'page' | 'custom';
@@ -96,6 +109,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   titleBarRevealPx: 32,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
+  titleBarHiddenButtons: [],
   pageBorderWidth: 6,
   pageBorderRadius: 8,
   pageBorderColor: 'titleBar',
@@ -225,6 +239,23 @@ const SHORTCUTS: { action: string; keys: string }[] = [
   { action: 'Developer tools', keys: `${mod} ⌥ I` },
 ];
 
+/** The title bar's icons (src/main/titleBarPage.ts) as lucide components, for its list of buttons. */
+const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class?: string }>> = {
+  'tabs': GalleryVerticalEnd,
+  'pin-tab': Pin,
+  'back': ArrowLeft,
+  'forward': ArrowRight,
+  'reload': RotateCw,
+  'extension-icons': Blocks,
+  'search-tabs': Search,
+  'history': History,
+  'downloads': Download,
+  'extensions': Puzzle,
+  'settings': SettingsIcon,
+  'pin-title-bar': PanelTop,
+};
+
+
 /* ────────────────────────────────────────────────────── */
 /*  Component                                             */
 /* ────────────────────────────────────────────────────── */
@@ -283,6 +314,12 @@ export function Settings() {
   function update<K extends keyof BrowserSettings>(key: K, value: BrowserSettings[K]) {
     setSettings(prev => ({ ...prev, [key]: value }));
     window.browserAPI?.settingsSet?.(key, value);
+  }
+
+  /** Show or leave out a title bar button (setting `titleBarHiddenButtons`). */
+  function setTitleBarButtonShown(id: TitleBarButtonId, shown: boolean) {
+    const hidden = settings().titleBarHiddenButtons.filter(h => h !== id);
+    update('titleBarHiddenButtons', shown ? hidden : [...hidden, id]);
   }
 
   function handleClose() {
@@ -458,7 +495,7 @@ export function Settings() {
         </div>
       </Row>
 
-      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${mod} ⇧ B`}>
+      <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${mod} ⇧ B or the pin at the right end of the title bar`}>
         <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
       </Row>
 
@@ -591,6 +628,44 @@ export function Settings() {
           </div>
         </Row>
       </Show>
+
+      <div class="Settings__row --block">
+        <div class="Settings__row-info">
+          <span class="Settings__row-label">Title bar buttons</span>
+          <span class="Settings__row-desc">Left to right. Hover a button in the title bar to see what it does and its shortcut</span>
+        </div>
+        <div class="Settings__tb-list">
+          <For each={TITLE_BAR_BUTTONS}>
+            {(b) => {
+              const accelerator = () => (b.command ? commandAccelerator(b.command, isMac) : undefined);
+              return (
+                <label class="Settings__tb-item">
+                  <input
+                    type="checkbox"
+                    class="Settings__tb-check"
+                    checked={!settings().titleBarHiddenButtons.includes(b.id)}
+                    onChange={e => setTitleBarButtonShown(b.id, e.currentTarget.checked)}
+                  />
+                  <Dynamic
+                    component={TITLE_BAR_ICONS[b.id]}
+                    size={14}
+                    class={`Settings__tb-icon${b.id === 'pin-tab' ? ' --tilted' : ''}`}
+                  />
+                  <span class="Settings__tb-label">{b.label}</span>
+                  <span class="Settings__tb-desc">{b.what}</span>
+                  <Show when={accelerator()}>
+                    {(acc) => (
+                      <span class="Settings__tb-keys">
+                        <For each={formatAccelerator(acc())}>{(key) => <kbd class="Settings__tb-key">{key}</kbd>}</For>
+                      </span>
+                    )}
+                  </Show>
+                </label>
+              );
+            }}
+          </For>
+        </div>
+      </div>
 
       <Row label="While a page loads" desc="The page you are leaving for another site, or the tab a new tab opened from, until the next page appears">
         <select
