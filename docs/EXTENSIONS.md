@@ -3,7 +3,7 @@
 Status as of 2026-12-16. Chrome extensions are supported: install from the Chrome Web Store,
 content scripts, MV3 service workers, `chrome.tabs`/`chrome.windows` wired to our tab model, and
 action popups behind a keyboard overlay. Request blocking by filter lists (uBlock Origin Lite) does
-not work yet, because of an upstream Electron bug; see [Known gaps](#known-gaps).
+not work yet, because of an upstream Electron bug; see [Known gaps](#4-known-gaps).
 
 Items marked *(unverified)* come from docs, PRs or reading code, not from running them here.
 
@@ -59,7 +59,12 @@ Things to know when changing this code:
   when we told it. `extensions.ts` ignores the hook while it is inside its own `addTab`/`selectTab`
   call (`syncDepth`).
 - **Closing.** The library listens for `destroyed` on tabs and then calls our `removeTab` hook.
-  `closeTab` removes the tab from our maps first, so that second call finds nothing.
+  `closeTab` removes the tab from our maps first, so that second call finds nothing. The echo cannot
+  close a tab whose page was destroyed from elsewhere (a popup's `window.close()`): `view.webContents`
+  is `undefined` by then and the lookup finds nothing. `TabManager`'s own `destroyed` handler,
+  registered before `trackTab`, does.
+- **No always-on `session.webRequest` listeners.** Any listener disables `chrome.webRequest` and
+  `declarativeNetRequest` for all extensions (electron/electron#55700; see §4, Request blocking).
 - **Lazy tabs are invisible.** A restored tab has no `WebContents` until first shown, so
   `chrome.tabs.query` does not see it.
 - **Popups** are our own child `BrowserWindow`s (`extensionPopup.ts`), not the library's frameless
@@ -69,7 +74,12 @@ Things to know when changing this code:
   title. The page is a `WebContentsView` below the strip. They can be dragged by the strip, take the
   page's preferred size (clamped to Chrome's 25–800 × 25–600) and close with `Cmd/Ctrl+W`, the close
   button or the page's `window.close()`. Unlike Chrome they stay open on blur. One window per
-  extension; activating it again brings it forward.
+  extension; activating it again brings it forward. Such windows have no `TabManager`; the Close Tab
+  handler in `commands.ts` closes them with `win.close()`. The strip (`popupTitleBarPage.ts`) takes
+  its colours from `STRIP_COLOR_CSS` / `STRIP_COLOR_SCRIPT` of `titleBarPage.ts` and `titleBarColor` /
+  `onTitleBarColorChange` of `windowControls.ts`; it takes the keyboard as in a browser window, and
+  `extensionPopup.ts` hands it to the page. The page's `window.close()` destroys its webContents,
+  which closes the window; closing the window closes the page.
   - Overlay `Enter` → `extensionsOpenPopup` → `openPopupWindow`, which accepts only a page of that
     same extension, then opens the window below the palette's top-left corner.
   - `chrome.action.openPopup()` from an extension still makes the library create its `PopupView`.
@@ -81,12 +91,14 @@ Things to know when changing this code:
   back, loads it and starts its MV3 worker, as the Web Store loader does at startup. The loader reads
   only `Extensions/`, so an extension that is off never runs, not even at startup, and is not
   auto-updated. If the Web Store installs it again while it is off, the fresh copy wins and the old
-  one is deleted (`extension-loaded` listener).
+  one is deleted (`extension-loaded` listener). Uninstall through `uninstallInstalledExtension`
+  (the overlay's `removeExtension` does), so the disabled copy and an open popup go too.
 - **Keyboard shortcuts (`chrome.commands`).** The library only lists them (`getAll`, with an empty
   shortcut) and never fires `onCommand`. `extensionCommands.ts` reads `commands.*.suggested_key`
   (per platform, `Ctrl` = ⌘ on macOS, `MacCtrl` = Control), and `setupMenu` adds an **Extensions**
   menu with every command, rebuilt on each load/unload. A shortcut is bound only if no menu item of
-  ours, no default key of a menu role and no overlay key has it, then first extension wins; the page
+  ours, no default key of a menu role and no overlay key (`OVERLAY_KEYS`, kept by hand like
+  `hotkeyGroups.ts`) has it, then first extension wins; the page
   shows who has it otherwise. `_execute_action` opens the popup below the window's top-right corner
   (or fires `action.onClicked`), and the same keys on that popup close it. Other commands are sent as
   `commands.onCommand(name, tab)` through the library's internal `ctx.router.sendEvent`, which wakes a
@@ -128,8 +140,9 @@ Things to know when changing this code:
 
   The shortcut is the user's to change on browser://settings → Search Engines (a row's menu: Edit
   Shortcut…, its own shortcut back, Suggest in Every Search), saved as `searchExtensionKeywords` in
-  settings.json. An extension left without one gets, unasked, every search typed in the omnibar with
-  a run of 3 characters without a space that the default engine would search (no address, path or
+  settings.json and applied in `searchEnginesInfo`. An extension left without one gets, unasked,
+  every search typed in the omnibar with a run of 3 characters without a space (`MIXED_MIN_RUN`,
+  `mixedQuery` in `Omnibar.tsx`) that the default engine would search (no address, path or
   engine shortcut), 150 ms after typing stops: `onInputStarted` once per omnibar, `onInputChanged`,
   and `onInputCancelled` when the omnibar closes unless Enter went to it. Its first 4 rows, without
   those history already lists, are ranked with history and the search engine's suggestions
@@ -229,7 +242,9 @@ instead of `browserAction.activate('contextmenu')`. Everything it sets is also s
   (the library uses that same object) so that `prepareManifest` runs before every load: the Web
   Store's loader at startup, an install (which has no hook between unpacking and loading), turning
   it on, an update. Chromium then enforces it: content scripts do not run, `scripting.executeScript`
-  fails with "Cannot access contents of the page".
+  fails with "Cannot access contents of the page". Read the published manifest with
+  `originalManifest(dir)`, not `ext.manifest`, wherever its permissions matter (the page's site
+  list, the update diff).
 - **A change** reloads the extension (`reloadExtension` in `installedExtensions.ts`: unload, load,
   start the MV3 worker). From the menu, also the active tab when the extension had or now has access
   to it, so its content scripts arrive or go, and a notice says what it may read now. If the
@@ -239,7 +254,8 @@ instead of `browserAction.activate('contextmenu')`. Everything it sets is also s
   on a page it asks for but may not read gives it that site until quit (`ensureClickAccess`), as
   Chrome gives it the tab: reload of the extension and the page, a notice, then the popup opens or
   `action.onClicked` goes out once the new worker listens (`whenListening`, at most 3 s). Clicks
-  without a popup therefore go through main (`extensions:click`), not straight to the library. These
+  without a popup therefore go through main (`extensions:click` → `sendActionClick`, which waits for
+  the reloaded worker's `browserAction.onClicked` listener), not straight to the library. These
   grants are not saved; the next start loads the manifest without them.
 - **Costs** of a reload, as with turning an extension off and on or updating it:
   `chrome.storage.session` is emptied (a password manager would lock its vault: inferred, not
