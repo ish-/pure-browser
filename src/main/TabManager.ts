@@ -344,6 +344,7 @@ export class TabManager {
       setTitleBarInfo(this.mainWindow, {
           url: tab?.url ?? '',
           title: tab?.title ?? '',
+          favicon: tab?.favicon,
           // browser:// pages get no load listeners (initTabView), so they never spin.
           loading: !!wc && !wc.isDestroyed() && !this.isInternalUrl(tab!.url) && wc.isLoading(),
           // Chromium skips entries a page pushed without a user gesture, so ask it rather than compare indices.
@@ -524,6 +525,7 @@ export class TabManager {
           if (!t || request !== iconRequest || t.favicon === icon) return;
           t.favicon = icon;
           if (t.pinned && t.url === t.pinned.url) t.pinned.favicon = icon;
+          if (id === this.activeTabId) this.updateTitleBar();
           this.broadcastTabsUpdate();
           this.onStateChange();
         });

@@ -5,8 +5,8 @@
  * Pin Tab (a pin tilted like 📌, filled while the active tab is pinned), then back, forward, reload (stop
  * while the tab loads; Shift+click ignores the cache). Middle, split in two halves at
  * the window's centre whatever the widths of the button groups: the active tab's
- * URL, host emphasised, with a braille spinner while it loads, then the page's
- * title, each aligned left in its half. A click on either opens the omnibar on
+ * URL, host a little brighter than the rest but quieter than the title, with a braille
+ * spinner while it loads, then the page's icon (a globe without one) and title, each aligned left in its half. A click on either opens the omnibar on
  * the current tab, like ⌘L. Right: extension action icons with badges, then
  * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧B, the
  * setting showWindowControls: a window whose top band is solid in the pinned strip,
@@ -14,12 +14,12 @@
  * The buttons, their tooltips (what each is for, with its hotkey) and which of them
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
- * Main pushes { url, title, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden, framed }
+ * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden, framed }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
  * window.browserAction API as the Extensions overlay. Page-controlled text (URL, title,
- * extension titles and badges) goes in with textContent only. Loaded with the fragment #autohide,
+ * extension titles and badges) goes in with textContent or title only. Loaded with the fragment #autohide,
  * the page is the auto-hiding strip (titleBarAutoHide.ts), which main slides in and out with reveal().
  */
 
@@ -68,6 +68,7 @@ const ICONS = {
   // panel-top-dashed, and panel-top with its band filled: Pin Title Bar while the bar slides in, and while it stays
   'bar-auto': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 9h1"/><path d="M19 9h2"/><path d="M3 9h2"/><path d="M9 9h1"/>',
   'bar-pinned': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4z" fill="currentColor"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   // circle-arrow-up, shield-alert: extension updates waiting, extensions Google flagged
   update: '<circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>',
@@ -242,9 +243,17 @@ const HTML = `<!DOCTYPE html>
   }
   .field:hover { background: var(--hover); color: var(--fg); }
   .field:empty { display: none; }
-  #url b { font-weight: normal; color: var(--fg); }
+  /* The URL is quieter than the title: its host halfway between the title's ink and the path's. All of it lights up on hover. */
+  #url b { font-weight: normal; color: color-mix(in srgb, var(--fg), var(--muted)); }
+  #url:hover b { color: inherit; }
   #url span { unicode-bidi: isolate; }
-  #page-title { color: var(--fg); }
+  /* The page's icon, then the title, which is cut off with an ellipsis. */
+  #page-title { display: flex; align-items: center; gap: 6px; color: var(--fg); }
+  #title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #page-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; }
+  #page-icon img { width: 16px; height: 16px; }
+  #page-icon .icon-globe, #page-icon.globe img { display: none; }
+  #page-icon.globe .icon-globe { display: block; color: var(--muted); }
   /* Hangs left of the URL, so starting and stopping does not move it. */
   #spin { position: absolute; right: 100%; }
   /* Shared with agents (agentAccess.ts). Follows the URL, which gives way first when space runs out. */
@@ -267,7 +276,9 @@ const HTML = `<!DOCTYPE html>
   </div>
   <div id="middle">
     <div class="half"><span id="spin"></span><div id="url" class="field"></div><span id="agent" hidden></span></div>
-    <div class="half"><div id="page-title" class="field"></div></div>
+    <div class="half"><div id="page-title" class="field">
+      <span id="page-icon" class="globe"><img alt="" draggable="false">${svg('globe')}</span><span id="title-text"></span>
+    </div></div>
   </div>
   <div id="tools" class="group">
     <div id="extension-icons"></div>
@@ -372,8 +383,22 @@ const HTML = `<!DOCTYPE html>
 
   function showTitle(title) {
     const el = $('page-title');
-    el.textContent = title;
+    // Not :empty with the icon inside: hidden while there is no title.
+    el.hidden = !title;
+    $('title-text').textContent = title;
     el.title = tooltip(title);
+  }
+
+  /** The page's icon (a data URL from favicon.ts), or a globe without one or if it fails to decode, as in the tab switcher. */
+  const pageIcon = $('page-icon');
+  const faviconImg = pageIcon.querySelector('img');
+  faviconImg.onerror = () => pageIcon.classList.add('globe');
+  function showIcon(src) {
+    // The same icon again keeps its state: an image that failed stays a globe.
+    if ((faviconImg.getAttribute('src') || '') === (src || '')) return;
+    if (src) faviconImg.src = src;
+    else faviconImg.removeAttribute('src');
+    pageIcon.classList.toggle('globe', !src);
   }
 
   ${STRIP_COLOR_SCRIPT}
@@ -416,6 +441,7 @@ const HTML = `<!DOCTYPE html>
     document.documentElement.classList.toggle('framed', !!info.framed);
     showUrl(info.url);
     showTitle(info.title || '');
+    showIcon(info.favicon);
     $('back').disabled = !info.canGoBack;
     $('back').title = tip('back', info.backClosesTab);
     $('forward').disabled = !info.canGoForward;

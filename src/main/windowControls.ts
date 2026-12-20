@@ -43,6 +43,8 @@ export interface TitleBarInfo {
   url: string;
   /** The page's title, shown right of the URL. */
   title: string;
+  /** The page's icon (favicon.ts), a data URL, shown left of the title; absent without one (a globe then). */
+  favicon?: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
