@@ -264,9 +264,12 @@ export class TabManager {
     this.mainWindow.on('resize', () => {
       this.updateBounds();
     });
-    // The title bar strip (windowControls.ts) is dropped in full screen.
+    // No page border in full screen (pageBorder.ts); no title bar strip while a page is in full
+    // screen (windowControls.ts), which in a window already in full screen comes without the others.
     this.mainWindow.on('enter-full-screen', () => this.updateBounds());
     this.mainWindow.on('leave-full-screen', () => this.updateBounds());
+    this.mainWindow.on('enter-html-full-screen', () => this.updateBounds());
+    this.mainWindow.on('leave-html-full-screen', () => this.updateBounds());
     this.mainWindow.on('close', () => { this.windowClosing = true; });
 
     // The window's own webContents (the title bar strip, or an empty page while the strip is not

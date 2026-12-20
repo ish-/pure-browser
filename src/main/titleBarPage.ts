@@ -15,7 +15,7 @@
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
  * Main pushes { url, title, favicon, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
- * extensionKeys, framed, stripHeight }
+ * extensionKeys, framed, stripHeight, fullScreen }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -191,6 +191,8 @@ const HTML = `<!DOCTYPE html>
   /* Auto-hiding (URL fragment #autohide, titleBarAutoHide.ts): above the view until reveal(true) slides it down over the page. */
   :root.autohide #bar { transform: translateY(-100%); transition: background-color .2s, transform ${TITLE_BAR_SLIDE_MS}ms ease-out; }
   :root.autohide.revealed #bar { transform: none; }
+  /* Full screen: the traffic lights are in macOS's menu bar, which slides down at the top edge. */
+  :root.fullscreen #bar { padding-left: 8px; }
   /* Pinned above a page border (pageBorder.ts) of the same colour: no edge across it. */
   :root.framed:not(.autohide) #bar { box-shadow: none; }
   .group { flex: none; height: ${BUTTON_HEIGHT}px; display: flex; align-items: center; gap: 2px; }
@@ -436,6 +438,7 @@ const HTML = `<!DOCTYPE html>
     showExtensionTips();
     applyColor(info.color);
     document.documentElement.classList.toggle('framed', !!info.framed);
+    document.documentElement.classList.toggle('fullscreen', !!info.fullScreen);
     // The auto-hiding strip slides over the page and keeps its full height.
     if (location.hash !== '#autohide' && info.stripHeight) document.documentElement.style.setProperty('--strip-height', info.stripHeight + 'px');
     showUrl(info.url);

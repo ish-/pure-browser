@@ -1,7 +1,7 @@
 import { BrowserWindow, WebContents } from 'electron';
 import { STRIP_PADDING, TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, titleBarTips } from './titleBarPage';
 import { autoHideContents, startAutoHide, stopAutoHide } from './titleBarAutoHide';
-import { hasPageBorder, pageBorderColor, pageBorderWidth, setPageBorderColor } from './pageBorder';
+import { pageBorderColor, pageBorderWidth, setPageBorderColor } from './pageBorder';
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
@@ -87,8 +87,15 @@ const titleBarInfo = new WeakMap<BrowserWindow, string>();
  */
 const BACKDROP_URL = 'data:text/html;charset=utf-8,';
 
-/** Windows whose maximize state the strip follows (its maximize button turns into restore). */
+/** Windows whose maximize and full screen states the strip follows (its maximize button turns into restore). */
 const watched = new WeakSet<BrowserWindow>();
+/**
+ * Windows where a page is in full screen of its own (requestFullscreen, a video): it takes the whole
+ * window, strip included. The window emits enter-html-full-screen before enter-full-screen, and
+ * leave-html-full-screen before leave-full-screen (measured), so TabManager, which lays out on all
+ * four and listens after this file, finds the flag current.
+ */
+const pageFullScreen = new WeakSet<BrowserWindow>();
 
 /** Show, hide or auto-hide the drag strip, and on macOS the traffic lights. The caller re-lays out the views. */
 export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
@@ -103,6 +110,15 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
     watched.add(win);
     win.on('maximize', () => pushTitleBarInfo(win));
     win.on('unmaximize', () => pushTitleBarInfo(win));
+    // No traffic lights and no page border in full screen: the strip starts at the left edge and is whole.
+    win.on('enter-full-screen', () => pushTitleBarInfo(win));
+    win.on('leave-full-screen', () => {
+      // Without leave-html-full-screen when the window left full screen first (measured once): no page stays in it.
+      pageFullScreen.delete(win);
+      pushTitleBarInfo(win);
+    });
+    win.on('enter-html-full-screen', () => pageFullScreen.add(win));
+    win.on('leave-html-full-screen', () => pageFullScreen.delete(win));
   }
   const loaded = (wc: WebContents) => {
     if (modes.get(win) !== mode) return;
@@ -119,9 +135,12 @@ export function setWindowControls(win: BrowserWindow, mode: TitleBarMode) {
   if (mode === 'auto') startAutoHide(win, loaded, () => focusHandlers.get(win)?.());
 }
 
-/** Space above the child views. In full screen macOS shows its own title bar on hover. */
+/**
+ * Space above the child views: the pinned strip's, in full screen too, as Chrome keeps its toolbar
+ * there (macOS slides its menu bar over it at the top edge). None while a page is in full screen.
+ */
 export function titleBarInset(win: BrowserWindow): number {
-  return modes.get(win) === 'pinned' && !win.isFullScreen() ? pinnedStripHeight() : 0;
+  return modes.get(win) === 'pinned' && !pageFullScreen.has(win) ? pinnedStripHeight(win) : 0;
 }
 
 /**
@@ -130,8 +149,8 @@ export function titleBarInset(win: BrowserWindow): number {
  * lights, which cannot move on a frameless window (setWindowButtonPosition did nothing, measured).
  * Whatever the border's colour, so the page does not move when the colour follows the page.
  */
-function pinnedStripHeight(): number {
-  return TITLE_BAR_HEIGHT - Math.min(STRIP_PADDING, pageBorderWidth());
+function pinnedStripHeight(win: BrowserWindow): number {
+  return TITLE_BAR_HEIGHT - Math.min(STRIP_PADDING, pageBorderWidth(win));
 }
 
 /** The webContents hosting `win`'s strip, the only one whose 'titlebar:*' messages count; undefined while off. */
@@ -207,10 +226,11 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const maximized = win.isMaximized();
   // Tooltips carry the hotkeys, which the user may have rebound since the strip loaded (keyBindings.ts).
   const tips = titleBarTips();
-  const framed = hasPageBorder();
-  const stripHeight = pinnedStripHeight();
+  const framed = pageBorderWidth(win) > 0;
+  const stripHeight = pinnedStripHeight(win);
+  const fullScreen = win.isFullScreen();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed, stripHeight })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed, stripHeight, fullScreen })})`)
     .catch(() => {});
 }
 

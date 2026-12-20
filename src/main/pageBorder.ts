@@ -67,9 +67,9 @@ export function hasPageBorder(): boolean {
   return borderWidth > 0;
 }
 
-/** The setting pageBorderWidth, full screen or not: the pinned strip ends sooner above it (windowControls.ts). */
-export function pageBorderWidth(): number {
-  return borderWidth;
+/** The border's width in `win` now, none in full screen: the pinned strip ends sooner above it (windowControls.ts). */
+export function pageBorderWidth(win: BrowserWindow): number {
+  return inset(win);
 }
 
 /** The border's width in `win` now: none in full screen. */

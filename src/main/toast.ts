@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContents, WebContentsView } from 'electron';
 import { TITLE_BAR_HEIGHT } from './titleBarPage';
+import { titleBarInset } from './windowControls';
 
 /**
  * A short notice at the top right of a window, for actions whose effect the window does not show
@@ -34,8 +35,8 @@ const PAD = 12;
 /**
  * From the right edge of the window, and from the bottom of the title bar strip, to the notice.
  * The strip's height is kept free in both of its modes, so the notice stays in one place and the
- * auto-hiding strip, raised on top of every view, never slides over it. Not in full screen, which
- * has no strip.
+ * auto-hiding strip, raised on top of every view, never slides over it. Not in full screen without
+ * the pinned strip.
  */
 const MARGIN = 12;
 const MAX_WIDTH = 480;
@@ -174,7 +175,7 @@ function create(win: BrowserWindow): ToastView {
   };
   const closed = () => dispose(win);
   win.on('resize', relayout);
-  // The strip's place is kept free outside full screen only (layout).
+  // In full screen the strip's place is kept free only while the pinned strip shows (layout).
   win.on('enter-full-screen', relayout);
   win.on('leave-full-screen', relayout);
   win.on('closed', closed);
@@ -207,7 +208,8 @@ function create(win: BrowserWindow): ToastView {
 /** At the top right, under the title bar strip's place: the notice and its shadow only. */
 function layout(win: BrowserWindow, t: ToastView) {
   const { width } = win.getContentBounds();
-  const top = (win.isFullScreen() ? 0 : TITLE_BAR_HEIGHT) + MARGIN;
+  // In full screen the auto-hiding strip does not come, and the pinned one goes while a page is in full screen.
+  const top = (win.isFullScreen() && !titleBarInset(win) ? 0 : TITLE_BAR_HEIGHT) + MARGIN;
   const w = t.size.width + 2 * PAD;
   const h = t.size.height + 2 * PAD;
   t.view.setBounds({ x: Math.max(0, width - MARGIN - t.size.width - PAD), y: top - PAD, width: w, height: h });
