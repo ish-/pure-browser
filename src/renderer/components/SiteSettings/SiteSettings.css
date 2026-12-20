@@ -1,0 +1,152 @@
+/* browser://site-settings, in the style of the Settings and Downloads pages */
+
+.SiteSettings {
+  @apply w-full h-screen flex flex-col bg-gradient-to-br from-slate-50 via-gray-100 to-zinc-200 text-gray-900 overflow-hidden;
+}
+
+/* ─── Header ─── */
+.SiteSettings__header {
+  @apply flex items-center gap-4 px-6 py-4 border-b border-gray-200 shrink-0 bg-white/80 backdrop-blur-sm;
+}
+
+.SiteSettings__title {
+  @apply text-lg font-semibold text-gray-800 whitespace-nowrap;
+}
+
+.SiteSettings__site {
+  @apply text-sm text-gray-500 truncate;
+}
+
+.SiteSettings__close {
+  @apply ml-auto p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
+}
+
+/* ─── Content ─── */
+.SiteSettings__content {
+  @apply flex-1 overflow-y-auto px-8 py-6;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.SiteSettings__body {
+  @apply max-w-3xl mx-auto;
+}
+
+.SiteSettings__empty {
+  @apply text-center text-sm text-gray-400 py-24;
+}
+
+.SiteSettings__section {
+  @apply mb-8;
+}
+
+.SiteSettings__section-head {
+  @apply flex items-center justify-between mb-3;
+}
+
+.SiteSettings__section-title {
+  @apply text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3;
+}
+
+.SiteSettings__section-head .SiteSettings__section-title {
+  @apply mb-0;
+}
+
+/* ─── Data ─── */
+.SiteSettings__usage {
+  @apply flex items-center gap-6 text-sm text-gray-800;
+}
+
+.SiteSettings__usage-item {
+  @apply flex items-center gap-2;
+}
+
+.SiteSettings__usage-item svg {
+  @apply text-gray-400;
+}
+
+.SiteSettings__note {
+  @apply text-xs text-gray-400 mt-2 mb-4;
+}
+
+.SiteSettings__actions {
+  @apply flex flex-wrap gap-2;
+}
+
+.SiteSettings__status {
+  @apply text-xs text-gray-500 mt-3;
+}
+
+/* ─── Buttons ─── */
+.SiteSettings__btn {
+  @apply px-4 py-1.5 text-sm font-medium rounded-lg transition-colors cursor-pointer bg-white/80 text-gray-700 border border-gray-200 hover:bg-white;
+}
+
+.SiteSettings__btn.--danger {
+  @apply bg-red-50 text-red-600 border-red-100 hover:bg-red-100;
+}
+
+.SiteSettings__btn.--ghost {
+  @apply bg-transparent border-transparent text-gray-500 hover:bg-gray-100;
+}
+
+.SiteSettings__btn:disabled {
+  @apply opacity-40 cursor-default pointer-events-none;
+}
+
+/* ─── Permissions ─── */
+.SiteSettings__perms {
+  @apply rounded-xl bg-white/70 border border-gray-200/70;
+}
+
+.SiteSettings__perm {
+  @apply flex items-center gap-4 px-4 py-2.5 border-b border-gray-100 last:border-b-0;
+}
+
+.SiteSettings__perm-icon {
+  @apply shrink-0 text-gray-500;
+}
+
+.SiteSettings__perm.--fixed .SiteSettings__perm-icon,
+.SiteSettings__perm.--fixed .SiteSettings__perm-title {
+  @apply text-gray-400;
+}
+
+.SiteSettings__perm-text {
+  @apply flex-1 min-w-0;
+}
+
+.SiteSettings__perm-title {
+  @apply text-sm text-gray-800;
+}
+
+.SiteSettings__perm-desc {
+  @apply text-xs text-gray-400 truncate;
+}
+
+.SiteSettings__perm-fixed {
+  @apply text-sm text-gray-400 min-w-[150px] pl-3;
+}
+
+.SiteSettings__tag {
+  @apply ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] uppercase tracking-wide;
+}
+
+.SiteSettings__select {
+  @apply bg-white border border-gray-200 rounded-lg px-3 py-1 text-sm text-gray-700 outline-none
+         focus:ring-2 focus:ring-blue-200 focus:border-blue-300 transition-all cursor-pointer appearance-none
+         min-w-[150px];
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%239ca3af' d='M3.172 4.172a.5.5 0 0 1 .707 0L6 6.293l2.121-2.121a.5.5 0 0 1 .707.707l-2.475 2.475a.5.5 0 0 1-.707 0L3.172 4.879a.5.5 0 0 1 0-.707z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 28px;
+}
+
+/* A decision, not the default: tinted */
+.SiteSettings__select.--allow {
+  @apply bg-emerald-50 border-emerald-200 text-emerald-700;
+}
+
+.SiteSettings__select.--block {
+  @apply bg-red-50 border-red-200 text-red-700;
+}

@@ -85,12 +85,32 @@ const KEY_TEXT: Record<string, [string, string]> = {
 
 const OPEN_EXTERNAL = 'openExternal:';
 
+/**
+ * Permissions of ALWAYS_ALLOW a site may be refused on browser://site-settings, and the key that
+ * refusal is stored under. Not `fileSystem` (see ALWAYS_ALLOW) nor clipboard writes.
+ */
+const BLOCKABLE: Record<string, string> = {
+  sensors: 'sensors',
+  'background-sync': 'background-sync',
+  'background-fetch': 'background-sync',
+  'payment-handler': 'payment-handler',
+  'storage-access': 'storage-access',
+  'top-level-storage-access': 'storage-access',
+  'persistent-storage': 'persistent-storage',
+  'screen-wake-lock': 'screen-wake-lock',
+  pointerLock: 'pointerLock',
+  keyboardLock: 'keyboardLock',
+  fullscreen: 'fullscreen',
+  mediaKeySystem: 'mediaKeySystem',
+  'display-capture': 'display-capture',
+};
+
 /** Pages that never prompt: extensions (their permissions were shown at install) and DevTools. */
 const TRUSTED_PROTOCOLS = new Set(['chrome-extension:', 'devtools:']);
 
 function keyTitle(key: string): string {
   if (key.startsWith(OPEN_EXTERNAL)) return `Open ${key.slice(OPEN_EXTERNAL.length)}: links`;
-  return KEY_TEXT[key]?.[0] ?? key;
+  return KEY_TEXT[key]?.[0] ?? CATALOG.find((entry) => entry.key === key)?.title ?? key;
 }
 
 function keyWants(key: string): string {
@@ -278,10 +298,17 @@ function prompt(wc: WebContents, site: string, keys: string[], details: Record<s
 
 /* ────── Handlers ────── */
 
+/** An ALWAYS_ALLOW permission the site was refused on browser://site-settings. */
+function refused(site: string, permission: string): boolean {
+  const key = BLOCKABLE[permission];
+  return key !== undefined && lookup(site, key) === 'block';
+}
+
 async function decideRequest(wc: WebContents, permission: string, details: Record<string, any>): Promise<boolean> {
   const site = siteOf(wc, details.requestingUrl);
   if (!site) return false;
-  if (isTrusted(site) || ALWAYS_ALLOW.has(permission)) return true;
+  if (isTrusted(site)) return true;
+  if (ALWAYS_ALLOW.has(permission)) return !refused(site, permission);
 
   const keys = keysFor(permission, details);
   if (keys.length === 0) return false;
@@ -292,7 +319,8 @@ async function decideRequest(wc: WebContents, permission: string, details: Recor
 function decideCheck(wc: WebContents | null, permission: string, requestingOrigin: string, details: Record<string, any>): boolean {
   const site = siteOf(wc, details.requestingUrl ?? requestingOrigin);
   if (!site) return false;
-  if (isTrusted(site) || ALWAYS_ALLOW.has(permission)) return true;
+  if (isTrusted(site)) return true;
+  if (ALWAYS_ALLOW.has(permission)) return !refused(site, permission);
 
   // An undecided permission reads as denied: Electron's check is a boolean, there is
   // no "prompt" state. The request path still asks (see decideRequest).
@@ -358,6 +386,93 @@ export function setSitePermission(origin: string, key: string, decision: Decisio
 export function clearSitePermissions() {
   remembered = {};
   for (const origin of Object.keys(untilQuit)) delete untilQuit[origin];
+  save();
+  host.onChange();
+}
+
+/* ────── browser://site-settings ────── */
+
+/** What a site gets without a decision. */
+export type PermissionDefault = 'ask' | 'allow' | 'block';
+
+/** One permission of one site, as browser://site-settings lists it. */
+export interface SitePermissionRow {
+  key: string;
+  title: string;
+  /** What it lets the site do. */
+  description: string;
+  /** What the site gets without a decision. */
+  default: PermissionDefault;
+  /** The decisions the user may make instead of the default; none: it cannot be changed. */
+  choices: Decision[];
+  decision: Decision | null;
+  /** false: decided with "Remember" unchecked, forgotten on quit. */
+  remembered: boolean;
+}
+
+type CatalogEntry = Pick<SitePermissionRow, 'key' | 'title' | 'description' | 'default' | 'choices'>;
+
+/** A permission that asks (ASK): Allow or Block it ahead. */
+const asks = (key: string, description: string): CatalogEntry =>
+  ({ key, title: KEY_TEXT[key][0], description, default: 'ask', choices: ['allow', 'block'] });
+/** Granted without asking (ALWAYS_ALLOW, BLOCKABLE): Block only. */
+const granted = (key: string, title: string, description: string): CatalogEntry =>
+  ({ key, title, description, default: 'allow', choices: ['block'] });
+/** Neither asked nor changeable. */
+const fixed = (key: string, title: string, description: string, value: PermissionDefault): CatalogEntry =>
+  ({ key, title, description, default: value, choices: [] });
+
+/** Every permission a site can ask for, in the order of Chrome's site details. */
+const CATALOG: CatalogEntry[] = [
+  asks('geolocation', 'Know where you are'),
+  asks('camera', 'Use your camera'),
+  asks('microphone', 'Use your microphone'),
+  granted('sensors', 'Motion sensors', 'Use the motion and light sensors of your device'),
+  asks('notifications', 'Show notifications'),
+  granted('background-sync', 'Background sync', 'Finish sending and downloading data after you leave the page'),
+  asks('midi', 'Use your MIDI devices'),
+  fixed('usb', 'USB devices', 'Sygn does not connect sites to USB devices', 'block'),
+  fixed('serial', 'Serial ports', 'Sygn does not connect sites to serial ports', 'block'),
+  fixed('hid', 'HID devices', 'Sygn does not connect sites to HID devices', 'block'),
+  fixed('fileSystem', 'File editing', 'Read and save the files and folders you pick in the system dialog', 'allow'),
+  granted('mediaKeySystem', 'Protected content', 'Play DRM-protected media (this build has no Widevine)'),
+  asks('clipboard-read', 'See text and images you copy'),
+  granted('payment-handler', 'Payment handlers', 'Install payment handlers and take payments'),
+  granted('storage-access', 'Embedded content', 'Let sites embedded in this one use their cookies'),
+  asks('idle-detection', 'Know when you are using this device'),
+  asks('window-management', 'Manage windows on all your displays'),
+  asks('local-fonts', 'Use fonts installed on your computer'),
+  asks('local-network', 'Reach devices on your local network'),
+  // The system picker asks every time (displayCapture.ts): a remembered Allow would skip nothing.
+  { key: 'display-capture', title: 'Screen sharing', description: 'Share your screen or a window, picked each time', default: 'ask', choices: ['block'] },
+  granted('fullscreen', 'Full screen', 'Fill the screen'),
+  granted('pointerLock', 'Pointer lock', 'Hide and capture the pointer, as games do'),
+  granted('keyboardLock', 'Keyboard lock', 'Take keys such as Esc for itself in full screen'),
+  granted('screen-wake-lock', 'Screen wake lock', 'Keep the screen from going to sleep'),
+  granted('persistent-storage', 'Persistent storage', 'Keep its data when disk space runs low'),
+];
+
+/** Every permission of a site, with its decision: browser://site-settings. */
+export function sitePermissionRows(origin: string): SitePermissionRow[] {
+  const stored = new Set([...Object.keys(remembered[origin] ?? {}), ...Object.keys(untilQuit[origin] ?? {})]);
+  // Decisions of keys the catalog does not list: "Open zoommtg: links".
+  const more: CatalogEntry[] = [...stored]
+    .filter((key) => !CATALOG.some((entry) => entry.key === key))
+    .sort()
+    .map((key) => {
+      const wants = keyWants(key);
+      return { key, title: keyTitle(key), description: wants.charAt(0).toUpperCase() + wants.slice(1), default: 'ask', choices: ['allow', 'block'] };
+    });
+  return [...CATALOG, ...more].map((entry) => {
+    const decision = entry.choices.length > 0 ? lookup(origin, entry.key) ?? null : null;
+    return { ...entry, decision, remembered: untilQuit[origin]?.[entry.key] === undefined };
+  });
+}
+
+/** Forget every decision of a site: it asks again. */
+export function resetSitePermissions(origin: string) {
+  delete remembered[origin];
+  delete untilQuit[origin];
   save();
   host.onChange();
 }

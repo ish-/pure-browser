@@ -164,6 +164,9 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
     const tab = manager?.activeTabInfo();
     if (tab) copy(manager!, markdownLink(tab.title, tab.url), 'Markdown link copied');
   },
+  'page.siteSettings': ({ manager }) => {
+    if (manager && !manager.openSiteSettings()) manager.showToast('This page has no site settings');
+  },
 
   // The title bar, hidden by default, is the only place that shows Back disabled.
   'nav.back': ({ manager }) => {

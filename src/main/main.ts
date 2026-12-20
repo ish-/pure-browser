@@ -28,7 +28,9 @@ import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } fro
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
 import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
-import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
+import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, sitePermissionRows, resetSitePermissions, Decision } from './sitePermissions';
+import { clearSiteData, siteDataInfo, SiteDataKind, SiteDetails } from './siteData';
+import { originLabel, settingsOrigin } from '../shared/siteSettings';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
@@ -659,6 +661,23 @@ ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
   else windowManagers.get(win.id)?.titleBarAction(action);
 });
 
+// A right click on the page's title and URL in the title bar strip: Site Settings, then copying the URL.
+ipcMain.on('titlebar:page-menu', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  if (!win || !manager || event.sender !== titleBarContents(win)) return;
+  const url = manager.activeTabInfo()?.url ?? '';
+  // The keys are shown only: the application menu binds them. Run in this window, which may not be the focused one.
+  const item = (id: CommandId, enabled: boolean): MenuItemConstructorOptions =>
+    commandMenuItem(id, { enabled, registerAccelerator: false, click: () => runCommand(id, win) });
+  Menu.buildFromTemplate([
+    item('page.siteSettings', settingsOrigin(url) !== null),
+    { type: 'separator' },
+    item('page.copyUrl', url !== ''),
+    item('page.copyMarkdownLink', url !== ''),
+  ]).popup({ window: win });
+});
+
 // An extension icon in the title bar strip: its popup, below the icon.
 ipcMain.on('titlebar:extension-popup', async (event, extensionId: string, popupPath: string, anchorRect: Partial<Electron.Rectangle>) => {
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -1069,6 +1088,31 @@ ipcMain.on('permissions:set', (_event, origin: string, key: string, decision: De
 
 ipcMain.on('permissions:clear', () => {
   clearSitePermissions();
+});
+
+// browser://site-settings (src/shared/siteSettings.ts): one site's permissions and data, see siteData.ts
+ipcMain.handle('site:details', async (event, site: unknown): Promise<SiteDetails | null> => {
+  const origin = typeof site === 'string' ? settingsOrigin(site) : null;
+  if (!origin) return null;
+  return {
+    origin,
+    label: originLabel(origin),
+    permissions: sitePermissionRows(origin),
+    data: await siteDataInfo(origin, event.sender),
+  };
+});
+
+const SITE_DATA_KINDS: readonly SiteDataKind[] = ['cookies', 'cache', 'storage'];
+
+ipcMain.handle('site:clear', (event, site: unknown, kinds: unknown) => {
+  const origin = typeof site === 'string' ? settingsOrigin(site) : null;
+  const chosen = Array.isArray(kinds) ? SITE_DATA_KINDS.filter((kind) => kinds.includes(kind)) : [];
+  return origin ? clearSiteData(origin, chosen, event.sender) : null;
+});
+
+ipcMain.on('site:reset-permissions', (_event, site: unknown) => {
+  const origin = typeof site === 'string' ? settingsOrigin(site) : null;
+  if (origin) resetSitePermissions(origin);
 });
 
 // Archived tabs (tabArchive.ts): Cmd+P finds them, browser://settings counts and clears them

@@ -20,7 +20,8 @@ if (
   hash.startsWith('#/home') ||
   hash.startsWith('#/settings') ||
   hash.startsWith('#/downloads') ||
-  hash.startsWith('#/extensions')
+  hash.startsWith('#/extensions') ||
+  hash.startsWith('#/site-settings')
 ) {
   // Internal browser:// page – render standalone (not as overlay)
   // Override the transparent/pointer-events-none styles on #root
@@ -35,6 +36,10 @@ if (
   } else if (hash.startsWith('#/downloads')) {
     import('./components/Downloads/Downloads').then(({ Downloads }) => {
       render(() => <Downloads />, root!);
+    });
+  } else if (hash.startsWith('#/site-settings')) {
+    import('./components/SiteSettings/SiteSettings').then(({ SiteSettings }) => {
+      render(() => <SiteSettings />, root!);
     });
   } else if (hash.startsWith('#/extensions')) {
     import('./components/ExtensionsPage/ExtensionsPage').then(({ ExtensionsPage }) => {

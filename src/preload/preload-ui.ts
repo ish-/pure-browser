@@ -4,7 +4,8 @@ import { injectBrowserAction } from 'electron-chrome-extensions/browser-action';
 import type { FindOptions, FindResult } from '../main/findInPage';
 import type { TitleBarAction } from '../main/windowControls';
 import type { TabInfo } from '../main/TabManager';
-import type { Decision, SitePermissionEntry } from '../main/sitePermissions';
+import type { Decision, PermissionDefault, SitePermissionEntry, SitePermissionRow } from '../main/sitePermissions';
+import type { SiteDataInfo, SiteDataKind, SiteDetails } from '../main/siteData';
 import type { OutlineItem, OutlineResult } from '../main/pageOutline';
 import type { DownloadAction, DownloadEntry, DownloadsDelta } from '../main/downloads';
 import type { ExtensionDetails } from '../main/installedExtensions';
@@ -16,6 +17,7 @@ import type { ArchivedTabInfo } from '../main/tabArchive';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
+export type { Decision, PermissionDefault, SitePermissionRow, SiteDataInfo, SiteDataKind, SiteDetails };
 export type { DownloadAction, DownloadEntry, DownloadsDelta };
 export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
@@ -152,6 +154,11 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.on('permissions:changed', () => callback());
   },
 
+  // browser://site-settings: one site's permissions and data (src/main/siteData.ts)
+  siteDetails: (origin: string): Promise<SiteDetails | null> => ipcRenderer.invoke('site:details', origin),
+  siteClear: (origin: string, kinds: SiteDataKind[]): Promise<SiteDataInfo | null> => ipcRenderer.invoke('site:clear', origin, kinds),
+  siteResetPermissions: (origin: string) => ipcRenderer.send('site:reset-permissions', origin),
+
   // Archived tabs (Cmd+P, browser://settings → Performance), see src/main/tabArchive.ts
   archivedTabs: (): Promise<ArchivedTabInfo[]> => ipcRenderer.invoke('archive:list'),
   restoreArchivedTab: (id: string) => ipcRenderer.send('archive:restore', id),
@@ -201,6 +208,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   // Title bar strip (titleBarPage.ts): this preload also runs in the window's own webContents, which hosts it.
   // Main accepts these from that webContents only.
   titleBarAction: (action: TitleBarAction) => ipcRenderer.send('titlebar:action', action),
+  /** A right click on the page's title and URL in the strip: Site Settings, Copy URL… (main.ts). */
+  titleBarPageMenu: () => ipcRenderer.send('titlebar:page-menu'),
   titleBarExtensionPopup: (extensionId: string, popupPath: string, anchorRect: BrowserActionActivateDetails['anchorRect']) =>
     ipcRenderer.send('titlebar:extension-popup', extensionId, popupPath, anchorRect),
 
@@ -342,6 +351,9 @@ declare global {
       permissionsClear: () => void;
       /** A site decided in a prompt, or another page changed the list. */
       onPermissionsChanged: (callback: () => void) => void;
+      siteDetails: (origin: string) => Promise<SiteDetails | null>;
+      siteClear: (origin: string, kinds: SiteDataKind[]) => Promise<SiteDataInfo | null>;
+      siteResetPermissions: (origin: string) => void;
       // Archived tabs
       /** Tabs closed into the archive (src/main/tabLifecycle.ts), newest first. */
       archivedTabs: () => Promise<ArchivedTabInfo[]>;
@@ -404,6 +416,7 @@ declare global {
       onExtensionsChanged: (callback: () => void) => void;
       // Title bar strip
       titleBarAction: (action: TitleBarAction) => void;
+      titleBarPageMenu: () => void;
       /** Open an extension's popup below its icon; the rect is in strip coordinates. */
       titleBarExtensionPopup: (extensionId: string, popupPath: string, anchorRect: BrowserActionActivateDetails['anchorRect']) => void;
       // Find in page

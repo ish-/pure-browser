@@ -24,9 +24,18 @@ import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
 import type { FilesAndLinks } from './localFiles';
 import { addressText, fileKind, titleIsFileName } from '../shared/address';
+import { originLabel, settingsOrigin, siteSettingsOriginOf, siteSettingsUrl } from '../shared/siteSettings';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
 export const BROWSER_SCHEME = 'browser';
+
+/** A browser:// page's tab title: "Settings", "Home"; "Site Settings · example.com". */
+function internalPageTitle(url: string): string {
+  const site = siteSettingsOriginOf(url);
+  if (site) return `Site Settings · ${originLabel(site)}`;
+  const page = url.replace(`${BROWSER_SCHEME}://`, '');
+  return page.charAt(0).toUpperCase() + page.slice(1);
+}
 
 function originOf(url: string): string {
   try { return new URL(url).origin; } catch { return url; }
@@ -659,8 +668,7 @@ export class TabManager {
       }
     } else {
       // ── Internal browser:// page ──
-      const page = tab.url.replace(`${BROWSER_SCHEME}://`, '');
-      tab.title = page.charAt(0).toUpperCase() + page.slice(1); // "Settings", "Home"
+      tab.title = internalPageTitle(tab.url);
       this.loadInternalPage(view, tab.url);
     }
 
@@ -1872,8 +1880,11 @@ export class TabManager {
     return !!this.tabs.get(this.activeTabId)?.muted;
   }
 
-  /** Open an internal browser:// page as a tab (reuse existing if found) */
-  private openInternalPage(url: string): string {
+  /**
+   * Open an internal browser:// page as a tab (reuse existing if found).
+   * @param openerId A page the new tab is about: it goes right after it, and back returns there (backClosesTab).
+   */
+  private openInternalPage(url: string, openerId?: string): string {
     // Find existing tab with this URL
     for (const [id, tab] of this.tabs.entries()) {
       if (tab.url === url) {
@@ -1883,10 +1894,12 @@ export class TabManager {
     }
     // Create new tab
     const id = `tab-${this.tabCounter++}`;
-    const page = url.replace(`${BROWSER_SCHEME}://`, '');
-    const title = page.charAt(0).toUpperCase() + page.slice(1);
-    this.tabs.set(id, { id, url, title, navHistory: { entries: [url], currentIndex: 0 } });
-    this.openOrder.push(id);
+    this.tabs.set(id, { id, url, title: internalPageTitle(url), navHistory: { entries: [url], currentIndex: 0 }, openerId });
+    const openerIndex = openerId ? this.openOrder.indexOf(openerId) : -1;
+    if (openerIndex >= 0) this.openOrder.splice(openerIndex + 1, 0, id);
+    else this.openOrder.push(id);
+    // Opened from a pinned tab: first after the Pinned section.
+    this.sortPinnedFirst();
     this.switchToTab(id);
     this.broadcastTabsUpdate();
     this.onStateChange();
@@ -1899,6 +1912,15 @@ export class TabManager {
 
   public showSettings() {
       this.openInternalPage(`${BROWSER_SCHEME}://settings`);
+  }
+
+  /** browser://site-settings of the active tab's site, after that tab. False when its page has none (a browser:// page). */
+  public openSiteSettings(): boolean {
+      const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+      const origin = tab && settingsOrigin(tab.url);
+      if (!tab || !origin) return false;
+      this.openInternalPage(siteSettingsUrl(origin), tab.id);
+      return true;
   }
 
   public showDownloads() {

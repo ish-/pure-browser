@@ -575,9 +575,10 @@ const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'ne
 
 /**
  * A guess at the registrable domain, without Chromium's public suffix list, which Electron does
- * not expose: the last two labels, three under a country's second level (example.co.uk).
+ * not expose: the last two labels, three under a country's second level (example.co.uk). Also what
+ * browser://site-settings counts a site's cookies for (siteData.ts).
  */
-function siteOf(host: string): string {
+export function siteOf(host: string): string {
   host = host.replace(/^www\./, '');
   if (/^[\d.]+$/.test(host) || host.includes(':')) return host;
   const labels = host.split('.');

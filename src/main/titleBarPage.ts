@@ -173,7 +173,7 @@ export function titleBarTips() {
       spec.id,
       { off: tooltip(spec, false), on: spec.on ? tooltip(spec, true) : undefined },
     ])),
-    openUrl: `Open URL or Search${openUrl ? ` (${openUrl})` : ''}`,
+    openUrl: `Open URL or Search${openUrl ? ` (${openUrl})` : ''}\nRight-click: Site Settings, Copy URL`,
     agentPaused: `Shared with agents, but this site is not allowed: they cannot use the tab here.${share ? ` ${share} allows it.` : ''}`,
     agentOn: `Shared with agents: they can read and control this tab.${share ? ` ${share} stops sharing.` : ''}`,
   };
@@ -375,6 +375,11 @@ const HTML = `<!DOCTYPE html>
   // Window buttons exist outside macOS only.
   for (const id of ['minimize', 'maximize', 'close']) if ($(id)) $(id).onclick = () => send(id);
   $('page').onclick = () => send('open-url');
+  // Site Settings, Copy URL… (main.ts, titlebar:page-menu)
+  $('page').oncontextmenu = (e) => {
+    e.preventDefault();
+    window.browserAPI?.titleBarPageMenu();
+  };
   // Keep clicks from focusing the buttons; main gives the focus back to the tab.
   document.addEventListener('mousedown', (e) => { if (e.target.closest('.btn, .field')) e.preventDefault(); });
 

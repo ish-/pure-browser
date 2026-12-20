@@ -25,6 +25,7 @@ import {
 import type { SitePermissionEntry } from '../../../preload/preload-ui';
 import { accelerator as commandKeys } from '@/renderer/keyBindings';
 import { TITLE_BAR_BUTTONS, TitleBarButtonId } from '@/shared/titleBarButtons';
+import { siteSettingsUrl } from '@/shared/siteSettings';
 import { commandKeysText, formatAccelerator } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { KeyBindings } from '@/renderer/components/KeyBindings/KeyBindings';
 import './Settings.css';
@@ -874,8 +875,15 @@ export function Settings() {
             <For each={permissions()}>
               {(p, i) => (
                 <tr class="Settings__perm-row">
-                  <td class="Settings__perm-site" title={p.origin}>
-                    {i() === 0 || permissions()[i() - 1].origin !== p.origin ? siteLabel(p.origin) : ''}
+                  <td class="Settings__perm-site" title={`${p.origin}: all its permissions, cookies and cache`}>
+                    <Show when={i() === 0 || permissions()[i() - 1].origin !== p.origin}>
+                      <span
+                        class="Settings__perm-site-link"
+                        onClick={() => window.browserAPI?.openUrl?.(siteSettingsUrl(p.origin))}
+                      >
+                        {siteLabel(p.origin)}
+                      </span>
+                    </Show>
                   </td>
                   <td class="Settings__perm-cell">
                     {p.title}

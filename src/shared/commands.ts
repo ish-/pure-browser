@@ -65,6 +65,8 @@ export const COMMANDS = {
   'page.hardReload': { title: 'Reload, Bypassing the Cache', category: 'Page', accelerator: 'CmdOrCtrl+Shift+R' },
   'page.copyUrl': { title: 'Copy URL', category: 'Page' },
   'page.copyMarkdownLink': { title: 'Copy as Markdown Link', category: 'Page' },
+  // The page's permissions, cookies and cache (src/shared/siteSettings.ts); also a right click on the title bar's URL
+  'page.siteSettings': { title: 'Site Settings', category: 'Page' },
 
   'nav.back': { title: 'Back', category: 'Navigation', accelerator: 'CmdOrCtrl+[' },
   'nav.forward': { title: 'Forward', category: 'Navigation', accelerator: 'CmdOrCtrl+]' },
