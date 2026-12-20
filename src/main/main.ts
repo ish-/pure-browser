@@ -22,6 +22,7 @@ import { isCommandId } from '../shared/commands';
 import { setWindowControls, setTitleBarColor, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice } from './windowControls';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
+import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
@@ -74,6 +75,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   theme: 'system',
   pageZoom: 100,
   showWindowControls: false,
+  titleBarRevealPx: 32, // 4 – 100: how near the top the pointer brings the hidden title bar, in the middle third of the width (titleBarAutoHide.ts)
   titleBarColor: 'system', // 'system' | 'page' | 'custom'
   titleBarCustomColor: '#2e3440',
   pageLoadEffect: 'blur', // 'blur' | 'fade' | 'off': the page in front while the next one loads (pageLoadDim.ts)
@@ -134,6 +136,7 @@ function saveSettings(settings: Record<string, any>) {
 
 let browserSettings = loadSettings();
 setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+setTitleBarRevealPx(browserSettings.titleBarRevealPx);
 
 /* ────── Search engine URL map ────── */
 const SEARCH_ENGINE_URLS: Record<string, string> = {
@@ -726,6 +729,7 @@ function applySetting(key: string, value: any) {
   }
   if (WEB_REQUEST_SETTINGS.includes(key)) syncWebRequestHandlers();
   if (key === 'showWindowControls') applyWindowControls();
+  if (key === 'titleBarRevealPx') setTitleBarRevealPx(value);
   if (key === 'titleBarColor' || key === 'titleBarCustomColor') {
     setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
   }
@@ -760,6 +764,7 @@ ipcMain.on('settings:reset', () => {
   syncWebRequestHandlers();
   applyWindowControls();
   setTitleBarColor(browserSettings.titleBarColor, browserSettings.titleBarCustomColor);
+  setTitleBarRevealPx(browserSettings.titleBarRevealPx);
   extensionUpdateSettingsChanged();
   tabLifecycleSettingsChanged();
 });

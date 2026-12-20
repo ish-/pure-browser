@@ -24,8 +24,9 @@ import { TITLE_BAR_HEIGHT, TITLE_BAR_PAGE_URL, TITLE_BAR_SLIDE_MS } from './titl
  */
 
 const POLL_MS = 50;
-/** The pointer this close to the top of the content area, in a focused window, brings the strip. */
-const REVEAL_PX = 32;
+/** Limits of the setting `titleBarRevealPx`. */
+const REVEAL_PX_MIN = 4;
+const REVEAL_PX_MAX = 100;
 /** How far below the strip the pointer may go before it counts as gone. */
 const KEEP_PX = 16;
 /** How long the pointer must stay away from the strip before it leaves. */
@@ -52,6 +53,19 @@ interface Strip {
 const strips = new Map<BrowserWindow, Strip>();
 let poll: NodeJS.Timeout | undefined;
 let started = false;
+
+/**
+ * The pointer this close to the top of the content area, in a focused window, brings the strip:
+ * in the middle third of the window's width; the outer thirds, nearer the window's buttons and
+ * the page's own corners, take half of it. Setting `titleBarRevealPx`.
+ */
+let revealPx = 32;
+
+/** Apply the setting `titleBarRevealPx`. */
+export function setTitleBarRevealPx(px: unknown) {
+  const n = Number(px);
+  if (Number.isFinite(n)) revealPx = Math.min(REVEAL_PX_MAX, Math.max(REVEAL_PX_MIN, Math.round(n)));
+}
 
 /** ⌥/Alt is down, as the key events of the app's pages last told. */
 let altDown = false;
@@ -163,7 +177,8 @@ function tick() {
     const x = cursor.x - area.x;
     const y = cursor.y - area.y;
     const across = x >= 0 && x < area.width;
-    const atTop = across && y >= 0 && y < REVEAL_PX;
+    const middle = x >= area.width / 3 && x < (area.width * 2) / 3;
+    const atTop = across && y >= 0 && y < (middle ? revealPx : revealPx / 2);
     // In full screen macOS brings its own title bar and menu bar down over the top.
     const usable = win.isVisible() && !win.isMinimized() && !win.isFullScreen();
     if (!strip.shown) {

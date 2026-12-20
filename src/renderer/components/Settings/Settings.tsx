@@ -32,6 +32,7 @@ export interface BrowserSettings {
   theme: 'system' | 'light' | 'dark';
   pageZoom: number; // 50 – 200, percentage
   showWindowControls: boolean; // macOS: traffic lights + drag strip
+  titleBarRevealPx: number; // 4 – 100, the hidden title bar's hover zone in the middle third of the width
   titleBarColor: 'system' | 'page' | 'custom';
   titleBarCustomColor: string; // #rrggbb, for 'custom'
   pageLoadEffect: 'blur' | 'fade' | 'off'; // the page in front while the next one loads
@@ -86,6 +87,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   theme: 'system',
   pageZoom: 100,
   showWindowControls: false,
+  titleBarRevealPx: 32,
   titleBarColor: 'system',
   titleBarCustomColor: '#2e3440',
   pageLoadEffect: 'blur',
@@ -312,9 +314,11 @@ export function Settings() {
   const Row: Component<{
     label: string;
     desc?: string;
+    /** Tooltip over the whole row */
+    title?: string;
     children?: any;
   }> = (props) => (
-    <div class="Settings__row">
+    <div class="Settings__row" title={props.title}>
       <div class="Settings__row-info">
         <span class="Settings__row-label">{props.label}</span>
         <Show when={props.desc}>
@@ -439,6 +443,27 @@ export function Settings() {
       <Row label="Show title bar" desc={`Window and navigation buttons, the page URL and title, extension icons and panel buttons above the page; drag it to move the window. Off, it slides down over the page when the pointer reaches the top of the window, unless ${isMac ? '⌥' : 'Alt'} is held. Toggle with ${mod} ⇧ B`}>
         <Toggle value={settings().showWindowControls} onChange={v => update('showWindowControls', v)} />
       </Row>
+
+      <Show when={!settings().showWindowControls}>
+        <Row
+          label="Title bar hover zone"
+          desc="How near the top of the window the pointer brings the title bar, in the middle third of its width; the outer thirds take half"
+          title={`Hold ${isMac ? '⌥' : 'Alt'} to reach the top of the page without the title bar. After you let go, it comes once the pointer leaves the top and returns.`}
+        >
+          <div class="flex items-center">
+            <input
+              class="Settings__range"
+              type="range"
+              min="4"
+              max="100"
+              step="2"
+              value={settings().titleBarRevealPx}
+              onInput={e => update('titleBarRevealPx', parseInt(e.currentTarget.value))}
+            />
+            <span class="Settings__range-value">{settings().titleBarRevealPx}px</span>
+          </div>
+        </Row>
+      </Show>
 
       <Row label="Title bar color" desc="Text and icons switch to dark or white, whichever reads better on it">
         <div class="flex items-center gap-2">
