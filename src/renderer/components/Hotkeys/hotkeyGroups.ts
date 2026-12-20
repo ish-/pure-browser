@@ -29,6 +29,14 @@ export function commandKeysText(id: CommandId): string | undefined {
   return acc ? keysText(acc) : undefined;
 }
 
+/** The modifiers of ⌘1 – ⌘9 as text ("⌘", "Ctrl"), which held in the tab list show the numbers. */
+function tabNumberModifiers(): string | undefined {
+  const acc = accelerator('tab.select1');
+  if (!acc) return undefined;
+  const parts = formatAccelerator(acc);
+  return parts.slice(0, -1).join(isMac ? '' : '+') || undefined;
+}
+
 export interface Hotkey {
   /** Accelerators that do the same thing (or a pair such as back / forward). */
   keys: string[];
@@ -61,6 +69,11 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
     items: [
       { keys: keysOf('tab.next', 'tab.previous'), label: 'Cycle recent tabs' },
       { keys: keysOf('tab.switch', 'tab.search'), label: 'Search open tabs' },
+      {
+        keys: keysOf('tab.select1', 'tab.select8'),
+        label: tabNumberModifiers() ? `Tab 1 – 8 (hold ${tabNumberModifiers()} in the tab list to see them)` : 'Tab 1 – 8',
+      },
+      { keys: keysOf('tab.select9'), label: 'Last tab' },
       { keys: keysOf('tab.close'), label: 'Close tab' },
       { keys: keysOf('tab.togglePin'), label: 'Pin / unpin tab' },
       { keys: keysOf('tab.reopenClosed'), label: 'Reopen closed tab' },

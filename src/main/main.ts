@@ -426,6 +426,20 @@ function setupMenu() {
         { type: 'separator' },
         cmd('tab.next'),
         cmd('tab.previous'),
+        {
+          label: 'Go to Tab',
+          submenu: [
+            cmd('tab.select1'),
+            cmd('tab.select2'),
+            cmd('tab.select3'),
+            cmd('tab.select4'),
+            cmd('tab.select5'),
+            cmd('tab.select6'),
+            cmd('tab.select7'),
+            cmd('tab.select8'),
+            cmd('tab.select9'),
+          ],
+        },
       ]
     },
     {

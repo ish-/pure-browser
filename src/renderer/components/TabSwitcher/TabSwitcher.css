@@ -65,7 +65,7 @@
 }
 
 .TabSwitcher__item-icon {
-  @apply flex items-center justify-center w-8 h-8 rounded-lg bg-gray-800 text-gray-300 shrink-0;
+  @apply relative flex items-center justify-center w-8 h-8 rounded-lg bg-gray-800 text-gray-300 shrink-0;
 }
 
 /*
@@ -96,8 +96,22 @@
   @apply outline-dashed outline-1 -outline-offset-1 outline-gray-500;
 }
 
-.TabSwitcher__item-icon.--asleep > * {
+.TabSwitcher__item-icon.--asleep > :not(.TabSwitcher__item-number) {
   @apply opacity-50 grayscale;
+}
+
+/*
+ * The number ⌘1 – ⌘9 switch to (TabManager.selectTabByNumber), on the icon's corner, while ⌘ (Ctrl)
+ * is held. The ring in the panel's colour cuts it out of the icon.
+ */
+.TabSwitcher__item-number {
+  @apply absolute -right-1.5 -bottom-1.5 min-w-[16px] h-4 px-1 rounded-[5px] bg-gray-100 text-gray-900;
+  @apply text-[10px] font-semibold leading-4 text-center tabular-nums ring-2 ring-gray-900;
+  @apply pointer-events-none select-none opacity-0 scale-75 transition duration-100;
+}
+
+.TabSwitcher.--numbers .TabSwitcher__item-number {
+  @apply opacity-100 scale-100;
 }
 
 .TabSwitcher__item-content {

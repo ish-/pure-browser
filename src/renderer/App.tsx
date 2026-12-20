@@ -18,6 +18,8 @@ export function App() {
   const [tabSwitcherQuery, setTabSwitcherQuery] = createSignal('');
   /** Bumped on every open of the switcher so an already open one resets to the new query. */
   const [tabSwitcherOpenCount, setTabSwitcherOpenCount] = createSignal(0);
+  /** The modifiers still down from the hotkey that opened the switcher (⌘ after ⌘P): held on, it shows the tabs' numbers. */
+  const [tabSwitcherHeldKeys, setTabSwitcherHeldKeys] = createSignal<string[]>([]);
   const [tabs, setTabs] = createSignal<Tab[]>([]);
   /** Bumped on every Cmd+F so an already open find bar refocuses. */
   const [findOpenCount, setFindOpenCount] = createSignal(0);
@@ -38,6 +40,7 @@ export function App() {
           batch(() => {
             setTabSwitcherIntent(payload?.intent === 'navigate' ? 'navigate' : 'search');
             setTabSwitcherQuery(typeof payload?.query === 'string' ? payload.query : '');
+            setTabSwitcherHeldKeys(Array.isArray(payload?.heldKeys) ? payload.heldKeys : []);
             setTabSwitcherOpenCount((c) => c + 1);
           });
         }
@@ -119,7 +122,7 @@ export function App() {
       
       <Show when={mode() === 'tab-switcher'}>
         <div class="fixed inset-0 pointer-events-none">
-          <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} query={tabSwitcherQuery()} openCount={tabSwitcherOpenCount()} />
+          <TabSwitcher tabs={tabs()} intent={tabSwitcherIntent()} query={tabSwitcherQuery()} openCount={tabSwitcherOpenCount()} heldKeys={tabSwitcherHeldKeys()} />
         </div>
       </Show>
 

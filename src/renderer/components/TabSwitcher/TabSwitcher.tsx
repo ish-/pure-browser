@@ -1,6 +1,8 @@
 import { createSignal, createMemo, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
 import { Search, Globe, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
 import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
+import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands';
+import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
 import { DEFAULT_SEARCH_URL_TEMPLATE, resolveInput } from '@/renderer/search/resolveInput';
@@ -15,6 +17,33 @@ export type Tab = TabInfo;
  * omnibar's Search row does.
  */
 type Row = Tab & { archivedAt?: number; searchUrl?: string };
+
+const isMac = navigator.platform.startsWith('Mac');
+/** How long the modifier is held alone before the rows show their numbers: a chord (⌘W, a quick ⌘P) shows none. */
+const NUMBERS_DELAY_MS = 250;
+
+/** Whether an event has every one of these modifiers (KeyboardEvent.key names) down. */
+const allDown = (e: KeyboardEvent | PointerEvent, keys: string[]) =>
+  keys.length > 0 && keys.every((k) => (k === 'Meta' ? e.metaKey : k === 'Control' ? e.ctrlKey : e.altKey));
+
+/**
+ * The modifiers of ⌘1 (⌘ on macOS, Ctrl elsewhere, or what the user bound tab.select1 to), and the
+ * numbers whose command is those modifiers with that digit: only those rows show their number.
+ */
+function tabNumberKeys(): { mods: string[]; numbers: Set<number> } {
+  const first = accelerator('tab.select1');
+  const mods = heldKeysOf(first, isMac);
+  const numbers = new Set<number>();
+  if (!first) return { mods, numbers };
+  const want = [...parseAccelerator(first, isMac).mods].sort().join('+');
+  for (let n = 1; n <= 9; n++) {
+    const acc = accelerator(`tab.select${n}` as CommandId);
+    if (!acc) continue;
+    const { mods: m, key } = parseAccelerator(acc, isMac);
+    if (key === String(n) && [...m].sort().join('+') === want) numbers.add(n);
+  }
+  return { mods, numbers };
+}
 
 const ARCHIVED_PREFIX = 'archived:';
 /** Archived tabs listed below the open ones, at most. */
@@ -84,6 +113,8 @@ export interface TabSwitcherProps {
   query?: string;
   /** Bumped by App on every open, so a hotkey pressed while the box is open resets it. */
   openCount?: number;
+  /** The modifiers still down from the hotkey that opened the box (['Meta'] after ⌘P): held on, the rows show their numbers. */
+  heldKeys?: string[];
 }
 
 export function TabSwitcher(props: TabSwitcherProps) {
@@ -98,6 +129,35 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
   /** A leading `>`, `@`, `#` or `?` swaps the tab list for another list (QuickOpen). */
   const prefix = () => (currentIntent() === 'search' ? quickOpenPrefix(searchQuery()) : null);
+
+  /**
+   * ⌘ (Ctrl) held: each tab's row shows the number ⌘1 – ⌘9 switch to (TabInfo.number), counted in
+   * open order whatever the list shows, so a filtered list shows the numbers it would have unfiltered.
+   */
+  const [modHeldLong, setModHeldLong] = createSignal(false);
+  let numbersTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelNumbers = () => {
+    clearTimeout(numbersTimer);
+    numbersTimer = undefined;
+  };
+  const holdMod = (held: boolean) => {
+    if (!held) {
+      cancelNumbers();
+      setModHeldLong(false);
+    } else if (!modHeldLong() && numbersTimer === undefined) {
+      numbersTimer = setTimeout(() => {
+        numbersTimer = undefined;
+        setModHeldLong(true);
+      }, NUMBERS_DELAY_MS);
+    }
+  };
+  /** Not in the Ctrl+Tab list (recent order, and Ctrl is ⌘1 – ⌘9's modifier outside macOS) or a QuickOpen list. */
+  const showNumbers = () => modHeldLong() && currentIntent() === 'search' && !prefix();
+  const numberKeys = createMemo(tabNumberKeys);
+  /** The Ctrl+Tab list selects when these are let go: the modifiers of Next / Previous Recent Tab. */
+  const navigateKeys = createMemo(() => [
+    ...new Set([...heldKeysOf(accelerator('tab.next'), isMac), ...heldKeysOf(accelerator('tab.previous'), isMac)]),
+  ]);
 
   /**
    * Cmd+P / Cmd+E with nothing typed: the tabs in open order (main sends them so when the box opens
@@ -121,6 +181,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
       setSelectedIndex(query ? 0 : Math.max(0, props.tabs.findIndex((t) => t.active)));
       requestAnimationFrame(() => scrollToSelected('center'));
     }
+    // The modifier of the hotkey that opened the box is still down: no key event says so.
+    holdMod(false);
+    const mods = numberKeys().mods;
+    if (mods.length > 0 && mods.every((k) => props.heldKeys?.includes(k))) holdMod(true);
     // Searching finds archived tabs below the open ones.
     window.browserAPI?.archivedTabs?.().then((list) => setArchived(list.map(archivedRow)), () => setArchived([]));
     // Focus the search input when switching to search mode
@@ -303,18 +367,43 @@ export function TabSwitcher(props: TabSwitcherProps) {
     });
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (currentIntent() === 'navigate' && e.key === 'Control') {
+      if (currentIntent() === 'navigate' && navigateKeys().includes(e.key)) {
         e.preventDefault();
         handleTabSwitchSelect();
       }
     };
 
+    // The numbers (showNumbers). Every event says whether the modifier is down, so a lost keyup
+    // (the keyboard taken elsewhere) ends them at the next key or pointer move.
+    const trackModKey = (e: KeyboardEvent) => {
+      const mods = numberKeys().mods;
+      if (!allDown(e, mods)) holdMod(false);
+      else if (e.type === 'keydown' && mods.includes(e.key)) {
+        if (!e.repeat) holdMod(true);
+      } else if (e.type === 'keydown') cancelNumbers(); // a chord: ⌘W, ⌘D
+    };
+    const trackModPointer = (e: PointerEvent) => {
+      if (!allDown(e, numberKeys().mods)) holdMod(false);
+    };
+    const dropMod = () => holdMod(false);
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('keydown', trackModKey);
+    window.addEventListener('keyup', trackModKey);
+    window.addEventListener('pointermove', trackModPointer);
+    window.addEventListener('pointerdown', trackModPointer);
+    window.addEventListener('blur', dropMod);
     onCleanup(() => {
       offAction?.();
+      cancelNumbers();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', trackModKey);
+      window.removeEventListener('keyup', trackModKey);
+      window.removeEventListener('pointermove', trackModPointer);
+      window.removeEventListener('pointerdown', trackModPointer);
+      window.removeEventListener('blur', dropMod);
     });
   });
 
@@ -368,6 +457,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
               <Bot size={16} />
             </Show>
           </Show>
+          <Show when={tab.number && numberKeys().numbers.has(tab.number)}>
+            <span class="TabSwitcher__item-number">{tab.number}</span>
+          </Show>
       </div>
       <div class="TabSwitcher__item-content">
         <span class="TabSwitcher__item-title">{tab.title || tab.url}</span>
@@ -416,7 +508,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
   );
 
   return (
-    <div class={`TabSwitcher ${tabDrag.drag() && !tabDrag.drag()!.dropped ? '--dragging' : ''}`} onClick={(e) => e.stopPropagation()}>
+    <div
+      class={`TabSwitcher ${tabDrag.drag() && !tabDrag.drag()!.dropped ? '--dragging' : ''} ${showNumbers() ? '--numbers' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div class="TabSwitcher__header">
         <Search class="TabSwitcher__icon" size={20} />
         <input

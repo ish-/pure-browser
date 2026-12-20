@@ -34,6 +34,17 @@ export const COMMANDS = {
   'tab.search': { title: 'Search Tabs', category: 'Tabs', accelerator: 'CmdOrCtrl+E' },
   'tab.next': { title: 'Next Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Tab', hidden: true },
   'tab.previous': { title: 'Previous Recent Tab', category: 'Tabs', accelerator: 'Ctrl+Shift+Tab', hidden: true },
+  // Chrome's and Safari's keys: the nth tab in open order, ⌘9 the last (TabManager.selectTabByNumber).
+  // Held a moment in Cmd+P, ⌘ shows each row's number (TabSwitcher).
+  'tab.select1': { title: 'Go to Tab 1', category: 'Tabs', accelerator: 'CmdOrCtrl+1', hidden: true },
+  'tab.select2': { title: 'Go to Tab 2', category: 'Tabs', accelerator: 'CmdOrCtrl+2', hidden: true },
+  'tab.select3': { title: 'Go to Tab 3', category: 'Tabs', accelerator: 'CmdOrCtrl+3', hidden: true },
+  'tab.select4': { title: 'Go to Tab 4', category: 'Tabs', accelerator: 'CmdOrCtrl+4', hidden: true },
+  'tab.select5': { title: 'Go to Tab 5', category: 'Tabs', accelerator: 'CmdOrCtrl+5', hidden: true },
+  'tab.select6': { title: 'Go to Tab 6', category: 'Tabs', accelerator: 'CmdOrCtrl+6', hidden: true },
+  'tab.select7': { title: 'Go to Tab 7', category: 'Tabs', accelerator: 'CmdOrCtrl+7', hidden: true },
+  'tab.select8': { title: 'Go to Tab 8', category: 'Tabs', accelerator: 'CmdOrCtrl+8', hidden: true },
+  'tab.select9': { title: 'Go to Last Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+9', hidden: true },
   'tab.toggleMute': { title: 'Mute / Unmute Tab', category: 'Tabs' },
   // Arc's key. Pinned tabs come first in Cmd+P and never get archived: TabManager.setPinned
   'tab.togglePin': { title: 'Pin / Unpin Tab', category: 'Tabs', accelerator: 'CmdOrCtrl+D' },
@@ -178,6 +189,17 @@ export function checkBindable(accelerator: string, isMac: boolean): 'ok' | 'modi
   if (!BINDABLE_KEY.test(key) || (!isMac && mods.has('cmd'))) return 'invalid';
   if (mods.has('cmd') || mods.has('ctrl') || mods.has('alt') || /^F\d+$/.test(key)) return 'ok';
   return key === 'Escape' && mods.has('shift') ? 'ok' : 'modifier';
+}
+
+/**
+ * KeyboardEvent.key of the modifiers held for an accelerator, Shift left out: what a list opened
+ * by it waits to see released (Ctrl+Tab), or held (⌘1 – ⌘9's numbers in the tab list).
+ */
+export function heldKeysOf(accelerator: string | undefined, isMac: boolean): string[] {
+  if (!accelerator) return [];
+  const { mods } = parseAccelerator(accelerator, isMac);
+  const names: [Modifier, string][] = [['cmd', 'Meta'], ['ctrl', 'Control'], ['alt', 'Alt']];
+  return names.filter(([m]) => mods.has(m)).map(([, key]) => key);
 }
 
 /** Commands shown in the palette on this platform, in table order. */

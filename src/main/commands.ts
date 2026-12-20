@@ -1,5 +1,5 @@
 import { BrowserWindow, clipboard, MenuItemConstructorOptions } from 'electron';
-import { CommandId, commandSpec, commandAccelerator } from '../shared/commands';
+import { CommandId, commandSpec, commandAccelerator, heldKeysOf } from '../shared/commands';
 import type { TabManager } from './TabManager';
 import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
 import { sleepOtherTabs } from './tabLifecycle';
@@ -27,6 +27,8 @@ export interface CommandHost {
 interface CommandContext {
   win: BrowserWindow | null;
   manager: TabManager | undefined;
+  /** Run by its hotkey, whose modifiers are still down: ⌘P keeps ⌘ held into the switcher. */
+  byKey: boolean;
 }
 
 let host: CommandHost | null = null;
@@ -69,6 +71,14 @@ const toggleQuietSetting = (id: CommandId, appliesTo: string) => ({ manager }: C
   manager?.showToast(`${spec.title}: ${on ? 'on' : 'off'}`, appliesTo);
 };
 
+/** The modifiers still down when a command ran by its hotkey: ⌘ after ⌘P. */
+const heldKeys = (id: CommandId) => heldKeysOf(commandAccelerator(id, isMac), isMac);
+
+/** ⌘1 – ⌘8: the nth tab in open order; ⌘9: the last one. */
+const selectTab = (n: number) => ({ manager }: CommandContext) => {
+  if (manager && !manager.selectTabByNumber(n)) manager.showToast(`No tab ${n}`);
+};
+
 const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.new': ({ manager }) => manager?.showOmnibar('new-tab'),
   // Browser windows close a tab; other windows (extension popups) close themselves.
@@ -76,10 +86,19 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.reopenClosed': ({ manager }) => {
     if (manager && !manager.reopenClosedTab()) manager.showToast('No closed tabs to reopen');
   },
-  'tab.switch': ({ manager }) => manager?.showTabSwitcher('search'),
-  'tab.search': ({ manager }) => manager?.showTabSwitcher('search'),
+  'tab.switch': ({ manager, byKey }) => manager?.showTabSwitcher('search', '', byKey ? heldKeys('tab.switch') : []),
+  'tab.search': ({ manager, byKey }) => manager?.showTabSwitcher('search', '', byKey ? heldKeys('tab.search') : []),
   'tab.next': ({ manager }) => manager?.handleTabNavigate('next'),
   'tab.previous': ({ manager }) => manager?.handleTabNavigate('prev'),
+  'tab.select1': selectTab(1),
+  'tab.select2': selectTab(2),
+  'tab.select3': selectTab(3),
+  'tab.select4': selectTab(4),
+  'tab.select5': selectTab(5),
+  'tab.select6': selectTab(6),
+  'tab.select7': selectTab(7),
+  'tab.select8': selectTab(8),
+  'tab.select9': selectTab(9),
   'tab.toggleMute': ({ manager }) => {
     const muted = manager?.toggleActiveTabMute();
     if (muted !== undefined) manager!.showToast(muted ? 'Tab muted' : 'Tab unmuted');
@@ -160,10 +179,13 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'settings.thirdPartyCookies': toggleQuietSetting('settings.thirdPartyCookies', 'Pages loaded from now on'),
 };
 
-/** Run a command for a window (the focused one for the menu, the sender's for the palette). */
-export function runCommand(id: CommandId, win: BrowserWindow | null) {
+/**
+ * Run a command for a window (the focused one for the menu, the sender's for the palette).
+ * @param byKey Run by its hotkey (the menu item's `triggeredByAccelerator`), not by a click or the palette.
+ */
+export function runCommand(id: CommandId, win: BrowserWindow | null, byKey = false) {
   const manager = win && host ? host.managerFor(win) : undefined;
-  HANDLERS[id]({ win, manager });
+  HANDLERS[id]({ win, manager, byKey });
 }
 
 /** A menu item for a command: its title, its hotkey, and a click that runs it in the focused window. */
@@ -171,7 +193,8 @@ export function commandMenuItem(id: CommandId, extra: MenuItemConstructorOptions
   return {
     label: commandSpec(id).title,
     accelerator: commandAccelerator(id, isMac),
-    click: () => runCommand(id, BrowserWindow.getFocusedWindow()),
+    // `event` is missing when a test calls the item's click() (docs/EXTENSIONS.md §6)
+    click: (_item, _win, event) => runCommand(id, BrowserWindow.getFocusedWindow(), event?.triggeredByAccelerator === true),
     ...extra,
   };
 }

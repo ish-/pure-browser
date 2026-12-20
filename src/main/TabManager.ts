@@ -103,6 +103,8 @@ export interface TabInfo {
   keepAwake?: boolean;
   /** The window's active tab: Cmd+P opens with it selected. */
   active?: boolean;
+  /** Its hotkey, ⌘1 – ⌘9 (selectTabByNumber): 1 – 8 for the first eight tabs in open order, 9 for the last. */
+  number?: number;
 }
 
 export interface TabManagerState {
@@ -1546,13 +1548,32 @@ export class TabManager {
   /**
    * @param query Text to open with. A leading `>`, `@`, `#` or `?` turns the switcher's
    *              box into another list (commands, headings, history, help): see QuickOpen.
+   * @param heldKeys The modifiers (KeyboardEvent.key) still down from the hotkey that opened it, ['Meta']
+   *                 after ⌘P: held on, the rows show their numbers. No key event says so.
    */
-  public showTabSwitcher(intent: 'search' | 'navigate' = 'search', query: string = '') {
+  public showTabSwitcher(intent: 'search' | 'navigate' = 'search', query: string = '', heldKeys: string[] = []) {
       if (this.tabs.size === 0 && !query) return;
       // 'search' (Cmd+E) shows tabs in open order; 'navigate' (Ctrl+Tab) shows MRU order
       this.tabsOrder = intent === 'search' ? 'open' : 'mru';
       this.broadcastTabsUpdate();
-      this.setUiMode('tab-switcher', intent, query);
+      this.setUiMode('tab-switcher', intent, query, heldKeys);
+  }
+
+  /** Tab ids in open order, without ids of tabs that are gone. */
+  private orderedTabIds(): string[] {
+      return this.openOrder.filter(id => this.tabs.has(id));
+  }
+
+  /**
+   * ⌘1 – ⌘8 switch to the nth tab in open order (pinned ones first), ⌘9 to the last, as in Chrome.
+   * False if there is no such tab.
+   */
+  public selectTabByNumber(n: number): boolean {
+      const ids = this.orderedTabIds();
+      const id = n === 9 ? ids[ids.length - 1] : ids[n - 1];
+      if (!id) return false;
+      this.switchToTab(id);
+      return true;
   }
 
   public handleTabNavigate(direction: 'next' | 'prev') {
@@ -1740,7 +1761,7 @@ export class TabManager {
       else this.hideUi();
   }
 
-  private setUiMode(mode: UiMode, intent?: string, query?: string) {
+  private setUiMode(mode: UiMode, intent?: string, query?: string, heldKeys: string[] = []) {
       if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
 
       mode = this.authMode(mode);
@@ -1759,7 +1780,7 @@ export class TabManager {
               }
           }
       } else if (mode === 'tab-switcher') {
-          payload = { intent, query: query ?? '' };
+          payload = { intent, query: query ?? '', heldKeys };
       } else if (mode === 'auth') {
           payload = this.authTarget ? nextAuthRequest(this.authTarget) : undefined;
       }
@@ -1791,11 +1812,15 @@ export class TabManager {
   public broadcastTabsUpdate() {
       if (this.uiView.webContents.isDestroyed()) return;
       const ids = this.tabsOrder === 'open' ? this.openOrder : this.switchHistory;
+      const ordered = this.orderedTabIds();
       const simplifiedTabs: TabInfo[] = ids
           .filter(id => this.tabs.has(id))
           .map(id => {
               const t = this.tabs.get(id)!;
               const wc = t.view && !t.view.webContents.isDestroyed() ? t.view.webContents : undefined;
+              // Its ⌘ number, as selectTabByNumber counts
+              const place = ordered.indexOf(id);
+              const number = place < 8 ? place + 1 : place === ordered.length - 1 ? 9 : undefined;
               return {
                   id: t.id,
                   title: t.title,
@@ -1808,6 +1833,7 @@ export class TabManager {
                   pinned: !!t.pinned,
                   keepAwake: !!t.keepAwake,
                   active: t.id === this.activeTabId,
+                  number,
               };
           });
       this.uiView.webContents.send('update-tabs', simplifiedTabs);
