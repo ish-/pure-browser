@@ -320,6 +320,7 @@ function setupMenu() {
         cmd('tab.reopenClosed'),
         { type: 'separator' },
         cmd('agent.shareTab'),
+        cmd('agent.stopAll'),
         { type: 'separator' },
         { role: 'quit' }
       ]

@@ -37,6 +37,7 @@ export const COMMANDS = {
   'tab.sleepOthers': { title: 'Put Other Tabs to Sleep', category: 'Tabs' },
   // Shares the tab in front with MCP agents, or stops sharing it: src/main/agentAccess.ts
   'agent.shareTab': { title: 'Share Tab with Agent / Stop Sharing', category: 'Agent', accelerator: 'CmdOrCtrl+Shift+A' },
+  'agent.stopAll': { title: 'Stop Sharing All Tabs with Agents', category: 'Agent' },
 
   'page.openUrl': { title: 'Open URL or Search', category: 'Page', accelerator: 'CmdOrCtrl+L' },
   'page.find': { title: 'Find in Page', category: 'Page', accelerator: 'CmdOrCtrl+F' },

@@ -27,6 +27,8 @@ Nothing is shared at first. A tab becomes shared in one of two ways:
 
 Access is per tab and per site. If a shared tab moves to another site (a link, a redirect, or you typing an address), it is **paused**: the agent sees its URL and nothing else. The agent can ask for that site with `request_access`, or you can press Cmd+Shift+A in the tab. A `navigate` to a site the tab is not yet allowed on asks first as well.
 
+File → Stop Sharing All Tabs with Agents (also in the command palette) unshares every tab at once.
+
 Grants are kept in memory. They end when the tab closes or the browser quits.
 
 When the agent connects, the greeting (`instructions` in the MCP `initialize` result) lists the tabs shared at that moment. `list_tabs` gives the current list.

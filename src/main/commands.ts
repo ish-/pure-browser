@@ -1,7 +1,7 @@
 import { BrowserWindow, clipboard, MenuItemConstructorOptions } from 'electron';
 import { CommandId, commandSpec, commandAccelerator } from '../shared/commands';
 import type { TabManager } from './TabManager';
-import { toggleAgentAccess } from './agentAccess';
+import { stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
 import { sleepOtherTabs } from './tabLifecycle';
 
 /**
@@ -55,6 +55,7 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'tab.toggleMute': ({ manager }) => manager?.toggleActiveTabMute(),
   'tab.sleepOthers': ({ manager }) => manager && void sleepOtherTabs(manager),
   'agent.shareTab': ({ manager }) => manager && toggleAgentAccess(manager),
+  'agent.stopAll': () => stopAllAgentAccess(),
 
   'page.openUrl': ({ manager }) => manager?.showOmnibar('current-tab'),
   'page.find': ({ manager }) => manager?.showFind(),

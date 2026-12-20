@@ -185,6 +185,11 @@ export function toggleAgentAccess(manager: TabManager) {
   }
 }
 
+/** Stop Sharing All Tabs with Agents (command `agent.stopAll`). */
+export function stopAllAgentAccess() {
+  for (const wc of [...grants.keys()]) revoke(wc);
+}
+
 /* ────── Requests from agents ────── */
 
 /** One prompt at a time, as for site permissions. */
