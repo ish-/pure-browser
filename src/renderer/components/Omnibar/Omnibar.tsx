@@ -1,6 +1,7 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo } from 'solid-js';
 import { Search, Clock, ArrowUpRight } from 'lucide-solid';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
+import { DEFAULT_SEARCH_URL_TEMPLATE, resolveInput } from '@/renderer/search/resolveInput';
 import './Omnibar.css';
 
 interface HistoryEntry {
@@ -23,7 +24,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
   const [suggestions, setSuggestions] = createSignal<Suggestion[]>([]);
   const [selectedIndex, setSelectedIndex] = createSignal(-1);
   const [historyEntries, setHistoryEntries] = createSignal<HistoryEntry[]>([]);
-  const [searchUrlTemplate, setSearchUrlTemplate] = createSignal('https://www.google.com/search?q=%s');
+  const [searchUrlTemplate, setSearchUrlTemplate] = createSignal(DEFAULT_SEARCH_URL_TEMPLATE);
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -103,14 +104,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
     }
   });
 
-  const resolveUrl = (val: string): string => {
-    if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) return val;
-    if (val.startsWith('browser://')) return val;
-    if (val.includes(' ')) return searchUrlTemplate().replace('%s', encodeURIComponent(val));
-    if (val.startsWith('localhost') || /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(val)) return `http://${val}`;
-    if (val.includes('.')) return `https://${val}`;
-    return searchUrlTemplate().replace('%s', encodeURIComponent(val));
-  };
+  const resolveUrl = (val: string): string => resolveInput(val, searchUrlTemplate());
 
   const submit = (url: string, isHistoryUrl: boolean = false) => {
     if (!url || !window.browserAPI) return;

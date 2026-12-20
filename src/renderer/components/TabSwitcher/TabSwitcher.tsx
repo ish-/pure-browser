@@ -3,17 +3,23 @@ import { Search, Globe, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-sol
 import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
+import { DEFAULT_SEARCH_URL_TEMPLATE, resolveInput } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
 
-/** A row: an open tab, or one from the archive (src/main/tabArchive.ts), whose id is `archived:<id>`. */
-type Row = Tab & { archivedAt?: number };
+/**
+ * A row: an open tab, one from the archive (src/main/tabArchive.ts), whose id is `archived:<id>`,
+ * or the last row while searching, which opens the query in a new tab (`searchUrl`), as the
+ * omnibar's Search row does.
+ */
+type Row = Tab & { archivedAt?: number; searchUrl?: string };
 
 const ARCHIVED_PREFIX = 'archived:';
 /** Archived tabs listed below the open ones, at most. */
 const ARCHIVED_MAX = 20;
+const SEARCH_ID = 'search:';
 
 function filterTabs(tabs: Tab[], query: string): Tab[] {
   return query.trim() ? searchWords(tabs, query, PAGE_FIELDS) : tabs;
@@ -85,6 +91,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [currentIntent, setCurrentIntent] = createSignal(props.intent || 'search');
   const [archived, setArchived] = createSignal<Row[]>([]);
+  const [searchUrlTemplate, setSearchUrlTemplate] = createSignal(DEFAULT_SEARCH_URL_TEMPLATE);
+  window.browserAPI?.getSearchUrlTemplate?.().then((url) => url && setSearchUrlTemplate(url), () => {});
   let inputRef: HTMLInputElement | undefined;
   let listRef: HTMLUListElement | undefined;
 
@@ -126,12 +134,17 @@ export function TabSwitcher(props: TabSwitcherProps) {
     inputRef?.focus();
   };
 
-  /** The open tabs that match, then, while searching, the archived ones that do. */
+  /** The open tabs that match, then, while searching, the archived ones that do and the Search row. */
   const rowsFor = (tabs: Tab[]): Row[] => {
     const query = searchQuery();
     const open: Row[] = filterTabs(tabs, query);
     if (currentIntent() !== 'search' || !query.trim()) return open;
-    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX)];
+    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX), searchRow(query.trim())];
+  };
+  /** Opens the query in a new tab: a URL as typed, else a search with the engine of the settings. */
+  const searchRow = (query: string): Row => {
+    const url = resolveInput(query, searchUrlTemplate());
+    return { id: SEARCH_ID, title: `Search "${query}"`, url, searchUrl: url, audible: false, muted: false };
   };
   const filteredTabs = () => rowsFor(props.tabs);
   /** The keyboard's row. Highlighted by id, so a row being dragged keeps it. */
@@ -176,14 +189,16 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
   /** Close an open tab (a pinned one stays, unloaded), or take an archived one out of the archive. */
   const closeTab = (tabId: string) => {
+    if (tabId === SEARCH_ID) return;
     if (!tabId.startsWith(ARCHIVED_PREFIX)) return window.browserAPI?.closeTab(tabId);
     window.browserAPI?.removeArchivedTab(tabId.slice(ARCHIVED_PREFIX.length));
     setArchived((list) => list.filter((row) => row.id !== tabId));
   };
-  /** Switch to an open tab, or open an archived one again where it was. */
+  /** Switch to an open tab, open an archived one again where it was, or open the search. */
   const activate = (row: Row | undefined) => {
     if (!row || !window.browserAPI) return;
-    if (row.id.startsWith(ARCHIVED_PREFIX)) window.browserAPI.restoreArchivedTab(row.id.slice(ARCHIVED_PREFIX.length));
+    if (row.searchUrl) window.browserAPI.openUrl(row.searchUrl);
+    else if (row.id.startsWith(ARCHIVED_PREFIX)) window.browserAPI.restoreArchivedTab(row.id.slice(ARCHIVED_PREFIX.length));
     else window.browserAPI.switchTab(row.id);
   };
   const toggleMute = (tabId: string) => window.browserAPI?.toggleTabMute(tabId);
@@ -193,7 +208,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   /** Cmd+D and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
   const toggleSelected = (flag: 'pin' | 'keep-awake') => {
     const row = prefix() ? undefined : filteredTabs()[selectedIndex()];
-    if (!row || row.archivedAt) return;
+    if (!row || row.archivedAt || row.searchUrl) return;
     if (flag === 'pin') togglePin(row);
     else toggleKeepAwake(row);
   };
@@ -243,10 +258,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
         }
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        // Nothing matches in the Ctrl+Tab list (Cmd+P has its Search row): open the query.
         if (filteredTabs().length === 0 && searchQuery().trim() !== '') {
-          if (window.browserAPI) {
-            window.browserAPI.openUrl(searchQuery().trim());
-          }
+          window.browserAPI?.openUrl(resolveInput(searchQuery().trim(), searchUrlTemplate()));
         } else {
           activate(filteredTabs()[selectedIndex()]);
         }
@@ -349,8 +363,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
         class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''} ${tab.asleep ? '--asleep' : ''}`}
         title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
       >
-          <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
-            <Bot size={16} />
+          <Show when={!tab.searchUrl} fallback={<Search size={16} />}>
+            <Show when={tab.agent} fallback={<Favicon src={tab.favicon} />}>
+              <Bot size={16} />
+            </Show>
           </Show>
       </div>
       <div class="TabSwitcher__item-content">
@@ -363,7 +379,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         </span>
       </div>
       <div class="TabSwitcher__item-actions">
-        <Show when={!tab.archivedAt}>
+        <Show when={!tab.archivedAt && !tab.searchUrl}>
           <RowAction
             class={tab.keepAwake ? '--shown --on' : ''}
             title={tab.keepAwake ? 'Kept awake: let it sleep again' : 'Keep awake: runs as if in front, never sleeps'}
@@ -387,12 +403,14 @@ export function TabSwitcher(props: TabSwitcherProps) {
             {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </RowAction>
         </Show>
-        <RowAction
-          title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : 'Close tab'}
-          run={() => closeTab(tab.id)}
-        >
-          <X size={14} />
-        </RowAction>
+        <Show when={!tab.searchUrl}>
+          <RowAction
+            title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : 'Close tab'}
+            run={() => closeTab(tab.id)}
+          >
+            <X size={14} />
+          </RowAction>
+        </Show>
       </div>
     </li>
   );
