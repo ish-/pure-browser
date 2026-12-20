@@ -5,6 +5,8 @@ import { uninstallExtension } from 'electron-chrome-web-store';
 import { closeExtensionPopup } from './extensionPopup';
 import { extensionShortcuts, type ExtensionShortcut } from './extensionCommands';
 import { localizer, readJson } from './extensionLocale';
+import { forgetSiteAccess, originalManifest, prepareManifest, siteAccessDetails, type SiteAccessDetails } from './extensionSiteAccess';
+import { forgetExtensionVisibility, isExtensionHidden } from './extensionVisibility';
 
 export type { ExtensionShortcut };
 
@@ -33,8 +35,12 @@ export interface ExtensionDetails {
   manifestVersion: number;
   /** API permissions: "storage", "tabs"… */
   permissions: string[];
-  /** Match patterns of the pages it can read and change: host permissions and content scripts. */
-  sites: string[];
+  /** Its site access, set in its menu or on the page (extensionSiteAccess.ts); null when it asks for no site. */
+  siteAccess: SiteAccessDetails | null;
+  /** Has a toolbar action (an icon in the title bar strip). */
+  hasAction: boolean;
+  /** Its icon is left out of the title bar strip (extensionVisibility.ts). */
+  hidden: boolean;
   /** Has an options page (`options_ui` / `options_page`). */
   hasOptions: boolean;
   homepageUrl?: string;
@@ -53,6 +59,7 @@ interface Manifest {
   manifest_version?: number;
   icons?: Record<string, string>;
   action?: { default_icon?: string | Record<string, string> };
+  page_action?: unknown;
   browser_action?: { default_icon?: string | Record<string, string> };
   permissions?: unknown;
   host_permissions?: unknown;
@@ -87,6 +94,9 @@ function changed() {
   clearTimeout(notifyTimer);
   notifyTimer = setTimeout(() => notify?.(), 100);
 }
+
+/** The list differs for a reason of its own (site access of an extension that is off, title bar visibility). */
+export const notifyExtensionsChanged = () => changed();
 
 /** Call `onChange` whenever the list may differ: install, uninstall, update, on/off. */
 export function watchInstalledExtensions(onChange: () => void) {
@@ -155,11 +165,8 @@ const isMatchPattern = (p: string) => p === '<all_urls>' || p.includes('://');
 function describe(id: string, dir: string, manifest: Manifest, enabled: boolean, loadedName?: string): ExtensionDetails {
   const t = localizer(dir, manifest);
   const permissions = strings(manifest.permissions);
-  const sites = new Set([
-    ...strings(manifest.host_permissions),
-    ...permissions.filter(isMatchPattern), // MV2 lists hosts among the permissions
-    ...(manifest.content_scripts ?? []).flatMap((cs) => strings(cs.matches)),
-  ]);
+  // Its sites as published: manifest.json is narrowed while its site access is restricted
+  const published: Manifest = originalManifest(dir) ?? manifest;
   return {
     id,
     name: t(loadedName || manifest.name || id),
@@ -168,8 +175,10 @@ function describe(id: string, dir: string, manifest: Manifest, enabled: boolean,
     enabled,
     icon: iconDataUrl(dir, manifest),
     manifestVersion: manifest.manifest_version ?? 2,
-    permissions: permissions.filter((p) => !isMatchPattern(p)),
-    sites: [...sites],
+    permissions: permissions.filter((p) => !isMatchPattern(p)), // MV2 lists hosts among the permissions
+    siteAccess: siteAccessDetails(id, published),
+    hasAction: Boolean(manifest.action || manifest.browser_action || manifest.page_action),
+    hidden: isExtensionHidden(id),
     hasOptions: Boolean(manifest.options_ui?.page || manifest.options_page),
     homepageUrl: typeof manifest.homepage_url === 'string' ? manifest.homepage_url : undefined,
     shortcuts: extensionShortcuts(id, loadedName || manifest.name || id, dir, manifest, enabled),
@@ -215,6 +224,11 @@ export function disabledExtensions(): { id: string; version: string; manifest: R
 /** Installed from the Web Store, on or off: it has a folder in Extensions or Disabled Extensions. */
 export function isExtensionInstalled(id: string): boolean {
   return fs.existsSync(path.join(extensionsDir(), id)) || fs.existsSync(path.join(disabledDir(), id));
+}
+
+/** The folder an installed extension runs from, or would when turned on; null if it is not installed. */
+export function extensionDir(id: string): string | null {
+  return session.defaultSession.extensions.getExtension(id)?.path ?? newestVersionDir(path.join(disabledDir(), id))?.dir ?? null;
 }
 
 /** Reveal the folder an installed extension runs from (or would, when turned on). */
@@ -278,6 +292,7 @@ async function enable(id: string) {
   }
   const found = newestVersionDir(to);
   if (!found) throw new Error(`${id}: no manifest under ${to}`);
+  // Its manifest gets its site access on the way in (prepareOnLoad, extensionSiteAccess.ts)
   await loadAndStart(found.dir);
 }
 
@@ -298,6 +313,8 @@ export async function uninstallInstalledExtension(id: string): Promise<void> {
   try {
     await uninstallExtension(id, { session: session.defaultSession });
     await fs.promises.rm(path.join(disabledDir(), id), { recursive: true, force: true });
+    forgetSiteAccess(id);
+    forgetExtensionVisibility(id);
   } finally {
     changed();
   }
@@ -316,4 +333,31 @@ export async function withExtensionLock<T>(id: string, task: () => Promise<T>): 
     busy.delete(id);
     changed();
   }
+}
+
+/**
+ * Load an extension again with the manifest its site access gives it now (extensionSiteAccess.ts):
+ * Electron cannot change what a loaded extension may reach. Its worker restarts, chrome.storage.session
+ * is emptied, and its content scripts in open pages lose their extension until the page loads again.
+ * Resolves with false when manifest.json did not change, so nothing was reloaded.
+ */
+export async function reloadExtension(id: string): Promise<boolean> {
+  return withExtensionLock(id, async () => {
+    const ext = session.defaultSession.extensions.getExtension(id);
+    if (!ext) return false;
+    if (!prepareManifest(id, ext.path)) return false;
+    closeExtensionPopup(id);
+    session.defaultSession.extensions.removeExtension(id);
+    await loadAndStart(ext.path);
+    return true;
+  });
+}
+
+/** After a failed reloadExtension: the manifest prepared again (from the site access put back) and loaded. */
+export async function loadExtensionAgain(id: string, dir: string): Promise<void> {
+  await withExtensionLock(id, async () => {
+    if (session.defaultSession.extensions.getExtension(id)) return;
+    prepareManifest(id, dir);
+    await loadAndStart(dir);
+  });
 }

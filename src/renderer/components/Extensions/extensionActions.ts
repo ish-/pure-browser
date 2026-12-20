@@ -27,11 +27,7 @@ export function runExtensionAction(extensionId: string, state: BrowserActionStat
     window.browserAPI?.extensionsOpenPopup(extensionId, popup, anchorRect, 'bottom right');
     return;
   }
-  window.browserAction?.activate(PARTITION, {
-    eventType: 'click',
-    extensionId,
-    tabId: state.activeTabId ?? -1,
-    anchorRect: { x: 0, y: 0, width: 0, height: 0 },
-  });
+  // Through main: a restricted extension first gets the page's site (src/main/extensionMenu.ts)
+  window.browserAPI?.extensionsClick(extensionId);
   window.browserAPI?.hideUi();
 }

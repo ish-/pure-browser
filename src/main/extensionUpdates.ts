@@ -8,6 +8,7 @@ import {
   compareVersions, disabledExtensions, extensionsDir, loadAndStart, setExtensionEnabled, withExtensionLock,
 } from './installedExtensions';
 import { writeFileAtomic } from './writeFileAtomic';
+import { originalManifest } from './extensionSiteAccess';
 
 /**
  * Updates of Web Store extensions: offered on browser://extensions, never installed unasked.
@@ -391,7 +392,8 @@ async function stage(ext: Electron.Extension, offer: Offer): Promise<void> {
   const crx = verifyPackage(file, ext.id, offer);
   const manifest = readManifest(crx);
   if (manifest.version !== offer.version) throw new Error(`the package is version ${manifest.version}, the store said ${offer.version}`);
-  const installed = rightsOf(ext.manifest);
+  // As published: the loaded manifest is narrowed while its site access is restricted (extensionSiteAccess.ts)
+  const installed = rightsOf(originalManifest(ext.path) ?? ext.manifest);
   offer.added = [...rightsOf(manifest)].filter((right) => !installed.has(right));
   const name = `${ext.id}_${offer.version}.crx`;
   await fs.promises.mkdir(updatesDir(), { recursive: true });
@@ -555,6 +557,7 @@ export async function installExtensionUpdate(id: string): Promise<void> {
       closeExtensionPopup(id);
       session.defaultSession.extensions.removeExtension(id);
       try {
+        // Loaded with the site access set for it (prepareOnLoad, extensionSiteAccess.ts)
         await loadAndStart(target);
       } catch (err) {
         await fs.promises.rm(target, { recursive: true, force: true }).catch(() => {});

@@ -164,6 +164,14 @@ export function Extensions() {
                 e.stopPropagation();
                 activate(row);
               }}
+              onContextMenu={(e) => {
+                if (row.kind !== 'extension') return;
+                // Its own menu, with site access, as on its icon in the title bar (src/main/extensionMenu.ts)
+                e.preventDefault();
+                e.stopPropagation();
+                setSelectedIndex(index());
+                window.browserAPI?.extensionMenu(row.ext.id);
+              }}
             >
               <Show
                 when={row.kind === 'extension' ? row : undefined}

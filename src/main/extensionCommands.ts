@@ -32,6 +32,13 @@ export interface ExtensionCommandsHost {
   library(): unknown;
   /** The commands changed: build the application menu again. */
   onChange(): void;
+  /**
+   * Before a click on the action: a restricted extension gets the page's site until quit
+   * (extensionMenu.ts). Resolves with whether it was loaded again for that.
+   */
+  ensureClickAccess(win: BrowserWindow, extensionId: string): Promise<boolean>;
+  /** action.onClicked for an extension without a popup; after a reload, once it listens. */
+  sendActionClick(win: BrowserWindow, extensionId: string, reloaded: boolean): Promise<void>;
 }
 
 /** One command as browser://extensions shows it. */
@@ -57,7 +64,6 @@ interface LibraryInternals {
     tabs?: { getTabDetails(tab: Electron.WebContents): unknown };
     browserAction?: {
       getPopupUrl(extensionId: string, tabId: number): string | undefined;
-      activateClick(details: { eventType: 'click'; extensionId: string; tabId: number; anchorRect: Electron.Rectangle }): void;
     };
     commands?: { commandMap?: Map<string, Array<{ name: string; shortcut: string }>> };
   };
@@ -344,11 +350,16 @@ function isOwnPage(url: string, extensionId: string): boolean {
   }
 }
 
-/** What a click on the extension's toolbar button does. */
-function activateAction(win: BrowserWindow, extensionId: string, tab: Electron.WebContents | undefined, lib: LibraryInternals | null) {
+/** What a click on the extension's toolbar button does, a restricted extension's grant of the page's site included (extensionMenu.ts). */
+async function activateAction(win: BrowserWindow, extensionId: string) {
+  if (!host) return;
+  host.getManager(win)?.hideUi();
+  const reloaded = await host.ensureClickAccess(win, extensionId);
+  if (win.isDestroyed()) return;
+  const lib = internals();
   const browserAction = lib?.api?.browserAction;
   if (!browserAction) throw new Error('electron-chrome-extensions internals changed: no api.browserAction');
-  host?.getManager(win)?.hideUi();
+  const tab = lib?.ctx?.store?.getActiveTabFromWindow(win);
   const url = tab ? browserAction.getPopupUrl(extensionId, tab.id) : undefined;
   if (url && isOwnPage(url, extensionId)) {
     const { width } = win.getContentBounds();
@@ -362,7 +373,7 @@ function activateAction(win: BrowserWindow, extensionId: string, tab: Electron.W
     return;
   }
   // No popup: the click goes to action.onClicked.
-  browserAction.activateClick({ eventType: 'click', extensionId, tabId: tab?.id ?? -1, anchorRect: { x: 0, y: 0, width: 0, height: 0 } });
+  await host.sendActionClick(win, extensionId, reloaded);
 }
 
 function runCommand(command: Command) {
@@ -379,13 +390,13 @@ function runCommand(command: Command) {
   while (win && !host.getManager(win)) win = win.getParentWindow();
   if (!win) return;
 
+  if (execute) {
+    activateAction(win, command.extensionId).catch((err) => console.error(`[Extensions] ${command.extensionName}: command ${command.name} failed:`, err));
+    return;
+  }
   const lib = internals();
   const tab = lib?.ctx?.store?.getActiveTabFromWindow(win);
   try {
-    if (execute) {
-      activateAction(win, command.extensionId, tab, lib);
-      return;
-    }
     const router = lib?.ctx?.router;
     const tabs = lib?.api?.tabs;
     if (!router || !tabs) throw new Error('electron-chrome-extensions internals changed: no ctx.router / api.tabs');

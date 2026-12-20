@@ -3,7 +3,8 @@ import * as path from 'path';
 import { ElectronChromeExtensions } from 'electron-chrome-extensions';
 import { installChromeWebStore } from 'electron-chrome-web-store';
 import { openExtensionPopup, type PopupAnchorRect } from './extensionPopup';
-import { uninstallInstalledExtension } from './installedExtensions';
+import { extensionsDir, uninstallInstalledExtension } from './installedExtensions';
+import { asksForAllSites, prepareOnLoad } from './extensionSiteAccess';
 import type { TabManager } from './TabManager';
 
 /**
@@ -75,7 +76,11 @@ async function confirmInstall(details: {
     defaultId: 0,
     cancelId: 1,
     message: `Add “${details.localizedName}”?`,
-    detail: permissions.length > 0 ? `It can:\n${permissions.map((p) => `• ${p}`).join('\n')}` : undefined,
+    detail: [
+      permissions.length > 0 ? `It can:\n${permissions.map((p) => `• ${p}`).join('\n')}` : '',
+      // The default of extensionSiteAccess.ts
+      asksForAllSites(manifest) ? 'It asks for every site: it will read and change a site only when you click it there, until you allow more in its menu or on browser://extensions.' : '',
+    ].filter(Boolean).join('\n\n') || undefined,
     icon: details.icon.isEmpty() ? undefined : details.icon,
   };
   const { response } = details.browserWindow
@@ -152,6 +157,9 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
       });
     });
   });
+
+  // Before anything loads: every load gets the manifest its site access gives it (extensionSiteAccess.ts)
+  prepareOnLoad(ses.extensions, extensionsDir());
 
   try {
     await installChromeWebStore({

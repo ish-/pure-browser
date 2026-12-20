@@ -16,7 +16,7 @@
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
  * Main pushes { url, title, favicon, file, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
- * extensionKeys, framed, stripHeight, fullScreen }
+ * extensionKeys, hiddenExtensions, framed, stripHeight, fullScreen }
  * with update(); color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -464,6 +464,11 @@ const HTML = `<!DOCTYPE html>
     showAgent(info.agent);
     showExtensionNotice(info.extensionNotice);
     extensionKeys = info.extensionKeys || {};
+    const nextHidden = info.hiddenExtensions || [];
+    if (nextHidden.join() !== hiddenExtensions.join()) {
+      hiddenExtensions = nextHidden;
+      renderActions(libraryState);
+    }
     showExtensionTips();
     applyColor(info.color);
     document.documentElement.classList.toggle('framed', !!info.framed);
@@ -505,6 +510,10 @@ const HTML = `<!DOCTYPE html>
 
   /* ── Extension actions, as in the Extensions overlay ── */
   let actionState = { actions: [] };
+  /** As the library sent it, before hiding and sorting. */
+  let libraryState = { actions: [] };
+  /** Ids of the extensions hidden from the strip (extensionVisibility.ts); from update(). */
+  let hiddenExtensions = [];
   /** Each extension's hotkeys (extensionKeys in extensionCommands.ts), those of a click first; from update(). */
   let extensionKeys = {};
 
@@ -530,17 +539,13 @@ const HTML = `<!DOCTYPE html>
     actionState.actions.forEach((action, i) => { if (icons[i]) icons[i].title = extensionTip(action); });
   }
 
-  function activate(action, eventType, el) {
-    window.browserAction?.activate(PARTITION, {
-      eventType,
-      extensionId: action.id,
-      tabId: actionState.activeTabId ?? -1,
-      anchorRect: rectOf(el),
-    });
-  }
-
   function renderActions(state) {
-    actionState = state;
+    libraryState = state;
+    // Without the hidden ones, and by id, not in the library's order: that is the order of loading,
+    // and an extension loaded again (site access, extensionMenu.ts) would move to the end
+    const shown = state.actions.filter((a) => !hiddenExtensions.includes(a.id));
+    actionState = { ...state, actions: shown.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
+    state = actionState;
     $('extension-icons').replaceChildren(...state.actions.map((action) => {
       const el = document.createElement('button');
       el.className = 'btn ext';
@@ -564,11 +569,12 @@ const HTML = `<!DOCTYPE html>
         const popup = tabValue(action, 'popup');
         // Our own popup window, anchored below the icon; without a popup the click goes to chrome.action.onClicked.
         if (popup) window.browserAPI?.titleBarExtensionPopup(action.id, popup, rectOf(el));
-        else activate(action, 'click', el);
+        else window.browserAPI?.extensionsClick(action.id);
       };
+      // Our menu, not the library's: site access, Options, Manage Extension (extensionMenu.ts)
       el.oncontextmenu = (e) => {
         e.preventDefault();
-        activate(action, 'contextmenu', el);
+        window.browserAPI?.extensionMenu(action.id, rectOf(el));
       };
       return el;
     }));

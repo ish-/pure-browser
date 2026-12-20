@@ -37,10 +37,13 @@ switched to MIT (commit `62d7a6a` in samuelmaddock/electron-browser-shell).
 | `src/main/installedExtensions.ts` | Backend of `browser://extensions`: details of every installed extension, on/off, uninstall (also used by the overlay), options page, show in folder. Sends `extensions:changed` to internal pages on every load/unload. |
 | `src/main/extensionUpdates.ts` | Updates: asks the Web Store's update server, offers newer versions on the page, installs one when asked or by the extension's Auto-update option. State in `userData/extension-updates.json`, packages in `userData/Extension Updates/`. See Updates below. |
 | `src/main/crx.ts` | CRX3 verification as Chrome does it (developer and Web Store signatures) and a zip reader that refuses paths outside the target folder. |
+| `src/main/extensionSiteAccess.ts` | Site access ("This Can Read and Change Site Data"): the saved choice (`userData/extension-site-access.json`), the default (a click for extensions that ask for every site), grants of a click until quit, site rules typed on the page, and the narrowed `manifest.json` each load gets (`prepareOnLoad`, `prepareManifest`). See Site access below. |
+| `src/main/extensionMenu.ts` | An extension's right-click menu (title bar icon, overlay row), which replaces the library's; changing site access from the menu or the page (reload of the extension, from the menu also of the page in front); the grant of a click on a restricted extension. |
+| `src/main/extensionVisibility.ts` | Extensions hidden from the title bar strip (`userData/extension-title-bar.json`): Hide from Title Bar in the menu, In title bar on the page. |
 | `src/main/extensionPopup.ts` | Action popups as small windows with the browser's title bar strip (see Popups below). |
 | `src/main/popupTitleBarPage.ts` | The popups' strip: the extension's icon and name in the `titleBarColor` colours. |
 | `src/main/TabManager.ts` | `initTabView` calls `trackTab` for every tab view (internal pages too, so there is always an active tab). `switchToTab` calls `markActiveTab`. `closeTab(id)` clears state before closing the view. `openTabForExtension`, `switchToTabByWebContentsId`, `closeTabByWebContentsId` serve `chrome.tabs.create/update/remove`. UI mode `'extensions'`. |
-| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `open-options`, `show-in-folder`, `updates`, `check-updates`, `install-update`, `set-auto-update`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
+| `src/main/main.ts` | Awaits `setupExtensions` before any window is created, so content scripts reach restored tabs. `createWindowWithUrls` serves `chrome.windows.create`. IPC `extensions:list`, `extensions:remove`, `extensions:open-popup`, `extensions:click`, `extensions:menu`, `show-extensions`, and for the page `extensions:installed`, `set-enabled`, `uninstall`, `open-options`, `show-in-folder`, `updates`, `check-updates`, `install-update`, `set-auto-update`, `set-site-access`, `add-site`, `remove-site`, `set-hidden`. Menu item **Extensions** on `Cmd+Shift+E`. **Close Tab** (`Cmd/Ctrl+W`) closes a tab in a browser window and closes any other window (popups) outright. |
 | `src/main/contextMenu.ts` | Appends `chrome.contextMenus` items to the tab context menu. |
 | `src/preload/preload-ui.ts` | Calls `injectBrowserAction()`, which exposes `window.browserAction` (action state, badges, `activate`). Bridge methods `showExtensions`, `extensionsList`, `extensionsOpenPopup`, `extensionsRemove`; for the page `extensionsInstalled`, `extensionsSetEnabled`, `extensionsUninstall`, `extensionsUpdate`, `extensionsOpenOptions`, `extensionsShowInFolder`, `onExtensionsChanged`. |
 | `src/preload/preload-extension-compat.ts` | Session preload for service workers and `chrome-extension://` pages: aliases `browser` to the patched `chrome`, forwards `runtime.lastError`, and makes `runtime.onInstalled` an event of the library's router (see §4). |
@@ -155,11 +158,71 @@ the update asks for do.
   dot when Google flagged something; its tooltip counts both. It opens `browser://extensions`,
   which lists those extensions first.
 
+### Site access and the extension's menu (`extensionSiteAccess.ts`, `extensionMenu.ts`, `extensionVisibility.ts`)
+
+A right click on an extension's icon in the title bar strip or on its row in the overlay shows its
+menu: its name (its homepage, else its Web Store page), its `chrome.contextMenus` items for the
+action, **This Can Read and Change Site Data** ▸ **When You Click the Extension** / **On
+&lt;site&gt;** / **On All Sites** / **Learn more about site access** (Chrome's help), **Hide from
+Title Bar** (**Show in Title Bar** for a hidden one), **Options**, **Manage Extension**. It replaces
+the library's menu (`BrowserActionAPI.activateContextMenu`): the strip sends `extensions:menu`
+instead of `browserAction.activate('contextmenu')`. Everything it sets is also set on
+`browser://extensions` (see The page).
+
+- **Sites** are rules: `example.com` covers the host and its `www.`, `*.example.com` the host and
+  every subdomain. On the page a site is typed as such a rule or as a URL or match pattern of one
+  (scheme, port and path dropped; IDN to punycode; `parseSiteRule`). Not regular expressions:
+  Chromium restricts an extension only through match patterns, which a regex cannot become; the
+  page says so when one is typed.
+- **The default**, with no choice made: an extension that asks for every site (a pattern of any
+  host: `<all_urls>`, `*://*/*`, `https://*/*`…) reads a site only when clicked there; one that asks
+  for some sites has them. The install prompt says so. A choice is saved in
+  `userData/extension-site-access.json`, `{ id: { all?, sites } }`; `all: true` keeps On All Sites
+  against the default.
+- **The menu's choices** follow Chrome's `ExtensionContextMenuModel`: On All Sites lifts the
+  restriction; On &lt;site&gt; adds the active tab's site (host without `www.`); When You Click
+  takes away every rule and click grant that covers the page and restricts the extension. Sites
+  allowed elsewhere stay. The checkmark: All Sites if unrestricted, the site if a rule covers it,
+  else When You Click. On &lt;site&gt; is greyed out where the extension asks for no access (another
+  site, `browser://`, `file:`). An extension that asks for no site shows **This Can't Read or Change
+  Site Data**, greyed out.
+- **How.** Electron 45 cannot withhold host permissions from a loaded extension (no API in
+  `session.extensions`, no `activeTab` grant on a click; `Preferences` holds no `active_permissions`).
+  So a restricted extension loads with a narrowed `manifest.json`: `host_permissions`, MV2 host
+  `permissions` and `content_scripts[].matches` cut down to the allowed sites (the hosts both the
+  pattern and the rule match, the pattern's own scheme, port and path kept), a content script left
+  with no match dropped, patterns of other schemes (`file:`) kept. The published manifest waits
+  beside it as `manifest.sygn-original.json` (no `_` prefix: Chromium reserves those) and goes back
+  when the extension has all sites again. `prepareOnLoad` wraps `session.extensions.loadExtension`
+  (the library uses that same object) so that `prepareManifest` runs before every load: the Web
+  Store's loader at startup, an install (which has no hook between unpacking and loading), turning
+  it on, an update. Chromium then enforces it: content scripts do not run, `scripting.executeScript`
+  fails with "Cannot access contents of the page".
+- **A change** reloads the extension (`reloadExtension` in `installedExtensions.ts`: unload, load,
+  start the MV3 worker). From the menu, also the active tab when the extension had or now has access
+  to it, so its content scripts arrive or go, and a notice says what it may read now. If the
+  extension fails to load, the old choice is put back and loaded (`changeSiteAccess`). An extension
+  that is off only gets the new choice saved; it applies when it is turned on.
+- **A click** on a restricted extension (its icon, the overlay's Enter, its `_execute_action` keys)
+  on a page it asks for but may not read gives it that site until quit (`ensureClickAccess`), as
+  Chrome gives it the tab: reload of the extension and the page, a notice, then the popup opens or
+  `action.onClicked` goes out once the new worker listens (`whenListening`, at most 3 s). Clicks
+  without a popup therefore go through main (`extensions:click`), not straight to the library. These
+  grants are not saved; the next start loads the manifest without them.
+- **Costs** of a reload, as with turning an extension off and on or updating it:
+  `chrome.storage.session` is emptied (a password manager would lock its vault: inferred, not
+  tried), its content scripts in every open page lose their extension until the page loads again,
+  its pages in tabs unload. The strip orders icons by id, since a reloaded extension goes last in
+  the library's list.
+- **Hidden** extensions (`userData/extension-title-bar.json`, `{ hidden: [ids] }`) have no icon in
+  the strip (main pushes `hiddenExtensions` with the strip's `update()`); the overlay still lists
+  them, and their menu there or the page shows them again.
+
 ### The overlay (`Cmd+Shift+E`)
 
 Type to filter, `↑/↓` to select, `Enter` to activate (opens the popup or fires
-`chrome.action.onClicked`), `⌘⌫` (Shift+Delete outside macOS) twice to uninstall, `Esc` to
-close. The last two rows open `browser://extensions` and the Chrome Web Store in a tab. Extensions without an action are listed
+`chrome.action.onClicked`), right click for the extension's menu (see Site access),
+`⌘⌫` (Shift+Delete outside macOS) twice to uninstall, `Esc` to close. The last two rows open `browser://extensions` and the Chrome Web Store in a tab. Extensions without an action are listed
 but inert; extensions that are off are not listed.
 
 ### The page (`browser://extensions`)
@@ -175,6 +238,20 @@ with what was done about them. Extensions with an update or a verdict come first
 Each card has an **Auto-update after N days** checkbox. The header has a search box, **Check for
 updates** (extensions that are on; installs nothing but what Auto-update allows) and a link to the
 Web Store. The list follows installs, removals and updates live.
+
+What the extension's menu sets is set here too, for extensions on or off:
+
+- Under the description, one line on where it reads and changes pages now ("when you click it",
+  "127.0.0.1; elsewhere when you click it", "all sites", with the sites a click gave it until quit).
+- **In title bar** (extensions with an action), beside Auto-update: Hide from Title Bar unchecked.
+- In **Details** (`src/renderer/components/SiteAccess`): **Site access** with Chrome's three choices
+  (When you click it / On specific sites / On all sites; noted when it is the default), **Asks for**
+  (its host and content script patterns as published, "All sites" for any host), **Allowed sites**
+  (each with ×, and a field that adds one: a site of any kind for an extension that asks for every
+  site, else one it asks for, refused with a message otherwise), **Until quit** (click grants, with
+  ×), **Optional sites** (`optional_host_permissions`, which Electron never grants). Picking On
+  specific sites shows the field; the first site added makes it so. When you click it drops the
+  allowed sites and the click grants, as Chrome's details page does.
 
 ---
 
@@ -233,6 +310,8 @@ Tested 2026-12-16 and 2026-12-17 on Electron 45.8.0, macOS, built app, isolated 
 | Other workers with the replaced event (uBOL, Dark Reader, Raindrop, Bitwarden) | ✅ all running, no new errors; `browser.runtime.onInstalled === chrome.runtime.onInstalled` |
 | Web Scrobbler 3.24.0 on a YouTube video (2026-12-20, no Last.fm account) | ✅ its `<all_urls>` content script ran, the YouTube connector loaded (`import()` of a web-accessible file), track and album found through Last.fm from the worker |
 | `chrome.permissions` with Web Scrobbler (only `optional_host_permissions`: `http://*/`, `https://*/`) | ❌ `contains` → `false`, so its options page says it was not granted access to all sites; the page's "Click here" (`request`) → `true` at once, no prompt, and the notice goes until restart. Chromium got nothing: `scripting.executeScript` into a tab still fails with "Cannot access contents of the page" |
+| Site access with a probe MV3 extension (2026-12-20; `<all_urls>` host and content script, a second script on `*://localhost/*`; pages on `127.0.0.1:8765` and `localhost:8765`) | ✅ menu as listed above, checkmark on On All Sites. When You Click: manifest `host_permissions: []`, no content scripts, the page in front reloaded without them, `executeScript` refused on both sites. On 127.0.0.1: `*://127.0.0.1/*` (matches port 8765), its script ran there only, `executeScript` allowed there only. A click (no popup) on localhost: extension and page reloaded, `action.onClicked` with the localhost URL 110 ms after the click, both scripts on the page, nothing saved; after a restart the manifest had 127.0.0.1 only. On All Sites: the published manifest back, the kept copy gone. The same through the popup path (`titlebar:extension-popup`), the strip's right click (menu below the icon), the overlay row's right click (at the pointer) |
+| Default, hiding and the page, with three probes (2026-12-20; `<all_urls>`, `*://*/*`, `*://localhost/*` only; fresh profile) | ✅ at the first start the two any-host probes loaded with `host_permissions: []` and no content scripts, the localhost one untouched. A probe loaded at run time with `loadExtension` (as an install does) came up narrowed too. Hide from Title Bar: `extension-title-bar.json` written, the icon gone from the strip; **In title bar** on the page brought it back. On the page: a regex (`.*\.google\.com`) refused with the match-pattern message; `https://127.0.0.1:8765/foo` added as `127.0.0.1`; the localhost-only probe refused `example.com` ("does not ask for") and took `http://localhost:8765/x` as `localhost` after On specific sites; `*.Example.COM` became `*://*.example.com/*`, `bücher.de` `*://xn--bcher-kva.de/*` and its `www.`; × on a click grant dropped it from the manifest; On all sites put the published manifest back, and it stayed so after a restart (`all: true`) |
 
 Not tested: Bitwarden with an unlocked vault (its inline menu was seen only locked, where the password
 field shows none: the background asks the page to add the menu and the page's own script does not
@@ -349,6 +428,13 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
   without a prompt, until the extension is loaded again (a restart, off/on, an update); `remove` does
   nothing. None of it reaches Chromium, which grants no optional host: `scripting.executeScript`
   stays refused. Extensions that read `contains` show a "not granted" notice (Web Scrobbler).
+- Site access (see above) costs a reload of the extension, and `chrome.runtime.getManifest()`
+  returns the narrowed manifest, where Chrome returns the published one. Since the default makes
+  every extension that asks for all sites wait for a click, ad blockers' cosmetic filters, Dark
+  Reader's themes and password managers' inline autofill stop until allowed (expected from the
+  narrowed manifest, not tried with those extensions). Not tried either: an extension's
+  `_execute_action` keys, an update or off/on while restricted, a real Web Store install, the
+  put-back after a failed load.
 - Unknown-permission warnings at load (e.g. `fontSettings`, `contextMenus` for Dark Reader) are
   harmless.
 - In dev mode internal pages are `http://localhost:5173`, so `<all_urls>` content scripts also run

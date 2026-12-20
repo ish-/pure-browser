@@ -224,7 +224,7 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const stripHeight = pinnedStripHeight(win);
   const fullScreen = win.isFullScreen();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hidden: hiddenButtons, tips, framed, stripHeight, fullScreen })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hiddenExtensions, hidden: hiddenButtons, tips, framed, stripHeight, fullScreen })})`)
     .catch(() => {});
 }
 
@@ -261,5 +261,15 @@ let extensionKeys: Record<string, string[]> = {};
 export function setExtensionKeys(keys: Record<string, string[]>) {
   if (JSON.stringify(keys) === JSON.stringify(extensionKeys)) return;
   extensionKeys = keys;
+  for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+}
+
+/** App-wide: extensions whose icon the strip leaves out (extensionVisibility.ts). */
+let hiddenExtensions: string[] = [];
+
+/** An extension was hidden from the title bar or shown again: every strip follows. */
+export function setHiddenExtensions(ids: string[]) {
+  if (JSON.stringify(ids) === JSON.stringify(hiddenExtensions)) return;
+  hiddenExtensions = ids;
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }

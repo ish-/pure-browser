@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-j
 import { createStore, reconcile } from 'solid-js/store';
 import { Check, ChevronDown, Copy, Puzzle, RefreshCw, Search, Store, X } from 'lucide-solid';
 import type { ExtensionDetails, ExtensionUpdatesState } from '../../../preload/preload-ui';
+import { SiteAccess, siteAccessSummary } from '@/renderer/components/SiteAccess/SiteAccess';
 import './ExtensionsPage.css';
 
 /*
@@ -14,13 +15,6 @@ import './ExtensionsPage.css';
 
 const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/';
 const isMac = navigator.platform.startsWith('Mac');
-
-/** Patterns that mean "every site". */
-const ALL_SITES = new Set(['<all_urls>', '*://*/*', 'http://*/*', 'https://*/*']);
-
-function siteList(sites: string[]): string[] {
-  return sites.some((s) => ALL_SITES.has(s)) ? ['All sites'] : sites;
-}
 
 function errorText(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
@@ -333,6 +327,9 @@ function ExtensionCard(props: {
               {e().description}
             </div>
           </Show>
+          <Show when={siteAccessSummary(e().siteAccess)}>
+            {(text) => <div class="ExtensionsPage__access">{text()}</div>}
+          </Show>
           <Show when={flagText(props.updates?.flags)}>
             {(text) => <div class="ExtensionsPage__flag">{text()}</div>}
           </Show>
@@ -420,17 +417,30 @@ function ExtensionCard(props: {
         >
           {confirmRemove() ? 'Click again to remove' : 'Remove'}
         </button>
-        <label
-          class="ExtensionsPage__auto"
-          title={`Install a new version by itself once the Web Store has offered it for ${plural(props.waitDays, 'day')} with no newer one (set in Settings → Privacy & Security), unless it asks for more permissions or sites. Off: updates are only offered here.`}
-        >
-          <input
-            type="checkbox"
-            checked={props.updates?.autoUpdate ?? false}
-            onChange={(ev) => void setAutoUpdate(ev.currentTarget.checked)}
-          />
-          {autoLabel()}
-        </label>
+        <div class="ExtensionsPage__options">
+          {/* As Hide from Title Bar / Show in Title Bar in its menu (src/main/extensionVisibility.ts) */}
+          <Show when={e().hasAction}>
+            <label class="ExtensionsPage__auto" title="Its icon in the title bar. Hidden, it is still in the Extensions list and its menu">
+              <input
+                type="checkbox"
+                checked={!e().hidden}
+                onChange={(ev) => void run(() => window.browserAPI.extensionsSetHidden(e().id, !ev.currentTarget.checked))}
+              />
+              In title bar
+            </label>
+          </Show>
+          <label
+            class="ExtensionsPage__auto"
+            title={`Install a new version by itself once the Web Store has offered it for ${plural(props.waitDays, 'day')} with no newer one (set in Settings → Privacy & Security), unless it asks for more permissions or sites. Off: updates are only offered here.`}
+          >
+            <input
+              type="checkbox"
+              checked={props.updates?.autoUpdate ?? false}
+              onChange={(ev) => void setAutoUpdate(ev.currentTarget.checked)}
+            />
+            {autoLabel()}
+          </label>
+        </div>
       </div>
 
       <Show when={expanded()}>
@@ -450,14 +460,20 @@ function ExtensionCard(props: {
             {e().version} · Manifest V{e().manifestVersion}
           </dd>
 
-          <dt>Site access</dt>
-          <dd>
-            <Show when={e().sites.length > 0} fallback={<span class="ExtensionsPage__none">None</span>}>
-              <div class="ExtensionsPage__chips">
-                <For each={siteList(e().sites)}>{(site) => <span class="ExtensionsPage__chip">{site}</span>}</For>
-              </div>
-            </Show>
-          </dd>
+          {/* As "This Can Read and Change Site Data" in its menu (src/main/extensionMenu.ts) */}
+          <Show
+            when={e().siteAccess}
+            fallback={
+              <>
+                <dt>Site access</dt>
+                <dd>
+                  <span class="ExtensionsPage__none">None</span>
+                </dd>
+              </>
+            }
+          >
+            {(access) => <SiteAccess ext={e()} access={access()} onList={props.onList} />}
+          </Show>
 
           <dt>Permissions</dt>
           <dd>

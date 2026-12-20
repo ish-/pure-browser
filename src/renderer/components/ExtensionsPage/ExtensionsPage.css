@@ -265,3 +265,13 @@
 .ExtensionsPage__auto {
   @apply ml-auto flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer select-none whitespace-nowrap;
 }
+
+/* Where it may read and change pages (SiteAccess.tsx has the details) */
+.ExtensionsPage__access {
+  @apply mt-0.5 text-xs text-gray-500 truncate;
+}
+
+/* The checkboxes at the right of the actions: In title bar, Auto-update */
+.ExtensionsPage__options {
+  @apply ml-auto flex items-center gap-4;
+}

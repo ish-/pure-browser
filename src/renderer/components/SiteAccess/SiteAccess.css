@@ -1,0 +1,58 @@
+/* Rows of the Details list of a card on browser://extensions (ExtensionsPage.css styles the list). */
+
+.SiteAccess__modes {
+  @apply flex flex-wrap items-center gap-x-4 gap-y-1;
+}
+
+.SiteAccess__modes.--busy {
+  @apply opacity-60;
+}
+
+.SiteAccess__mode {
+  @apply flex items-center gap-1.5 cursor-pointer select-none;
+}
+
+.SiteAccess__note {
+  @apply text-gray-400;
+}
+
+.SiteAccess__error {
+  @apply text-red-600;
+}
+
+.SiteAccess__chips {
+  @apply flex flex-wrap items-center gap-1;
+}
+
+.SiteAccess__chip {
+  @apply inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-gray-200/70 text-gray-600 font-mono text-[11px] break-all;
+}
+
+.SiteAccess__chip.--removable {
+  @apply pr-0.5;
+}
+
+.SiteAccess__chip.--muted {
+  @apply bg-gray-100 text-gray-400;
+}
+
+.SiteAccess__remove {
+  @apply p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-300/70 cursor-pointer;
+}
+
+.SiteAccess__add {
+  @apply flex items-center gap-1.5;
+}
+
+.SiteAccess__input {
+  @apply w-56 px-2 py-1 rounded-md border border-gray-300 bg-white font-mono text-[11px] text-gray-700 outline-none
+         focus:border-blue-500;
+}
+
+.SiteAccess__btn {
+  @apply px-3 py-1 text-xs font-medium rounded-md text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer;
+}
+
+.SiteAccess__btn:disabled {
+  @apply opacity-50 cursor-default;
+}

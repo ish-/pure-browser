@@ -172,11 +172,20 @@ contextBridge.exposeInMainWorld('browserAPI', {
   extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) =>
     ipcRenderer.send('extensions:open-popup', extensionId, popupPath, anchorRect, alignment),
   extensionsRemove: (id: string): Promise<ExtensionInfo[]> => ipcRenderer.invoke('extensions:remove', id),
+  extensionsClick: (extensionId: string) => ipcRenderer.send('extensions:click', extensionId),
+  extensionMenu: (extensionId: string, anchorRect?: BrowserActionActivateDetails['anchorRect']) =>
+    ipcRenderer.send('extensions:menu', extensionId, anchorRect),
   // browser://extensions, see src/main/installedExtensions.ts
   extensionsInstalled: (): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:installed'),
   extensionsSetEnabled: (id: string, enabled: boolean): Promise<ExtensionDetails[]> =>
     ipcRenderer.invoke('extensions:set-enabled', id, enabled),
   extensionsUninstall: (id: string): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:uninstall', id),
+  extensionsSetSiteAccess: (id: string, mode: 'click' | 'all'): Promise<ExtensionDetails[]> =>
+    ipcRenderer.invoke('extensions:set-site-access', id, mode),
+  extensionsAddSite: (id: string, site: string): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:add-site', id, site),
+  extensionsRemoveSite: (id: string, rule: string, untilQuit: boolean): Promise<ExtensionDetails[]> =>
+    ipcRenderer.invoke('extensions:remove-site', id, rule, untilQuit),
+  extensionsSetHidden: (id: string, hidden: boolean): Promise<ExtensionDetails[]> => ipcRenderer.invoke('extensions:set-hidden', id, hidden),
   // Updates, see src/main/extensionUpdates.ts
   extensionsUpdates: (): Promise<ExtensionUpdatesState> => ipcRenderer.invoke('extensions:updates'),
   extensionsCheckUpdates: (): Promise<ExtensionUpdatesState> => ipcRenderer.invoke('extensions:check-updates'),
@@ -353,6 +362,16 @@ declare global {
       extensionsList: () => Promise<ExtensionInfo[]>;
       extensionsOpenPopup: (extensionId: string, popupPath: string, anchorRect?: BrowserActionActivateDetails['anchorRect'], alignment?: string) => void;
       extensionsRemove: (id: string) => Promise<ExtensionInfo[]>;
+      /**
+       * A click on an extension without a popup: action.onClicked. A restricted extension first
+       * gets the page's site until quit (src/main/extensionMenu.ts).
+       */
+      extensionsClick: (extensionId: string) => void;
+      /**
+       * The extension's menu (its items, site access, Options…): below `anchorRect` when the title
+       * bar strip asks (strip coordinates), else at the pointer.
+       */
+      extensionMenu: (extensionId: string, anchorRect?: BrowserActionActivateDetails['anchorRect']) => void;
       // browser://extensions
       /** Every installed extension, on or off, by name. */
       extensionsInstalled: () => Promise<ExtensionDetails[]>;
@@ -360,6 +379,17 @@ declare global {
       extensionsSetEnabled: (id: string, enabled: boolean) => Promise<ExtensionDetails[]>;
       /** Remove an extension, on or off, with its files. */
       extensionsUninstall: (id: string) => Promise<ExtensionDetails[]>;
+      /**
+       * Site access as in the extension's menu (src/main/extensionSiteAccess.ts): when you click it
+       * (no allowed sites) or on all sites. Restarts the extension if it is on.
+       */
+      extensionsSetSiteAccess: (id: string, mode: 'click' | 'all') => Promise<ExtensionDetails[]>;
+      /** Allow a site: example.com, *.example.com or a URL; rejects with what is wrong with it. */
+      extensionsAddSite: (id: string, site: string) => Promise<ExtensionDetails[]>;
+      /** Take away an allowed site, or (`untilQuit`) one a click gave it. */
+      extensionsRemoveSite: (id: string, rule: string, untilQuit: boolean) => Promise<ExtensionDetails[]>;
+      /** Leave its icon out of the title bar strip, or show it again. */
+      extensionsSetHidden: (id: string, hidden: boolean) => Promise<ExtensionDetails[]>;
       /** Offered updates, Auto-update options and Google's flags, from the last check. */
       extensionsUpdates: () => Promise<ExtensionUpdatesState>;
       /** Ask the Web Store now; installs nothing but what Auto-update allows. Skips extensions that are off. */

@@ -8,8 +8,13 @@ import { setupExtensions, listExtensions, removeExtension, openPopupWindow, exte
 import { setupExtensionCommands, extensionCommandsMenu, extensionKeys } from './extensionCommands';
 import { setupExtensionInstallEvents } from './extensionInstallEvents';
 import {
+  setupExtensionMenu, showExtensionMenu, ensureClickAccess, sendActionClick, clickExtensionAction, setSiteAccessModeFromPage,
+  addSiteFromPage, removeSiteFromPage,
+} from './extensionMenu';
+import { watchExtensionVisibility, hiddenExtensions, setExtensionHidden } from './extensionVisibility';
+import {
   watchInstalledExtensions, listInstalledExtensions, setExtensionEnabled, uninstallInstalledExtension,
-  extensionOptionsUrl, showExtensionInFolder, isExtensionId,
+  extensionOptionsUrl, showExtensionInFolder, isExtensionId, notifyExtensionsChanged,
 } from './installedExtensions';
 import {
   setupExtensionUpdates, extensionUpdatesState, checkExtensionUpdates, installExtensionUpdate, setExtensionAutoUpdate,
@@ -20,7 +25,7 @@ import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem } from './commands';
 import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
-import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, refreshTitleBars, setPageColorTone } from './windowControls';
+import { setWindowControls, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, Decision } from './sitePermissions';
 import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
@@ -654,10 +659,13 @@ ipcMain.on('titlebar:action', (event, action: TitleBarAction) => {
 });
 
 // An extension icon in the title bar strip: its popup, below the icon.
-ipcMain.on('titlebar:extension-popup', (event, extensionId: string, popupPath: string, anchorRect: Partial<Electron.Rectangle>) => {
+ipcMain.on('titlebar:extension-popup', async (event, extensionId: string, popupPath: string, anchorRect: Partial<Electron.Rectangle>) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || event.sender !== titleBarContents(win)) return;
   windowManagers.get(win.id)?.hideUi();
+  // Restricted to some sites: the page's site until quit, as a click gives it in Chrome (extensionMenu.ts)
+  await ensureClickAccess(win, String(extensionId));
+  if (win.isDestroyed()) return;
   // The rect is in strip coordinates; openPopupWindow takes overlay ones, which start below the strip.
   const anchor = {
     x: Number(anchorRect?.x) || 0,
@@ -915,14 +923,33 @@ ipcMain.on('show-extensions', (event) => {
 
 ipcMain.handle('extensions:list', () => listExtensions());
 
-ipcMain.on('extensions:open-popup', (event, extensionId: string, popupPath: string, anchorRect?: Electron.Rectangle, alignment?: string) => {
+ipcMain.on('extensions:open-popup', async (event, extensionId: string, popupPath: string, anchorRect?: Electron.Rectangle, alignment?: string) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win) return;
   // Hide the overlay first: showing the popup then gives it focus.
   windowManagers.get(win.id)?.hideUi();
+  await ensureClickAccess(win, String(extensionId));
+  if (win.isDestroyed()) return;
   if (!openPopupWindow(win, extensionId, popupPath, anchorRect, alignment)) {
     console.error(`[Extensions] refused popup ${popupPath} for ${extensionId}`);
   }
+});
+
+// A click on an extension without a popup (overlay, title bar strip): action.onClicked
+ipcMain.on('extensions:click', (event, extensionId: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win && windowManagers.has(win.id) && isExtensionId(extensionId)) void clickExtensionAction(win, extensionId);
+});
+
+// An extension's menu (extensionMenu.ts): below its icon in the title bar strip, or at the pointer
+ipcMain.on('extensions:menu', (event, extensionId: unknown, anchorRect?: Partial<Electron.Rectangle>) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !windowManagers.has(win.id) || !isExtensionId(extensionId)) return;
+  // The strip's coordinates are the window's: it lies at the top of the content area
+  const anchor = anchorRect && event.sender === titleBarContents(win)
+    ? { x: Number(anchorRect.x) || 0, y: (Number(anchorRect.y) || 0) + (Number(anchorRect.height) || 0) }
+    : undefined;
+  showExtensionMenu(win, extensionId, anchor);
 });
 
 ipcMain.handle('extensions:remove', async (_event, id: string) => {
@@ -940,6 +967,28 @@ ipcMain.handle('extensions:set-enabled', async (_event, id: unknown, enabled: un
     await setExtensionEnabled(id, enabled === true);
     extensionSwitchedByUser(id);
   }
+  return listInstalledExtensions();
+});
+
+// Site access, as in the extension's menu (extensionMenu.ts, extensionSiteAccess.ts). Errors reach the page.
+ipcMain.handle('extensions:set-site-access', async (_event, id: unknown, mode: unknown) => {
+  if (isExtensionId(id) && (mode === 'click' || mode === 'all')) await setSiteAccessModeFromPage(id, mode);
+  return listInstalledExtensions();
+});
+
+ipcMain.handle('extensions:add-site', async (_event, id: unknown, input: unknown) => {
+  if (isExtensionId(id)) await addSiteFromPage(id, String(input ?? ''));
+  return listInstalledExtensions();
+});
+
+ipcMain.handle('extensions:remove-site', async (_event, id: unknown, rule: unknown, untilQuit: unknown) => {
+  if (isExtensionId(id) && typeof rule === 'string') await removeSiteFromPage(id, rule, untilQuit === true);
+  return listInstalledExtensions();
+});
+
+// Its icon in the title bar strip, or not (extensionVisibility.ts)
+ipcMain.handle('extensions:set-hidden', (_event, id: unknown, hidden: unknown) => {
+  if (isExtensionId(id)) setExtensionHidden(id, hidden === true);
   return listInstalledExtensions();
 });
 
@@ -1234,11 +1283,24 @@ app.whenReady().then(async () => {
     watchInstalledExtensions(() => {
       for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
     });
+    // Icons hidden from the title bar strip, from an extension's menu or browser://extensions
+    setHiddenExtensions(hiddenExtensions());
+    watchExtensionVisibility(() => {
+      setHiddenExtensions(hiddenExtensions());
+      notifyExtensionsChanged();
+    });
+    // An extension's right-click menu, its site access and the grant of a click (extensionMenu.ts)
+    setupExtensionMenu({
+      getManager: (win) => windowManagers.get(win.id),
+      library: extensionsLibrary,
+    });
     // Rebuilds the menu now and whenever extensions load or unload
     setupExtensionCommands({
       getManager: (win) => windowManagers.get(win.id),
       library: extensionsLibrary,
       onChange: setupMenu,
+      ensureClickAccess,
+      sendActionClick,
     });
     // chrome.runtime.onInstalled, which Electron never fires
     setupExtensionInstallEvents(extensionsLibrary);
