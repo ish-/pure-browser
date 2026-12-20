@@ -294,6 +294,26 @@ export class TabManager {
       handBackFocus: () => {
         if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
       },
+      tabs: () => this.openOrder.flatMap((id) => {
+        const t = this.tabs.get(id);
+        return t ? [{ id, url: t.url, title: t.title }] : [];
+      }),
+      showTab: (id) => {
+        if (this.mainWindow.isDestroyed() || !this.tabs.has(id)) return;
+        if (!this.mainWindow.isFocused()) this.mainWindow.focus();
+        this.switchToTab(id);
+      },
+      lastVisit: (url) => this.historyManager.lastVisit(url),
+      openInBackground: (url) => {
+        this.openTabInBackground(url, this.frontTabId() ?? undefined);
+        this.toastOpenedInBackground(url);
+      },
+      copy: (text, notice) => {
+        clipboard.writeText(text).then(
+          () => this.showToast(notice, text),
+          (err) => console.error('[linkHint] copy failed:', err),
+        );
+      },
     });
   }
 

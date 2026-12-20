@@ -25,6 +25,7 @@ export class HistoryManager {
   private stmtSearch!: Database.Statement;
   private stmtClear!: Database.Statement;
   private stmtTrim!: Database.Statement;
+  private stmtLastVisit!: Database.Statement;
 
   constructor() {
     this.db = new Database(DB_PATH);
@@ -82,6 +83,10 @@ export class HistoryManager {
       WHERE title LIKE @q OR url LIKE @q
       ORDER BY visit_time DESC
       LIMIT @limit
+    `);
+
+    this.stmtLastVisit = this.db.prepare(`
+      SELECT visit_time AS time, visit_count AS count FROM visits WHERE url = ?
     `);
 
     this.stmtClear = this.db.prepare(`DELETE FROM visits`);
@@ -154,6 +159,11 @@ export class HistoryManager {
   public search(query: string, limit: number = 100): HistoryEntry[] {
     if (!query) return this.stmtGetAll.all() as HistoryEntry[];
     return this.stmtSearch.all({ q: `%${query}%`, limit }) as HistoryEntry[];
+  }
+
+  /** The last visit to exactly `url` and how many there were, if it is in the history (linkHint.ts). */
+  public lastVisit(url: string): { time: number; count: number } | undefined {
+    return this.stmtLastVisit.get(url) as { time: number; count: number } | undefined;
   }
 
   /** Delete specific entries by ID. */

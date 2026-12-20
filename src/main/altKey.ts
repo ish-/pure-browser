@@ -11,6 +11,8 @@ import { app, WebContents, webContents } from 'electron';
  */
 
 let down = false;
+/** Shift, Control or ⌘/Meta is down with it. */
+let others = false;
 let started = false;
 const watched = new WeakSet<WebContents>();
 const listeners = new Set<(down: boolean) => void>();
@@ -25,7 +27,10 @@ function watch(wc: WebContents) {
   if (watched.has(wc)) return;
   watched.add(wc);
   wc.on('before-input-event', (_event, input) => {
-    set(input.key === 'Alt' ? input.type === 'keyDown' : input.alt);
+    const pressed = input.type === 'keyDown';
+    const held = (key: string, flag: boolean) => (input.key === key ? pressed : flag);
+    others = held('Shift', input.shift) || held('Control', input.control) || held('Meta', input.meta);
+    set(held('Alt', input.alt));
   });
 }
 
@@ -34,13 +39,22 @@ function start() {
   started = true;
   for (const wc of webContents.getAllWebContents()) watch(wc);
   app.on('web-contents-created', (_event, wc) => watch(wc));
-  app.on('browser-window-blur', () => set(false));
+  app.on('browser-window-blur', () => {
+    others = false;
+    set(false);
+  });
 }
 
 /** ⌥/Alt is down, as the key events of the app's pages last told. */
 export function altKeyDown(): boolean {
   start();
   return down;
+}
+
+/** ⌥/Alt is down and no other modifier: what an ⌥-click needs, as mouse events do not tell their modifiers. */
+export function onlyAltDown(): boolean {
+  start();
+  return down && !others;
 }
 
 /** Call `listener` whenever ⌥/Alt goes down or up. Returns the unsubscribe. */
