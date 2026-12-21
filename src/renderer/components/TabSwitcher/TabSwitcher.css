@@ -91,13 +91,13 @@
   @apply text-violet-400 ring-1 ring-inset ring-violet-400/60;
 }
 
-/* Its page is not loaded (src/main/tabLifecycle.ts): a dashed ring and a faded icon, as Chrome marks a discarded tab */
+/* Its page is not loaded (src/main/tabLifecycle.ts): a dashed ring and a slightly faded icon, in its colours */
 .TabSwitcher__item-icon.--asleep {
   @apply outline-dashed outline-1 -outline-offset-1 outline-gray-500;
 }
 
 .TabSwitcher__item-icon.--asleep > :not(.TabSwitcher__item-number) {
-  @apply opacity-50 grayscale;
+  @apply opacity-75;
 }
 
 /*
@@ -150,7 +150,7 @@
 }
 
 .TabSwitcher__item-url {
-  @apply text-xs text-gray-400 truncate;
+  @apply text-xs text-gray-500 truncate;
 }
 
 /* An archived tab's row (src/main/tabArchive.ts): when it went there */
