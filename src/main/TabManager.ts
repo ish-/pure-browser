@@ -718,6 +718,7 @@ export class TabManager {
           owner().toastOpenedInBackground(url);
         },
         openInNewTabAndSwitch: (url) => owner().openTab(url, true, id),
+        notice: (text, detail) => owner().showToast(text, detail),
       });
 
       // A page whose beforeunload cancels leaving (YouTube Music while it plays) asks, as Chrome

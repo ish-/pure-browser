@@ -52,7 +52,7 @@ import { writeFileAtomic } from './writeFileAtomic';
 import { loadClosedTabs, onReopenWindow, onReopenSpace, pushClosed, flushClosedTabs, clearClosedTabs } from './closedTabs';
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
 import { setupSearchSuggest } from './searchSuggest';
-import { SEARCH_DEFAULTS } from '../shared/searchEngines';
+import { SEARCH_DEFAULTS, defaultEngine } from '../shared/searchEngines';
 import { isOutsideAddress } from '../shared/address';
 
 /** A closed window as ⌘⇧T keeps it: its space, and where the window was. Before spaces it had no SpaceInfo. */
@@ -1618,8 +1618,11 @@ app.whenReady().then(async () => {
     setting: (key) => browserSettings[key],
     toggleTitleBar,
   });
-  // A page's right-click → Open Link in New Window
-  setupContextMenu({ openInNewWindow: (url) => createWindowWithUrls([url]) });
+  // A page's right-click: Open Link in New Window, Search … for Image with the default engine
+  setupContextMenu({
+    openInNewWindow: (url) => createWindowWithUrls([url]),
+    searchEngine: () => defaultEngine(browserSettings.searchEngines, browserSettings.defaultSearchEngine),
+  });
   // Before the first menu: its accelerators are the user's hotkeys
   loadKeyBindings(keyBindingsChanged);
   setupMenu();

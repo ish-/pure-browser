@@ -1,25 +1,36 @@
 import { BrowserWindow, Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard, nativeImage, type NativeImage } from 'electron';
 import { getExtensionContextMenuItems } from './extensions';
 import { downloadAsked } from './downloads';
+import { mediaItems } from './mediaMenu';
 
 /*
- * Right-click menus. Editing only in a text field, Copy for a selection. A web page's
- * (linkHandlers given) adds the link's items and the items of extensions, and shows nothing where
- * there is none of these. The browser's own pages (the overlay) have only the editing; their lists
- * show their own (popupListMenu, `ui:context-menu`) and cancel this one. Neither has Reload (⌘R) or
- * Inspect Element (DevTools: ⌘⌥I).
+ * Right-click menus. Editing only in a text field, Copy for a selection. A web page's (`page`
+ * given) adds the link's items, an image's, a video's, an audio's or a canvas's (mediaMenu.ts) and
+ * the items of extensions, and shows nothing where there is none of these. The browser's own pages
+ * (the overlay) have only the editing; their lists show their own (popupListMenu,
+ * `ui:context-menu`) and cancel this one. Neither has Reload (⌘R) or Inspect Element (DevTools: ⌘⌥I).
  */
 
-export interface ContextMenuLinkHandlers {
-  openInNewTab?: (url: string) => void;
-  openInNewTabAndSwitch?: (url: string) => void;
+/** What a web page's menu does through its tab (TabManager). */
+export interface PageMenuHandlers {
+  /** Open in a background tab next to this one, with the notice that says so. */
+  openInNewTab: (url: string) => void;
+  openInNewTabAndSwitch: (url: string) => void;
+  /** A notice in the tab's window (toast.ts). */
+  notice: (text: string, detail?: string) => void;
 }
 
-/** Open a URL as the one tab of a new window (main.ts: createWindowWithUrls). */
-let openInNewWindow: ((url: string) => void) | null = null;
+interface ContextMenuHost {
+  /** Open a URL as the one tab of a new window (main.ts: createWindowWithUrls). */
+  openInNewWindow: (url: string) => void;
+  /** The default search engine, for Search … for Image. */
+  searchEngine: () => { name: string; url: string };
+}
 
-export function setupContextMenu(host: { openInNewWindow: (url: string) => void }) {
-  openInNewWindow = host.openInNewWindow;
+let host: ContextMenuHost | null = null;
+
+export function setupContextMenu(h: ContextMenuHost) {
+  host = h;
 }
 
 type Template = Array<MenuItemConstructorOptions | MenuItem>;
@@ -52,9 +63,9 @@ function editItems(params: Electron.ContextMenuParams): Template {
   return params.selectionText ? [{ role: 'copy' }] : [];
 }
 
-export function registerContextMenu(webContents: WebContents, linkHandlers?: ContextMenuLinkHandlers) {
+export function registerContextMenu(webContents: WebContents, page?: PageMenuHandlers) {
   webContents.on('context-menu', (_event, params) => {
-    if (!linkHandlers) {
+    if (!page) {
       const template = editItems(params);
       if (template.length) Menu.buildFromTemplate(template).popup();
       return;
@@ -63,19 +74,19 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
     const template: Template = [];
 
     // Link-specific items
-    if (params.linkURL && linkHandlers) {
+    if (params.linkURL) {
       template.push(
         {
           label: 'Open Link in New Tab',
-          click: () => linkHandlers.openInNewTab?.(params.linkURL)
+          click: () => page.openInNewTab(params.linkURL)
         },
         {
           label: 'Open Link in New Tab and Switch',
-          click: () => linkHandlers.openInNewTabAndSwitch?.(params.linkURL)
+          click: () => page.openInNewTabAndSwitch(params.linkURL)
         },
         {
           label: 'Open Link in New Window',
-          click: () => openInNewWindow?.(params.linkURL)
+          click: () => host?.openInNewWindow(params.linkURL)
         },
         {
           label: 'Copy Link Address',
@@ -92,6 +103,12 @@ export function registerContextMenu(webContents: WebContents, linkHandlers?: Con
         { type: 'separator' }
       );
     }
+
+    // An image, a video, an audio or a canvas, a link's too, as Chrome lists them
+    template.push(...mediaItems(webContents, params, {
+      ...page,
+      searchEngine: () => host?.searchEngine() ?? { name: '', url: '' },
+    }), { type: 'separator' });
 
     template.push(...editItems(params), { type: 'separator' });
 

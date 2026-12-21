@@ -122,6 +122,28 @@ export function searchUrl(template: string, query: string): string {
   return template.split('%s').join(encodeURIComponent(query));
 }
 
+/**
+ * Search by an image's address, as Chrome's "Search Google for Image", by the site of the engine's
+ * search page (an engine has no field for it): Google's goes to Lens, Bing's and Yandex's to their
+ * own (each answered with a search for a test image on 2026-12-22; none is documented, they may
+ * change). Null for the others (DuckDuckGo, Brave, Ecosia and Startpage have none) and for an image
+ * without an http(s) address, as only its address is sent.
+ */
+export function imageSearchUrl(engineTemplate: string, imageUrl: string): string | null {
+  if (!/^https?:/i.test(imageUrl)) return null;
+  let host: string;
+  try {
+    host = new URL(engineTemplate.split('%s').join('')).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const image = encodeURIComponent(imageUrl);
+  if (/(^|\.)google\.[a-z.]+$/.test(host)) return `https://lens.google.com/uploadbyurl?url=${image}`;
+  if (/(^|\.)bing\.com$/.test(host)) return `https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&sbisrc=UrlPaste&q=imgurl:${image}`;
+  if (/(^|\.)(yandex\.[a-z.]+|ya\.ru)$/.test(host)) return `https://${host}/images/search?rpt=imageview&url=${image}`;
+  return null;
+}
+
 /** Where a shortcut with nothing typed after it goes: the site of the search page. */
 export function engineHome(template: string): string | null {
   try {

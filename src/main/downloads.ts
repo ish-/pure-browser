@@ -92,6 +92,8 @@ const STATES: readonly DownloadState[] = ['progressing', 'paused', 'completed', 
 const entries = new Map<string, DownloadEntry>();
 /** URLs asked for as downloads (downloadAsked): a local file among them is copied all the same. */
 const askedFor = new Set<string>();
+/** URLs asked for with Save … As… (downloadAsked's `saveAs`): the save dialog, whatever the settings say. */
+const saveAsFor = new Set<string>();
 /** Items of this run that have not finished; an interrupted item stays here, it may resume. */
 const live = new Map<string, Electron.DownloadItem>();
 let deps: DownloadsDeps;
@@ -124,8 +126,10 @@ export function setupDownloads(d: DownloadsDeps) {
       }
       return;
     }
-    const { downloadPath, askBeforeDownload } = deps.getSettings();
-    const dir = downloadPath || app.getPath('downloads');
+    // A redirect leaves the URL asked for first in the chain
+    const saveAs = saveAsFor.delete(item.getURLChain()[0] ?? item.getURL());
+    const askBeforeDownload = saveAs || deps.getSettings().askBeforeDownload;
+    const dir = downloadFolder();
     if (askBeforeDownload) {
       item.setSaveDialogOptions({ defaultPath: path.join(dir, item.getFilename()) });
     } else {
@@ -147,12 +151,19 @@ export function setupDownloads(d: DownloadsDeps) {
 }
 
 /**
- * Download `url` because the user asked for a copy of it (Download Link, Retry): a local file too
- * is then copied, where opening one only shows it.
+ * Download `url` because the user asked for a copy of it (Download Link, Retry, Save Image As…): a
+ * local file too is then copied, where opening one only shows it.
  */
-export function downloadAsked(target: Electron.WebContents | Electron.Session, url: string): void {
+export function downloadAsked(target: Electron.WebContents | Electron.Session, url: string, opts: { saveAs?: boolean } = {}): void {
   if (url.startsWith('file:')) askedFor.add(url);
+  // Save Image As… and the like: the dialog, as Chrome's, even with "Ask where to save" off
+  if (opts.saveAs) saveAsFor.add(url);
   target.downloadURL(url);
+}
+
+/** Where downloads go: the folder from Settings → Downloads, or the system's Downloads. */
+export function downloadFolder(): string {
+  return deps.getSettings().downloadPath || app.getPath('downloads');
 }
 
 /** Every listed download, newest first. */

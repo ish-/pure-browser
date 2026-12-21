@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   BUILTIN_SEARCH_ENGINES, BUILTIN_SITE_SEARCH, DEFAULT_SEARCH_ENGINE_ID, engineHome, engineHost, engineProblems,
-  extensionKeywordProblem, keywordPrefix, MAX_ENGINE_SUGGESTIONS, newEngineId, parseSuggestions, sanitizeEngines, searchUrl,
+  extensionKeywordProblem, imageSearchUrl, keywordPrefix, MAX_ENGINE_SUGGESTIONS, newEngineId, parseSuggestions, sanitizeEngines, searchUrl,
 } from '../../src/shared/searchEngines.ts';
 
 const builtin = [...BUILTIN_SEARCH_ENGINES, ...BUILTIN_SITE_SEARCH];
@@ -39,6 +39,21 @@ describe('URLs', () => {
     assert.equal(engineHome('javascript:%s'), null);
     assert.equal(engineHome('not a url %s'), null);
     assert.equal(engineHost('https://www.google.com/search?q=%s'), 'www.google.com');
+  });
+
+  test('search by image: Google\'s, Bing\'s and Yandex\'s engines, an http(s) image only', () => {
+    const image = 'https://img.test/a b.png?x=1&y=2';
+    const sent = encodeURIComponent(image);
+    const url = (id: string) => builtin.find((e) => e.id === id)!.url;
+    assert.equal(imageSearchUrl(url('google'), image), `https://lens.google.com/uploadbyurl?url=${sent}`);
+    assert.equal(imageSearchUrl('https://www.google.de/search?q=%s', image), `https://lens.google.com/uploadbyurl?url=${sent}`);
+    assert.equal(imageSearchUrl(url('bing'), image), `https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIVSP&sbisrc=UrlPaste&q=imgurl:${sent}`);
+    assert.equal(imageSearchUrl('https://yandex.ru/search/?text=%s', image), `https://yandex.ru/images/search?rpt=imageview&url=${sent}`);
+    for (const id of ['duckduckgo', 'brave', 'ecosia', 'startpage', 'wikipedia']) assert.equal(imageSearchUrl(url(id), image), null, id);
+    // Not a host that merely contains the name
+    assert.equal(imageSearchUrl('https://notgoogle.example/?q=%s', image), null);
+    assert.equal(imageSearchUrl(url('google'), 'data:image/png;base64,AAAA'), null);
+    assert.equal(imageSearchUrl(url('google'), 'blob:https://a.test/1'), null);
   });
 });
 
