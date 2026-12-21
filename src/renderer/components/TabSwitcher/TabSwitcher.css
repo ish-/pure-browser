@@ -91,13 +91,23 @@
   @apply text-violet-400 ring-1 ring-inset ring-violet-400/60;
 }
 
-/* Its page is not loaded (src/main/tabLifecycle.ts): a dashed ring and a slightly faded icon, in its colours */
-.TabSwitcher__item-icon.--asleep {
-  @apply outline-dashed outline-1 -outline-offset-1 outline-gray-500;
+/*
+ * A row whose page is not loaded (src/main/tabLifecycle.ts) steps back behind the loaded ones: a dim
+ * title, a slightly faded icon and no tile under it. No mark of its own: that would draw the eye to it.
+ */
+.TabSwitcher__item.--asleep .TabSwitcher__item-icon {
+  @apply bg-transparent;
 }
 
-.TabSwitcher__item-icon.--asleep > :not(.TabSwitcher__item-number) {
+.TabSwitcher__item.--asleep .TabSwitcher__item-icon > :not(.TabSwitcher__item-number) {
   @apply opacity-75;
+}
+
+/* A dark glyph needs a light tile (above), so here it is dimmed */
+@media (prefers-color-scheme: light) {
+  .TabSwitcher__item.--asleep .TabSwitcher__item-icon:has(> .TabSwitcher__item-favicon) {
+    @apply bg-white/50;
+  }
 }
 
 /*
@@ -147,6 +157,14 @@
 
 .TabSwitcher__item-title {
   @apply text-sm font-medium truncate;
+}
+
+.TabSwitcher__item.--asleep .TabSwitcher__item-title {
+  @apply text-gray-400;
+}
+
+.TabSwitcher__item.--asleep.--selected .TabSwitcher__item-title {
+  @apply text-gray-200;
 }
 
 .TabSwitcher__item-url {

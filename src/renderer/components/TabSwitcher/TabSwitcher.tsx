@@ -434,7 +434,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const renderRow = (tab: Row) => (
     <li
       data-tab-id={tab.id}
-      class={`TabSwitcher__item ${tab.id === selectedId() ? '--selected' : ''} ${tabDrag.drag()?.id === tab.id ? '--dragging' : ''}`}
+      class={`TabSwitcher__item ${tab.id === selectedId() ? '--selected' : ''} ${tabDrag.drag()?.id === tab.id ? '--dragging' : ''} ${tab.asleep ? '--asleep' : ''}`}
       // Keeps the keyboard in the search box, and the text unselected while a row is dragged
       onMouseDown={(e) => e.preventDefault()}
       onPointerDown={(e) => tabDrag.onRowPointerDown(e, tab.id)}
@@ -456,7 +456,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
       }}
     >
       <div
-        class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''} ${tab.asleep ? '--asleep' : ''}`}
+        class={`TabSwitcher__item-icon ${tab.agent ? `--agent-${tab.agent}` : ''}`}
         title={tab.agent === 'on' ? 'Shared with agents' : tab.agent === 'paused' ? 'Shared with agents, paused: this site is not allowed' : tab.archivedAt ? 'Archived: opens again where you left it' : tab.asleep ? 'Asleep: loads again when you switch to it' : undefined}
       >
           <Show when={!tab.searchUrl} fallback={<Search size={16} />}>
