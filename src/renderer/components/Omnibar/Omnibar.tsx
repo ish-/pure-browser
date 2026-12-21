@@ -1,11 +1,13 @@
 import { createSignal, onMount, onCleanup, createEffect, For, Show, createMemo, on, batch, untrack } from 'solid-js';
-import { Search, Clock, ArrowUpRight, Puzzle, Globe } from 'lucide-solid';
+import { Search, Clock, ArrowUpRight, Puzzle, Globe, House, Settings, Download } from 'lucide-solid';
+import { Dynamic } from 'solid-js/web';
 import { PAGE_FIELDS, wordIndex, type Ranges } from '@/renderer/search/wordSearch';
 import { pageAddress } from '@/renderer/search/pageAddress';
 import { DEFAULT_SEARCH, fileUrlOfPath, loadSearchEngines, resolveInput, resolveTyped } from '@/renderer/search/resolveInput';
 import { parseDescription, descriptionText, type DescriptionPart } from '@/renderer/search/omniboxDescription';
+import { internalPagesFor, type InternalPageName } from '@/renderer/search/internalPages';
 import {
-  TYPED_RELEVANCE, engineRelevance, extensionRelevance, historyRelevance, preferHistory, rank, type Ranked,
+  TYPED_RELEVANCE, engineRelevance, extensionRelevance, historyRelevance, internalRelevance, preferHistory, rank, type Ranked,
 } from '@/renderer/search/omniboxRank';
 import {
   MIXED_MIN_RUN, engineHome, engineHost, findKeyword, searchUrl, type EngineSuggestion, type ExtensionKeyword, type SearchEngine,
@@ -34,9 +36,10 @@ type Keyword = { kind: 'engine'; engine: SearchEngine } | { kind: 'extension'; e
 interface Suggestion {
   /**
    * `keyword`: an engine's search; `extension`: an extension's row, the first one the typed text;
-   * `suggest`: a search the engine suggested (src/main/searchSuggest.ts); `site`: a site it suggested.
+   * `suggest`: a search the engine suggested (src/main/searchSuggest.ts); `site`: a site it suggested;
+   * `internal`: a browser:// page (internalPages.ts).
    */
-  type: 'history' | 'search' | 'keyword' | 'extension' | 'suggest' | 'site';
+  type: 'history' | 'search' | 'keyword' | 'extension' | 'suggest' | 'site' | 'internal';
   title: string;
   url: string;
   matchIndices?: { title?: Ranges; url?: Ranges };
@@ -48,7 +51,16 @@ interface Suggestion {
   extensionId?: string;
   parts?: DescriptionPart[];
   content?: string;
+  /** A browser:// page's name, for its icon. */
+  page?: InternalPageName;
 }
+
+const PAGE_ICONS: Record<InternalPageName, typeof Globe> = {
+  home: House,
+  settings: Settings,
+  downloads: Download,
+  extensions: Puzzle,
+};
 
 /** The same row in another list, so that the selection stays on it when rows come in. */
 const rowKey = (s: Suggestion) => `${s.type}\n${s.extensionId ?? ''}\n${s.content ?? s.url}`;
@@ -383,6 +395,23 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       row: { type: 'search', title: `${fileUrlOfPath(query, window.browserAPI?.homeDir()) ? 'Open' : 'Search'} "${query}"`, url: query },
     });
 
+    // browser:// pages, by address or name: Enter opens the one the text completes (`browser://se`).
+    for (const p of internalPagesFor(query)) {
+      candidates.push({
+        key: `url:${p.url}`,
+        relevance: internalRelevance(p.address),
+        canDefault: p.address,
+        row: {
+          type: 'internal',
+          title: p.title,
+          url: p.url,
+          detail: p.url,
+          page: p.name,
+          matchIndices: p.matched ? { title: [[0, p.matched - 1]] } : undefined,
+        },
+      });
+    }
+
     // Extensions without a shortcut: none of their rows that history has.
     if (mixedQuery() !== null) {
       const results = mixed();
@@ -449,7 +478,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
       entered = extensionId;
       const intent = background ? 'background-tab' : props.intent ?? 'new-tab';
       window.browserAPI?.omniboxEnter?.(extensionId, sug?.content ?? inputUrl(), intent);
-    } else if (sug?.type === 'history' || sug?.type === 'keyword' || sug?.type === 'suggest' || sug?.type === 'site') {
+    } else if (sug?.type === 'history' || sug?.type === 'keyword' || sug?.type === 'suggest' || sug?.type === 'site' || sug?.type === 'internal') {
       submit(sug.url, true, background);
     } else {
       submit(inputUrl(), false, background);
@@ -490,7 +519,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
         e.preventDefault();
         // Autocomplete from selected suggestion
         const idx = selectedIndex();
-        if (idx >= 0 && idx < sugs.length && (sugs[idx].type === 'history' || sugs[idx].type === 'site')) {
+        if (idx >= 0 && idx < sugs.length && (sugs[idx].type === 'history' || sugs[idx].type === 'site' || sugs[idx].type === 'internal')) {
           setInputUrl(pageAddress(sugs[idx].url));
         } else if (idx >= 0 && idx < sugs.length && sugs[idx].type === 'suggest') {
           // A suggested search becomes the text, to go on typing
@@ -555,6 +584,7 @@ export function Omnibar(props: { initialUrl?: string, intent?: 'new-tab' | 'curr
 
   const RowIcon = (props: { sug: Suggestion }) => {
     if (props.sug.extensionId) return <ExtensionIcon id={props.sug.extensionId} />;
+    if (props.sug.page) return <Dynamic component={PAGE_ICONS[props.sug.page]} size={14} />;
     if (props.sug.type === 'site') return <Globe size={14} />;
     return props.sug.type === 'history' ? <Clock size={14} /> : <Search size={14} />;
   };

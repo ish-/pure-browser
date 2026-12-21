@@ -91,6 +91,13 @@ export const engineRelevance = (relevance: number | undefined, index: number) =>
 export const extensionRelevance = (index: number) => 850 - 30 * index;
 
 /**
+ * A browser:// page (internalPages.ts): typed as its address (`browser://se`), above the Search
+ * row and the one that may be first, as Chrome completes `chrome://se`; by its name ("sett"),
+ * right below the Search row.
+ */
+export const internalRelevance = (address: boolean) => (address ? 1400 : 1250);
+
+/**
  * The rows in order: the best that may be first, then the rest by relevance (equal ones as they
  * came), MAX_ROWS at most.
  */

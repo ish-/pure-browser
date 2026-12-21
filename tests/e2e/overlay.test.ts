@@ -149,6 +149,39 @@ describe('omnibar', () => {
     assert.equal((await app.state()).activeTabId, t);
   });
 
+  test('browser:// pages: by name below the Search row, by address first, which Enter opens', async () => {
+    /** The rows' titles and second lines, in order. */
+    const rows = () => app.inOverlay(() => Array.from(document.querySelectorAll('.Omnibar__suggestion')).map((li) =>
+      [li.querySelector('.Omnibar__suggestion-title')?.textContent ?? '', li.querySelector('.Omnibar__suggestion-url')?.textContent ?? '']));
+    const typed = async (text: string) => {
+      await app.inOverlay(() => {
+        const input = document.querySelector<HTMLInputElement>('.Omnibar__input')!;
+        input.value = '';
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      });
+      await app.type('overlay', text);
+      await app.poll(async () => (await app.inOverlay(() => document.querySelector<HTMLInputElement>('.Omnibar__input')!.value)) === text, { what: 'the typed text' });
+    };
+
+    await app.command('tab.new');
+    await overlayHas('.Omnibar__input');
+    await typed('sett');
+    await app.poll(async () => (await rows())[1]?.[0] === 'Settings', { what: 'Settings below the Search row' });
+    assert.deepEqual((await rows()).slice(0, 2), [['Search "sett"', ''], ['Settings', 'browser://settings']]);
+
+    await typed('browser://');
+    await app.poll(async () => (await rows()).filter(([, url]) => url.startsWith('browser://')).length === 4, { what: 'every page' });
+    assert.equal((await rows())[0][0], 'Search "browser://"');
+
+    await typed('browser://do');
+    await app.poll(async () => (await rows())[0]?.[0] === 'Downloads', { what: 'Downloads first' });
+    await app.press('overlay', 'Enter');
+    await app.poll(async () => {
+      const s = await app.state();
+      return s.tabs.find((t) => t.id === s.activeTabId)?.url === 'browser://downloads';
+    }, { what: 'browser://downloads in front' });
+  });
+
   test('text that is no address searches with the default engine', async () => {
     await typeInOmnibar('tab.new', 'hello world');
     const s = await app.waitFor((ctx) => {
