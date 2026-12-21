@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
 import { newTabId, uniqueTabIds } from './tabIds';
-import { addSpace, allSpaces, newSpaceId, readSession, removeSpace, spaceById, spaceByNumber, spaceState, SessionData, SpaceInfo, WindowState } from './spaces';
+import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, newSpaceId, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
@@ -47,7 +47,7 @@ import { setupDrmNotice } from './drmNotice';
 import { setupPasskeyRequests } from './passkeyRequests';
 import { setupLoadErrors } from './loadErrors';
 import { writeFileAtomic } from './writeFileAtomic';
-import { loadClosedTabs, onReopenWindow, pushClosed, flushClosedTabs, clearClosedTabs } from './closedTabs';
+import { loadClosedTabs, onReopenWindow, onReopenSpace, pushClosed, flushClosedTabs, clearClosedTabs } from './closedTabs';
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
 import { setupSearchSuggest } from './searchSuggest';
 import { SEARCH_DEFAULTS } from '../shared/searchEngines';
@@ -587,8 +587,42 @@ function makeSpace(state?: TabManagerState & Partial<SpaceInfo>): TabManager {
 /** A space dropped from the list: its pages close. */
 function dropSpace(space: TabManager) {
   removeSpace(space);
+  space.detach();
   space.discard();
+  spacesChanged();
+}
+
+/**
+ * The list of spaces or what a window shows changed: each window's switcher gets its row again
+ * (SpaceBar.tsx, spaceRows), and the session is saved.
+ */
+function spacesChanged() {
+  for (const [id, overlay] of windowOverlays) {
+    const win = BrowserWindow.fromId(id);
+    const wc = overlay.webContents;
+    if (win && !win.isDestroyed() && !wc.isDestroyed()) wc.send('update-spaces', spaceRows(win));
+  }
   debouncedSaveSession();
+}
+
+/**
+ * Delete a space (the switcher's row): unless it holds only browser:// pages, it goes onto ⌘⇧T's
+ * stack, which brings it back into the window ⌘⇧T is pressed in. A window showing it shows the
+ * nearest space no window shows instead, after it in the row first, or a new one.
+ */
+function deleteSpace(space: TabManager, from: BrowserWindow | null) {
+  const remember = !isDisposable(space);
+  if (remember) pushClosed({ kind: 'space', space: spaceState(space) });
+  const shownIn = space.window();
+  if (shownIn) {
+    const list = allSpaces();
+    const i = list.indexOf(space);
+    const free = (s: TabManager) => s !== space && !s.isAttached();
+    showSpace(shownIn, list.slice(i + 1).find(free) ?? list.slice(0, i).reverse().find(free) ?? makeSpace());
+  }
+  if (allSpaces().includes(space)) dropSpace(space);
+  const toastIn = from ?? shownIn;
+  if (remember && toastIn) windowManagers.get(toastIn.id)?.showToast(`Deleted ${space.space.name ?? 'the space'}`, 'Reopen Closed Tab brings it back');
 }
 
 /**
@@ -599,18 +633,25 @@ function dropSpace(space: TabManager) {
 function showSpace(win: BrowserWindow, space: TabManager) {
   const shownIn = space.window();
   if (shownIn) {
-    if (shownIn !== win) shownIn.focus();
+    if (shownIn !== win) {
+      windowManagers.get(win.id)?.hideUi();
+      shownIn.focus();
+    }
     return;
   }
   const overlay = windowOverlays.get(win.id);
   if (!overlay) return;
   const left = windowManagers.get(win.id);
-  space.attachTo(win, overlay);
+  // An open tab switcher stays, with the new space's tabs (the row of spaces is in it).
+  const keepSwitcher = left?.currentMode === 'tab-switcher';
+  space.attachTo(win, overlay, keepSwitcher);
   windowManagers.set(win.id, space);
-  space.showActiveTab();
-  space.focusFront();
+  space.showActiveTab(keepSwitcher);
+  // A space with no tabs opened browser://home, which closed the switcher.
+  if (space.currentMode === 'tab-switcher') space.showTabSwitcher('search');
+  else space.focusFront();
   if (left && left !== space && isDisposable(left)) dropSpace(left);
-  debouncedSaveSession();
+  spacesChanged();
 }
 
 /** A new browser window showing `space`, by default a new unnamed one. */
@@ -659,6 +700,7 @@ function createWindow(opts: { space?: TabManager; bounds?: Partial<Electron.Rect
   space.attachTo(mainWindow, uiView);
   windowManagers.set(mainWindow.id, space);
   windowOverlays.set(mainWindow.id, uiView);
+  spacesChanged();
   const windowId = mainWindow.id;
   const toFront = () => { windowFocusOrder = [windowId, ...windowFocusOrder.filter(id => id !== windowId)]; };
   toFront();
@@ -698,7 +740,7 @@ function createWindow(opts: { space?: TabManager; bounds?: Partial<Electron.Rect
         removeSpace(shown);
       }
     }
-    debouncedSaveSession();
+    spacesChanged();
   });
 
   mainWindow.on('closed', () => {
@@ -1099,6 +1141,49 @@ ipcMain.on('tasks:open', (event, tabId: unknown) => {
   if (!space.isAttached()) showSpace(target, space);
   target.focus();
   space.switchToTab(String(tabId));
+});
+
+// The row of spaces in the tab switcher (SpaceBar.tsx, src/main/spaces.ts)
+ipcMain.handle('spaces:list', (event) => spaceRows(BrowserWindow.fromWebContents(event.sender)));
+
+ipcMain.on('spaces:show', (event, id: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const space = spaceById(String(id));
+  if (win && windowManagers.has(win.id) && space) showSpace(win, space);
+});
+
+// The row's "+": a new space, shown at once
+ipcMain.on('spaces:new', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win && windowManagers.has(win.id)) showSpace(win, makeSpace());
+});
+
+// A name and an icon (an emoji); an empty name makes the space unnamed again
+ipcMain.on('spaces:edit', (_event, id: unknown, changes: unknown) => {
+  const space = spaceById(String(id));
+  if (!space || !changes || typeof changes !== 'object') return;
+  const { name, icon } = changes as { name?: unknown; icon?: unknown };
+  if (name !== undefined) {
+    const clean = cleanSpaceName(name);
+    if (clean) space.space.name = clean;
+    else delete space.space.name;
+  }
+  if (icon !== undefined) {
+    const clean = cleanSpaceIcon(icon);
+    if (clean) space.space.icon = clean;
+    else delete space.space.icon;
+  }
+  spacesChanged();
+});
+
+ipcMain.on('spaces:delete', (event, id: unknown) => {
+  const space = spaceById(String(id));
+  if (space) deleteSpace(space, BrowserWindow.fromWebContents(event.sender));
+});
+
+// The system's emoji picker, for a space's icon; it types into the focused field (macOS, Windows)
+ipcMain.on('ui:emoji-panel', () => {
+  if (app.isEmojiPanelSupported()) app.showEmojiPanel();
 });
 
 // Close a tab of any space from the task manager's menu; the overlay stays open
@@ -1583,6 +1668,12 @@ app.whenReady().then(async () => {
     const live = new Set(allSpaces().flatMap(m => m.getState().openOrder));
     const state = uniqueTabIds(window as ClosedWindowState, live);
     createWindow({ space: makeSpace(state), bounds: state.bounds, titleBar: state.titleBar });
+  });
+  onReopenSpace(({ space }, win) => {
+    const live = new Set(allSpaces().flatMap(m => m.getState().openOrder));
+    const reopened = makeSpace(uniqueTabIds(space as SpaceState, live));
+    if (win) showSpace(win, reopened);
+    else createWindow({ space: reopened });
   });
 
   // 'home' or 'blank': no window of the session comes back, only the named spaces; a fresh window

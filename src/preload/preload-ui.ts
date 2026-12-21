@@ -14,6 +14,7 @@ import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
+import type { SpaceRowInfo } from '../main/spaces';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
 import type { EngineSuggestion, SearchEnginesInfo } from '../shared/searchEngines';
 import type { OmniboxAnswer } from '../main/extensionOmnibox';
@@ -25,6 +26,7 @@ export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
+export type { SpaceRowInfo };
 export type { AgentConnectInfo };
 export type { EngineSuggestion, SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
@@ -109,6 +111,19 @@ contextBridge.exposeInMainWorld('browserAPI', {
     ipcRenderer.on('tab-switcher-action', listener);
     return () => { ipcRenderer.removeListener('tab-switcher-action', listener); };
   },
+
+  // The switcher's row of spaces, see src/main/spaces.ts
+  onSpacesUpdated: (callback: (spaces: SpaceRowInfo[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, spaces: SpaceRowInfo[]) => callback(spaces);
+    ipcRenderer.on('update-spaces', listener);
+    return () => { ipcRenderer.removeListener('update-spaces', listener); };
+  },
+  spacesList: (): Promise<SpaceRowInfo[]> => ipcRenderer.invoke('spaces:list'),
+  spacesShow: (id: string) => ipcRenderer.send('spaces:show', id),
+  spacesNew: () => ipcRenderer.send('spaces:new'),
+  spacesEdit: (id: string, changes: { name?: string; icon?: string }) => ipcRenderer.send('spaces:edit', id, changes),
+  spacesDelete: (id: string) => ipcRenderer.send('spaces:delete', id),
+  showEmojiPanel: () => ipcRenderer.send('ui:emoji-panel'),
 
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
   openUrlInBackground: (url: string) => ipcRenderer.send('open-url-background', url),
@@ -322,6 +337,20 @@ declare global {
       onTabsUpdated: (callback: (tabs: TabInfo[]) => void) => void;
       /** Keys main sends to the open switcher (Ctrl+Tab, Pin / Unpin Tab). Returns the unsubscribe: the switcher mounts on every open. */
       onTabSwitcherAction?: (callback: (action: TabSwitcherAction) => void) => () => void;
+      /** The row of spaces changed (a space added, renamed, deleted, or shown in another window). Returns the unsubscribe. */
+      onSpacesUpdated?: (callback: (spaces: SpaceRowInfo[]) => void) => () => void;
+      /** Every space, as this window's row shows it. */
+      spacesList: () => Promise<SpaceRowInfo[]>;
+      /** Show a space in this window; one another window shows brings that window to the front. */
+      spacesShow: (id: string) => void;
+      /** A new unnamed space, shown in this window. */
+      spacesNew: () => void;
+      /** Name a space (empty: unnamed again) or give it an icon, an emoji (empty: none). */
+      spacesEdit: (id: string, changes: { name?: string; icon?: string }) => void;
+      /** Delete a space; ⌘⇧T brings it back. */
+      spacesDelete: (id: string) => void;
+      /** The system's emoji picker, which types into the focused field (macOS and Windows; nothing elsewhere). */
+      showEmojiPanel: () => void;
       openUrl: (url: string) => void;
       /** A new tab behind the current one, with the background-tab notice; hides the overlay. */
       openUrlInBackground: (url: string) => void;

@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeFileAtomic } from './writeFileAtomic';
@@ -7,8 +7,8 @@ import { noteSpaceIds } from './spaces';
 import type { TabManagerState } from './TabManager';
 
 /*
- * What ⌘⇧T brings back (TabManager.reopenClosedTab): closed tabs of all spaces, and closed windows
- * with their unnamed space (spaces.ts), newest last, with their history and page state as the session saves them. Kept across restarts
+ * What ⌘⇧T brings back (TabManager.reopenClosedTab): closed tabs of all spaces, closed windows
+ * with their unnamed space (spaces.ts) and deleted spaces, newest last, with their history and page state as the session saves them. Kept across restarts
  * in `closed-tabs.json`, written a second after a change and at quit (flushClosedTabs). Closing the
  * whole app records nothing: the session brings its windows back.
  */
@@ -40,18 +40,28 @@ export interface ClosedWindow<W extends TabManagerState = TabManagerState> {
   window: W;
 }
 
-export type ClosedEntry = ClosedTab | ClosedWindow;
+/** A deleted space with all its tabs (main.ts): it comes back into the window ⌘⇧T is pressed in. */
+export interface ClosedSpace<S extends TabManagerState = TabManagerState> {
+  kind: 'space';
+  space: S;
+}
+
+export type ClosedEntry = ClosedTab | ClosedWindow | ClosedSpace;
 
 let stack: ClosedEntry[] | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let reopenWindow: ((entry: ClosedWindow) => void) | null = null;
+let reopenSpace: ((entry: ClosedSpace, win: BrowserWindow | null) => void) | null = null;
 
-const tabCount = (e: ClosedEntry) => (e.kind === 'window' ? e.window.tabs.length : 1);
+/** The tabs of an entry: a closed tab's own, or those of a window's or a deleted space's. */
+const entryTabs = (e: ClosedEntry): Array<{ id: string }> => (e.kind === 'window' ? e.window.tabs : e.kind === 'space' ? e.space.tabs : [e]);
+const tabCount = (e: ClosedEntry) => entryTabs(e).length;
 
 function isEntry(e: unknown): e is ClosedEntry {
   const entry = e as ClosedEntry | null;
   if (entry?.kind === 'tab') return typeof entry.url === 'string';
   if (entry?.kind === 'window') return Array.isArray(entry.window?.tabs) && entry.window.tabs.length > 0;
+  if (entry?.kind === 'space') return Array.isArray(entry.space?.tabs);
   return false;
 }
 
@@ -66,8 +76,8 @@ function load(): ClosedEntry[] {
   for (const e of stack) {
     // Before spaces: the window it was closed in, an id of that run.
     if (e.kind === 'tab') delete (e as { windowId?: number }).windowId;
-    noteTabIds(e.kind === 'window' ? e.window.tabs.map((t) => t.id) : [e.id]);
-    const spaceId = e.kind === 'window' ? (e.window as { id?: unknown }).id : e.spaceId;
+    noteTabIds(entryTabs(e).map((t) => t.id));
+    const spaceId = e.kind === 'window' ? (e.window as { id?: unknown }).id : e.kind === 'space' ? (e.space as { id?: unknown }).id : e.spaceId;
     if (typeof spaceId === 'string') noteSpaceIds([spaceId]);
   }
   return stack;
@@ -97,6 +107,11 @@ export function onReopenWindow(open: (entry: ClosedWindow) => void): void {
   reopenWindow = open;
 }
 
+/** How main.ts brings a deleted space back, into the window ⌘⇧T was pressed in. */
+export function onReopenSpace(open: (entry: ClosedSpace, win: BrowserWindow | null) => void): void {
+  reopenSpace = open;
+}
+
 export function pushClosed(entry: ClosedEntry): void {
   const list = load();
   list.push(entry);
@@ -116,6 +131,12 @@ export function popClosed(): ClosedEntry | undefined {
 export function reopenClosedWindow(entry: ClosedWindow): void {
   if (!reopenWindow) throw new Error('Sygn: closed windows cannot be reopened before main.ts registers how');
   reopenWindow(entry);
+}
+
+/** Brings a deleted space back (main.ts). */
+export function reopenClosedSpace(entry: ClosedSpace, win: BrowserWindow | null): void {
+  if (!reopenSpace) throw new Error('Sygn: deleted spaces cannot be reopened before main.ts registers how');
+  reopenSpace(entry, win);
 }
 
 /** Writes a pending change now: at quit. */

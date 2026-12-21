@@ -9,6 +9,7 @@ import { pageAddress } from '@/renderer/search/pageAddress';
 import { PageKindIcon } from '@/renderer/components/PageKindIcon/PageKindIcon';
 import { DEFAULT_SEARCH, fileUrlOfPath, loadSearchEngines, resolveInput, resolveTyped } from '@/renderer/search/resolveInput';
 import { createTabDrag } from './tabDrag';
+import { SpaceBar } from './SpaceBar';
 import './TabSwitcher.css';
 
 export type Tab = TabInfo;
@@ -519,6 +520,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
       class={`TabSwitcher ${tabDrag.drag() && !tabDrag.drag()!.dropped ? '--dragging' : ''} ${showNumbers() ? '--numbers' : ''}`}
       onClick={(e) => e.stopPropagation()}
     >
+      {/* ⌘P / ⌘E: the spaces (src/main/spaces.ts); not in Ctrl+Tab's list or another QuickOpen list */}
+      <Show when={currentIntent() === 'search' && !prefix()}>
+        <SpaceBar onEditEnd={() => inputRef?.focus()} />
+      </Show>
       <div class="TabSwitcher__header">
         <Search class="TabSwitcher__icon" size={20} />
         <input

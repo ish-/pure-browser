@@ -1,0 +1,96 @@
+/* The row of spaces at the top of the tab switcher (SpaceBar.tsx) */
+.SpaceBar {
+  @apply flex items-center gap-1 px-3 pt-3 pb-0 shrink-0 select-none;
+}
+
+.SpaceBar__space {
+  @apply relative flex items-center justify-center w-8 h-8 rounded-lg text-gray-300 transition-colors;
+}
+
+.SpaceBar__space:hover {
+  @apply bg-white/10;
+}
+
+/* The space this window shows */
+.SpaceBar__space.--current {
+  @apply bg-white/15 ring-1 ring-inset ring-white/25 text-white;
+}
+
+/* Unnamed, transit: its active tab's icon, in grey */
+.SpaceBar__space.--unnamed > :not(.SpaceBar__elsewhere) {
+  @apply opacity-60 grayscale;
+}
+
+.SpaceBar__space.--unnamed.--current > :not(.SpaceBar__elsewhere) {
+  @apply opacity-90;
+}
+
+/* A tab row dragged over it (tabDrag.ts): the tab goes to this space on drop */
+.SpaceBar__space.--drop {
+  @apply bg-sky-500/30 ring-2 ring-inset ring-sky-400;
+}
+
+.SpaceBar__emoji {
+  @apply text-lg leading-none;
+}
+
+.SpaceBar__letter {
+  @apply text-sm font-semibold;
+}
+
+.SpaceBar__favicon {
+  @apply w-4 h-4 object-contain;
+}
+
+/* Another window shows it */
+.SpaceBar__elsewhere {
+  @apply absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-gray-400;
+}
+
+.SpaceBar__add {
+  @apply flex items-center justify-center w-8 h-8 rounded-lg text-gray-500 transition-colors;
+}
+
+.SpaceBar__add:hover {
+  @apply bg-white/10 text-white;
+}
+
+/* The name of the space this window shows, at the right end: a click names it */
+.SpaceBar__title {
+  @apply ml-auto max-w-[45%] truncate px-2 h-8 rounded-lg text-sm font-medium text-gray-300 transition-colors;
+}
+
+.SpaceBar__title:hover {
+  @apply bg-white/10 text-white;
+}
+
+.SpaceBar__title.--unnamed {
+  @apply italic text-gray-500;
+}
+
+.SpaceBar.--editing {
+  @apply gap-2;
+}
+
+.SpaceBar__icon-input,
+.SpaceBar__name-input {
+  @apply h-8 rounded-lg bg-white/10 border border-white/15 outline-none text-white placeholder-gray-500 focus:border-sky-400/70;
+}
+
+.SpaceBar__icon-input {
+  @apply w-10 text-center text-lg;
+}
+
+.SpaceBar__name-input {
+  @apply flex-1 px-2 text-sm;
+}
+
+.SpaceBar__hint {
+  @apply text-[11px] text-gray-500 whitespace-nowrap;
+}
+
+/* The emoji placeholder in grey, as other placeholders: an emoji ignores the text colour */
+.SpaceBar__icon-input::placeholder {
+  color: transparent;
+  text-shadow: 0 0 0 rgb(107 114 128 / 0.8);
+}

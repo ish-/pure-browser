@@ -10,7 +10,7 @@
  *
  * This module holds the list and reads the session's format; main.ts switches the windows.
  */
-import type { Rectangle } from 'electron';
+import type { BrowserWindow, Rectangle } from 'electron';
 import type { TabManager, TabManagerState } from './TabManager';
 import { noteTabIds, uniqueTabIds } from './tabIds';
 
@@ -129,4 +129,54 @@ export function readSession(data: SessionData): { spaces: SpaceState[]; windows:
     spaces: result.filter((s) => s.name || s.tabs.length > 0 || shown.some((w) => w.spaceId === s.id)),
     windows: shown,
   };
+}
+
+/** A space as the tab switcher's row shows it (src/renderer/components/TabSwitcher/SpaceBar.tsx). */
+export interface SpaceRowInfo {
+  id: string;
+  name?: string;
+  icon?: string;
+  /** Shown by the window that asks. */
+  current: boolean;
+  /** Shown by another window: choosing it brings that window to the front. */
+  elsewhere: boolean;
+  /** Its ⌃ number (spaceByNumber). */
+  number?: number;
+  tabCount: number;
+  /** Its active tab: an unnamed space shows that tab's icon, and its title in the tooltip. */
+  activeTitle?: string;
+  activeUrl?: string;
+  activeFavicon?: string;
+}
+
+/** The row for the switcher of `win`. */
+export function spaceRows(win: BrowserWindow | null): SpaceRowInfo[] {
+  return spaces.map((s, i) => {
+    const shownIn = s.window();
+    const { tabCount, title, url, favicon } = s.summary();
+    return {
+      id: s.space.id,
+      name: s.space.name,
+      icon: s.space.icon,
+      current: !!win && shownIn === win,
+      elsewhere: !!shownIn && shownIn !== win,
+      number: i < 8 ? i + 1 : i === spaces.length - 1 ? 9 : undefined,
+      tabCount,
+      activeTitle: title,
+      activeUrl: url,
+      activeFavicon: favicon,
+    };
+  });
+}
+
+/** A name as the user typed it: trimmed, at most 60 characters; empty for none. */
+export function cleanSpaceName(name: unknown): string {
+  return String(name ?? '').trim().slice(0, 60);
+}
+
+/** An icon: the first character as the eye sees it (one emoji, flags and skin tones included); empty for none. */
+export function cleanSpaceIcon(icon: unknown): string {
+  const text = String(icon ?? '').trim();
+  const first = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)[Symbol.iterator]().next();
+  return first.done ? '' : first.value.segment.slice(0, 16);
 }

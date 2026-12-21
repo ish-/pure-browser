@@ -502,3 +502,112 @@ describe('spaces', () => {
     await quit(app);
   });
 });
+
+/** Opens ⌘P in window 0 and waits for its row of spaces; returns the row's space ids. */
+async function openSwitcherRow(app: App): Promise<string[]> {
+  await app.command('tab.switch');
+  return app.poll(async () => {
+    const ids = await app.inOverlay(() => Array.from(document.querySelectorAll<HTMLElement>('.SpaceBar [data-space-id]')).map((b) => b.dataset.spaceId!));
+    return ids.length > 0 && ids;
+  }, { what: 'the row of spaces' });
+}
+
+/** The tab ids the open switcher lists. */
+const switcherRows = (app: App) => app.inOverlay(() => Array.from(document.querySelectorAll<HTMLElement>('.TabSwitcher__item[data-tab-id]')).map((li) => li.dataset.tabId!));
+
+describe('the row of spaces in the switcher', () => {
+  test('a click on a space shows it in the window, the switcher open on its tabs; "+" makes a space and shows it', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/a'));
+    const first = await shownSpace(app);
+    const second = await newSpace(app);
+    const b = await app.openTab(server.url('/p/b'));
+
+    assert.deepEqual(await openSwitcherRow(app), [first, second]);
+    assert.ok((await switcherRows(app)).includes(b));
+    await app.inOverlay((id) => document.querySelector<HTMLElement>(`[data-space-id="${id}"]`)!.click(), first);
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the first space' }, first);
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'tab-switcher', 'the switcher stays');
+    await app.poll(async () => (await switcherRows(app)).includes(a), { what: "the first space's tabs listed" });
+    assert.equal((await switcherRows(app)).includes(b), false);
+    assert.equal(await app.inOverlay(() => document.querySelector('.SpaceBar__space.--current')?.getAttribute('data-space-id')), first);
+
+    await app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__add')!.click());
+    const third = await app.waitFor((ctx, ids) => !ids.includes(ctx.mgr().space.id) && ctx.activeId() && ctx.mgr().space.id, { what: 'a third space' }, [first, second]);
+    assert.deepEqual((await app.state()).tabs.map((t) => t.url), ['browser://home']);
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'hidden', 'its new tab page, the switcher closed');
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first, second, third]);
+    await quit(app);
+  });
+
+  test('naming a space in the row, typed; an icon keeps one emoji', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    const id = await shownSpace(app);
+    await openSwitcherRow(app);
+    await app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__title')!.click());
+    await app.poll(() => app.inOverlay(() => document.activeElement?.classList.contains('SpaceBar__name-input')), { what: 'the name field' });
+    await app.type('overlay', 'Work');
+    await app.press('overlay', 'Enter');
+    await app.waitFor((ctx) => ctx.mgr().space.name === 'Work', { what: 'the name' });
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'tab-switcher', 'Enter in the editor is not the list\'s');
+    await app.poll(() => app.inOverlay(() => document.querySelector('.SpaceBar__title')?.textContent === 'Work'), { what: 'the name in the row' });
+
+    await app.inOverlay((id) => (window as any).browserAPI.spacesEdit(id, { icon: '👍🏽 and more' }), id);
+    await app.waitFor((ctx) => ctx.mgr().space.icon === '👍🏽', { what: 'one emoji' });
+    await app.poll(() => app.inOverlay(() => document.querySelector('.SpaceBar__space.--current .SpaceBar__emoji')?.textContent === '👍🏽'), { what: 'the emoji in the row' });
+    // An empty name makes it unnamed again.
+    await app.inOverlay((id) => (window as any).browserAPI.spacesEdit(id, { name: '  ' }), id);
+    await app.waitFor((ctx) => ctx.mgr().space.name === undefined, { what: 'unnamed' });
+    await quit(app);
+  });
+
+  test('deleting the space a window shows: the next one shows, and ⌘⇧T brings it back into the window', async () => {
+    const app = await start();
+    const first = await shownSpace(app);
+    await app.openTab(server.url('/p/a'));
+    const second = await newSpace(app);
+    const b = await app.openTab(server.url('/p/b'));
+    await app.eval((ctx) => { ctx.mgr().space.name = 'Gone'; });
+    await openSwitcherRow(app);
+
+    await app.inOverlay((id) => (window as any).browserAPI.spacesDelete(id), second);
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the other space shown' }, first);
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first]);
+    await app.waitForToast('Deleted Gone');
+    const stack = await app.poll(() => { const s = closedStack(app); return s.length > 0 && s; }, { what: 'closed-tabs.json' });
+    assert.deepEqual(stack.map((e) => e.kind), ['space']);
+
+    await app.command('tab.reopenClosed');
+    await app.waitFor((ctx, second) => ctx.mgr().space.id === second, { what: 'the space back in the window' }, second);
+    assert.equal(await app.eval((ctx) => ctx.mgr().space.name), 'Gone');
+    assert.equal(await app.waitForLoad(b), server.url('/p/b'));
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first, second]);
+    await quit(app);
+  });
+
+  test('a space another window shows is marked; a click on it closes this switcher and brings that window to the front', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    await newSpace(app);
+    await app.openTab(server.url('/p/b'));
+    const w2 = await newWindow(app);
+    await app.openTab(server.url('/p/c'), w2);
+    const ids = await openSwitcherRow(app);
+    assert.equal(ids.length, 3);
+    const marks = await app.inOverlay(() => Array.from(document.querySelectorAll('.SpaceBar__space')).map((b) => !!b.querySelector('.SpaceBar__elsewhere')));
+    assert.deepEqual(marks, [false, false, true]);
+
+    // Window focus is the OS's to give: the call is what is checked.
+    await app.eval((ctx, w2) => {
+      const w = ctx.win(w2);
+      w.focus = () => { (globalThis as any).__e2eFocused = w.id; };
+    }, w2);
+    const before = await spaceList(app);
+    await app.inOverlay((id) => document.querySelector<HTMLElement>(`[data-space-id="${id}"]`)!.click(), ids[2]);
+    await app.waitFor((ctx, w2) => (globalThis as any).__e2eFocused === ctx.win(w2).id, { what: 'the other window called to the front' }, w2);
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'hidden');
+    assert.deepEqual(await spaceList(app), before, 'nothing moved');
+    await quit(app);
+  });
+});

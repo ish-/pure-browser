@@ -21,7 +21,7 @@ import type { SpaceInfo } from './spaces';
 import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 import { newTabId, noteTabIds } from './tabIds';
-import { pushClosed, popClosed, reopenClosedWindow } from './closedTabs';
+import { pushClosed, popClosed, reopenClosedWindow, reopenClosedSpace } from './closedTabs';
 import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
@@ -310,15 +310,18 @@ export class TabManager {
   /**
    * Show this tab set in `win`, with that window's overlay `uiView`, after the window's own was
    * detached: its tab views go into the window, the active tab in front, and extensions place its
-   * tabs in that window (moveTrackedTab).
+   * tabs in that window (moveTrackedTab). With `keepSwitcher`, a tab switcher open in the window
+   * stays open for this tab set (showSpace in main.ts, then showTabSwitcher).
    */
-  public attachTo(win: BrowserWindow, uiView: WebContentsView) {
+  public attachTo(win: BrowserWindow, uiView: WebContentsView, keepSwitcher = false) {
     if (this.mainWindow) this.detach();
     // Its views parked in a window move into this one below.
     this.leaveParking();
     const shown = windowSpace.get(win);
-    if (shown && shown !== this) shown.detach();
+    keepSwitcher = keepSwitcher && shown?.currentMode === 'tab-switcher';
+    if (shown && shown !== this) shown.detach(keepSwitcher);
     this.bindWindow(win, uiView);
+    if (keepSwitcher) this.currentMode = 'tab-switcher';
     const content = win.contentView;
     const front = this.activeTabId ? this.tabs.get(this.activeTabId)?.view : undefined;
     for (const id of this.openOrder) {
@@ -347,12 +350,19 @@ export class TabManager {
    * The overlay closes, and the tabs' pages go on running, hidden; extensions keep them in that
    * window. While detached the tab set touches no window: code that needs one returns early.
    * Tabs kept awake or shared with an agent stay in the window, visible under every other view
-   * (parkedIn), unless the window is closing.
+   * (parkedIn), unless the window is closing. With `keepOverlay`, an open tab switcher is left on
+   * screen for the next tab set (attachTo).
    */
-  public detach() {
+  public detach(keepOverlay = false) {
     const win = this.mainWindow;
     if (!win) return;
     const park = !win.isDestroyed() && !this.windowClosing;
+    if (keepOverlay && this.currentMode === 'tab-switcher') {
+      // What leaving the switcher undoes, without telling the overlay.
+      if (this.outlineTarget) this.outlineCancel();
+      this.currentMode = 'hidden';
+      this.syncOverlayBlur();
+    }
     // Twice: closing find or the switcher gives way to a waiting sign-in prompt (authMode), and
     // leaving that cancels it, as a tab switch does.
     if (this.currentMode !== 'hidden') this.setUiMode('hidden');
@@ -1987,6 +1997,10 @@ export class TabManager {
       reopenClosedWindow(closed);
       return true;
     }
+    if (closed.kind === 'space') {
+      reopenClosedSpace(closed, this.window());
+      return true;
+    }
     const sameSpace = closed.spaceId === this.space.id;
     const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
     const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
@@ -2499,11 +2513,11 @@ export class TabManager {
   /**
    * Bring the active tab to the front, loading its page if it sleeps; a tab set with no tabs opens
    * browser://home. Then the tabs kept awake load. main.ts calls it when a window shows the tab set:
-   * once the window's overlay has loaded, and after attachTo.
+   * once the window's overlay has loaded, and after attachTo. `keepUi`: an open switcher stays.
    */
-  public showActiveTab() {
+  public showActiveTab(keepUi = false) {
     const id = this.activeTabId ?? this.switchHistory[0];
-    if (id) this.switchToTab(id);
+    if (id) this.switchToTab(id, keepUi);
     else if (this.tabs.size === 0) this.showHome();
     this.wakeKeptAwakeTabs();
   }
@@ -2525,6 +2539,12 @@ export class TabManager {
 
   public getTabsCount() {
     return this.tabs.size;
+  }
+
+  /** How many tabs, and the active tab's title, address and icon: the space's icon in the switcher's row (spaces.ts). */
+  public summary(): { tabCount: number; title?: string; url?: string; favicon?: string } {
+    const t = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+    return { tabCount: this.tabs.size, title: t?.title, url: t?.url, favicon: t?.favicon };
   }
 
   public hasTab(id: string): boolean {
