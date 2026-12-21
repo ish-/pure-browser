@@ -218,6 +218,27 @@ export function trackTab(wc: Electron.WebContents, win: BaseWindow) {
   syncing(() => extensions!.addTab(wc, win));
 }
 
+/**
+ * A tab that moved to another window with its page (TabManager.moveTabTo): chrome.tabs and
+ * chrome.windows place it there. The library has no API for this, nor Chrome's tabs.onDetached /
+ * onAttached, so its internal map changes (not public API). Removing the tab and adding it again
+ * would not do: each addTab makes the library observe the page once more, and every event of
+ * chrome.tabs and chrome.webNavigation for it would then come twice.
+ */
+export function moveTrackedTab(wc: Electron.WebContents, win: BaseWindow) {
+  const store = (extensions as unknown as { ctx?: { store?: LibraryStore } } | null)?.ctx?.store;
+  if (!store?.tabs.has(wc)) return;
+  store.tabToWindow.set(wc, win);
+  store.addWindow(win);
+}
+
+/** The parts of the library's tab store that moveTrackedTab uses. */
+interface LibraryStore {
+  tabs: Set<Electron.WebContents>;
+  tabToWindow: WeakMap<Electron.WebContents, BaseWindow>;
+  addWindow(win: BaseWindow): void;
+}
+
 /** Tell extensions which tab is now active in its window. */
 export function markActiveTab(wc: Electron.WebContents) {
   if (!extensions || wc.isDestroyed()) return;

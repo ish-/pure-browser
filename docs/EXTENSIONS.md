@@ -472,6 +472,7 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 ### Smaller gaps
 
+- A tab moved to another window (Move Tab to Other Window, `TabManager.moveTabTo`) changes its `windowId` in `chrome.tabs` without `tabs.onDetached` / `tabs.onAttached`, which the library does not have: `moveTrackedTab` rewrites its internal tab → window map. Not tested with an extension.
 - `chrome.omnibox` (see §2): no `deletable` rows or `onDeleteSuggestion`, and an extension's
   shortcut, or its rows in every search when it has none, work in the omnibar only, not in the ⌘P
   box. The relevance of an extension's rows is a guess by place: `suggest` carries none. Raindrop's real suggestions were not seen (no account in the test

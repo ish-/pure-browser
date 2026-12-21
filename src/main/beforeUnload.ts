@@ -29,9 +29,11 @@ function hostOf(url: string): string {
   try { return new URL(url).host || url; } catch { return url; }
 }
 
-export function watchBeforeUnload(wc: WebContents, win: BrowserWindow): void {
+export function watchBeforeUnload(wc: WebContents, windowOf: () => BrowserWindow): void {
   wc.on('will-prevent-unload', (event) => {
     const reload = reloading.delete(wc);
+    // Asked when it happens: the tab may have moved to another window since (TabManager.moveTabTo).
+    const win = windowOf();
     if (win.isDestroyed()) return;
     const host = hostOf(wc.getURL());
     const response = dialog.showMessageBoxSync(win, {

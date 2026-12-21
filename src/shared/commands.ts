@@ -56,6 +56,10 @@ export const COMMANDS = {
   'tab.toggleKeepAwake': { title: 'Keep Tab Awake / Let It Sleep', category: 'Tabs' },
   // Closes the pages of the window's other tabs that may sleep now: src/main/tabLifecycle.ts
   'tab.sleepOthers': { title: 'Put Other Tabs to Sleep', category: 'Tabs' },
+  // With its page, which goes on running: TabManager.moveTabTo
+  'tab.moveToNewWindow': { title: 'Move Tab to New Window', category: 'Tabs' },
+  // To the window that was in front before this one
+  'tab.moveToWindow': { title: 'Move Tab to Other Window', category: 'Tabs' },
   // Shares the tab in front with MCP agents, or stops sharing it: src/main/agentAccess.ts
   'agent.shareTab': { title: 'Share Tab with Agent / Stop Sharing', category: 'Agent', accelerator: 'CmdOrCtrl+Shift+A' },
   'agent.stopAll': { title: 'Stop Sharing All Tabs with Agents', category: 'Agent' },

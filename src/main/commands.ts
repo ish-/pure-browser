@@ -22,6 +22,10 @@ const isMac = process.platform === 'darwin';
 export interface CommandHost {
   managerFor(win: BrowserWindow): TabManager | undefined;
   createWindow(): void;
+  /** A new window, as ⌘N opens it, but without a tab of its own until one is added before it loads. */
+  openWindow(): BrowserWindow;
+  /** The browser window that was in front before `win`, else any other. */
+  previousWindow(win: BrowserWindow): BrowserWindow | undefined;
   /** Flip a boolean setting and apply it, as the Settings page would. Returns the new value. */
   toggleSetting(key: string): boolean;
   /** A setting's value now. */
@@ -141,6 +145,19 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
     void sleepOtherTabs(manager).then((n) =>
       manager.showToast(n ? `${tabs(n)} put to sleep` : 'No other tabs can sleep now'),
     );
+  },
+  'tab.moveToNewWindow': ({ manager }) => {
+    if (!manager || !host) return;
+    if (manager.getTabsCount() < 2) return manager.showToast('This is the only tab in the window');
+    const target = host.managerFor(host.openWindow());
+    if (target) manager.moveTabTo(target);
+  },
+  'tab.moveToWindow': ({ win, manager }) => {
+    if (!manager || !host || !win) return;
+    const other = host.previousWindow(win);
+    const target = other && host.managerFor(other);
+    if (!target) return manager.showToast('No other window');
+    manager.moveTabTo(target);
   },
   'agent.shareTab': ({ manager }) => {
     if (!manager) return;

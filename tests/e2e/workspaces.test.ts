@@ -152,3 +152,81 @@ describe('⌘⇧T across restarts', () => {
     }
   });
 });
+
+describe('moving a tab to another window', () => {
+  test('Move Tab to Other Window takes the page as it is, and its events follow it', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/one'));
+    await app.eval((ctx, a, url) => ctx.wc(a)!.loadURL(url), a, server.url('/p/two'));
+    await app.waitForLoad(a);
+    await app.eval((ctx, a) => ctx.inPage(ctx.wc(a)!, () => { (window as any).marker = 42; }), a);
+    const before = await app.eval((ctx, a) => ctx.wc(a)!.id, a);
+    const w2 = await newWindow(app);
+    const home2 = (await app.state(w2)).activeTabId!;
+
+    // From window 1: the window in front before it is window 2.
+    await app.eval((ctx) => ctx.win(0).focus());
+    await app.command('tab.moveToWindow', 0);
+    const moved = await app.waitFor((ctx, a, w2) => ctx.state(w2).activeTabId === a && ctx.state(w2), { what: 'the tab in window 2' }, a, w2);
+    assert.deepEqual(moved.openOrder, [home2, a], 'last in open order');
+    assert.ok(!(await app.state(0)).openOrder.includes(a), 'gone from window 1');
+    assert.notEqual((await app.state(0)).activeTabId, null, 'window 1 shows another tab');
+
+    const page = await app.eval((ctx, a, w2) => {
+      const wc = ctx.wc(a, w2)!;
+      return {
+        id: wc.id,
+        window: ctx.electron.BrowserWindow.fromWebContents(wc)?.id === ctx.win(w2).id,
+        inView: ctx.win(w2).contentView.children.includes(ctx.tab(a, w2).view),
+        history: wc.navigationHistory.getAllEntries().map((e) => e.url),
+      };
+    }, a, w2);
+    assert.deepEqual(page, { id: before, window: true, inView: true, history: [server.url('/p/one'), server.url('/p/two')] });
+    assert.equal(await app.eval((ctx, a, w2) => ctx.inPage(ctx.wc(a, w2)!, () => (window as any).marker), a, w2), 42, 'not reloaded');
+
+    // The page's handlers now update window 2: its title, and a window.open of the page.
+    await app.eval((ctx, a, w2) => ctx.inPage(ctx.wc(a, w2)!, () => { document.title = 'renamed'; }), a, w2);
+    await app.waitFor((ctx, a, w2) => ctx.state(w2).tabs.find((t) => t.id === a)?.title === 'renamed', { what: 'the title in window 2' }, a, w2);
+    await app.eval((ctx, a, w2, url) => ctx.inPage(ctx.wc(a, w2)!, (url: string) => { window.open(url); }, url), a, w2, server.url('/p/popup'));
+    const popup = await app.waitFor((ctx, w2) => ctx.state(w2).tabs.length === 3 && ctx.state(w2).activeTabId, { what: 'the popup in window 2' }, w2);
+    assert.equal((await app.state(w2)).tabs.find((t) => t.id === popup)!.openerId, a);
+    assert.equal((await app.state(0)).tabs.length, 1, 'window 1 has only its home tab');
+    await quit(app);
+  });
+
+  test('Move Tab to New Window, and the last tab of a window takes its window with it', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/alone'));
+    await app.command('tab.moveToNewWindow');
+    const w2 = await app.waitFor((ctx) => ctx.windows().length === 2 && 1, { what: 'a new window' });
+    await app.waitFor((ctx, w2) => !ctx.overlay(w2).isLoading(), { what: 'its overlay' }, w2);
+    const s2 = await app.state(w2);
+    assert.deepEqual(s2.openOrder, [a], 'no home tab of its own');
+    assert.equal(s2.activeTabId, a);
+
+    // A window's only tab has nowhere new to go.
+    await app.command('tab.moveToNewWindow', w2);
+    await app.waitForToast('only tab', w2);
+    assert.equal(await app.eval((ctx) => ctx.windows().length), 2);
+
+    // Moved back, it leaves its window empty, and the window closes; ⌘⇧T has nothing.
+    await app.command('tab.moveToWindow', w2);
+    await app.waitFor((ctx) => ctx.windows().length === 1, { what: 'the empty window closed' });
+    assert.equal((await app.state(0)).activeTabId, a);
+    assert.equal(await app.waitForLoad(a), server.url('/p/alone'));
+    assert.equal(await app.eval((ctx) => ctx.mgr().reopenClosedTab()), false);
+    await quit(app);
+  });
+
+  test('a tab asleep moves too, and loads in its new window', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/sleeper'));
+    await app.openTab(server.url('/p/front'));
+    assert.equal(await app.eval((ctx, a) => ctx.mgr().sleepTab(a), a), true);
+    const w2 = await newWindow(app);
+    assert.equal(await app.eval((ctx, a, w2) => ctx.mgr(0).moveTabTo(ctx.mgr(w2), a), a, w2), true);
+    assert.equal(await app.waitForLoad(a, w2), server.url('/p/sleeper'));
+    assert.equal((await app.state(0)).tabs.some((t) => t.id === a), false);
+    await quit(app);
+  });
+});

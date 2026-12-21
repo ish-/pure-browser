@@ -2,7 +2,7 @@ import { app, WebContentsView, BrowserWindow, clipboard } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
-import { trackTab, markActiveTab } from './extensions';
+import { trackTab, markActiveTab, moveTrackedTab } from './extensions';
 import { onTitleBarFocus, setTitleBarInfo, titleBarContents, titleBarInset, TitleBarAction } from './windowControls';
 import { pageColor } from './pageColor';
 import { pageBounds, pageRadius } from './pageBorder';
@@ -140,6 +140,9 @@ interface TimelineLocation {
 const TIMELINE_MAX = 100;
 
 const isDev = process.env.NODE_ENV !== 'production';
+
+/** The manager each tab's page belongs to (initTabView, moveTabTo). */
+const tabOwners = new WeakMap<Electron.WebContents, TabManager>();
 
 /**
  * A new tab that has not painted by then comes to the front anyway, loading or not (see
@@ -465,35 +468,40 @@ export class TabManager {
         javascript: isInternal ? true : settings.enableJavascript !== false,
       }
     });
+    // The manager the tab is in now. A tab moves to another window with its page (moveTabTo), so
+    // the page's handlers ask for it instead of keeping `this`; the tab keeps its id.
+    const wc = view.webContents;
+    tabOwners.set(wc, this);
+    const owner = (): TabManager => tabOwners.get(wc) ?? this;
 
     if (!isInternal) {
       // ── Regular web-tab event handlers ──
       registerContextMenu(view.webContents, {
         openInNewTab: (url) => {
-          this.openTabInBackground(url, id);
-          this.toastOpenedInBackground(url);
+          owner().openTabInBackground(url, id);
+          owner().toastOpenedInBackground(url);
         },
-        openInNewTabAndSwitch: (url) => this.openTab(url, true, id),
+        openInNewTabAndSwitch: (url) => owner().openTab(url, true, id),
       });
 
       // A page whose beforeunload cancels leaving (YouTube Music while it plays) asks, as Chrome
       // does, instead of silently staying put (beforeUnload.ts).
-      watchBeforeUnload(view.webContents, this.mainWindow);
+      watchBeforeUnload(view.webContents, () => owner().mainWindow);
 
       // window.open and links to a new tab become tabs that show the webContents Chromium created for
       // them, so `window.opener`, postMessage and the popup's window.close() keep working (sign-in
       // and payment popups need them). A popup's window.close() destroys its webContents, and the
       // tab closes with it (the 'destroyed' handler below).
       view.webContents.setWindowOpenHandler(({ url, disposition, referrer, postBody }) => {
-        if (this.isInternalUrl(url)) {
-          this.openTab(url, true, id);
+        if (owner().isInternalUrl(url)) {
+          owner().openTab(url, true, id);
           return { action: 'deny' };
         }
         // ⌘-click or middle-click on a link: a background tab, which Chromium gives no opener. Its
         // page loads in a view of our own: one Chromium created never reads hidden, whatever its
         // view does (syncTabVisibility). A window.open() made with ⌘ held loses its opener here.
         if (disposition === 'background-tab') {
-          const newId = this.openTabInBackground(url, id, {
+          const newId = owner().openTabInBackground(url, id, {
             httpReferrer: referrer,
             ...(postBody ? {
               postData: postBody.data,
@@ -501,9 +509,9 @@ export class TabManager {
             } : {}),
           });
           // A shared tab's page shares the tabs it opens (agentAccess.ts).
-          const opened = this.tabs.get(newId)?.view?.webContents;
+          const opened = owner().tabs.get(newId)?.view?.webContents;
           if (opened) shareOpenedTab(view.webContents, opened);
-          this.toastOpenedInBackground(url);
+          owner().toastOpenedInBackground(url);
           return { action: 'deny' };
         }
         return {
@@ -517,24 +525,24 @@ export class TabManager {
             // Electron passes the new webContents in `options`, though its types leave it out.
             const adopt = (options as { webContents?: Electron.WebContents }).webContents;
             if (!adopt) throw new Error('Sygn: window.open without a webContents');
-            const newId = this.openTab(url, true, id, adopt);
+            const newId = owner().openTab(url, true, id, adopt);
             shareOpenedTab(view.webContents, adopt);
-            return this.tabs.get(newId)?.view?.webContents ?? adopt;
+            return owner().tabs.get(newId)?.view?.webContents ?? adopt;
           },
         };
       });
 
       view.webContents.on('page-title-updated', (_e, title) => {
-        const t = this.tabs.get(id);
+        const t = owner().tabs.get(id);
         if (t) {
           t.title = title;
           // At its pinned page: the title it shows when unloaded there (closePinnedTab).
           if (t.pinned && t.url === t.pinned.url) t.pinned.title = title;
-          if (id === this.activeTabId) this.updateTitleBar();
-          this.broadcastTabsUpdate();
-          this.onStateChange();
+          if (id === owner().activeTabId) owner().updateTitleBar();
+          owner().broadcastTabsUpdate();
+          owner().onStateChange();
           // An error page's title (the host) is no visit.
-          if (!showsLoadError(view.webContents)) this.historyManager.addVisit(t.url, title);
+          if (!showsLoadError(view.webContents)) owner().historyManager.addVisit(t.url, title);
         }
       });
 
@@ -544,18 +552,18 @@ export class TabManager {
       view.webContents.on('page-favicon-updated', (_e, urls) => {
         const request = ++iconRequest;
         loadFavicon(view.webContents.session, urls).then(icon => {
-          const t = this.tabs.get(id);
+          const t = owner().tabs.get(id);
           if (!t || request !== iconRequest || t.favicon === icon) return;
           t.favicon = icon;
           if (t.pinned && t.url === t.pinned.url) t.pinned.favicon = icon;
-          if (id === this.activeTabId) this.updateTitleBar();
-          this.broadcastTabsUpdate();
-          this.onStateChange();
+          if (id === owner().activeTabId) owner().updateTitleBar();
+          owner().broadcastTabsUpdate();
+          owner().onStateChange();
         });
       });
 
       view.webContents.on('did-navigate', (_e, url) => {
-        const t = this.tabs.get(id);
+        const t = owner().tabs.get(id);
         if (t) {
           // Another site's icon is not this page's: none until the page lists its own.
           if (originOf(url) !== originOf(t.url)) {
@@ -567,31 +575,31 @@ export class TabManager {
           // entry's title, else its file name or address. A page without <title> (an image, a
           // text file, a video) never does, and kept the title of the page before it.
           t.title = view.webContents.getTitle();
-          this.syncNavHistory(t);
-          if (id === this.activeTabId) this.recordLocation();
-          this.broadcastTabsUpdate();
-          this.onStateChange();
-          this.historyManager.addVisit(url, t.title);
+          owner().syncNavHistory(t);
+          if (id === owner().activeTabId) owner().recordLocation();
+          owner().broadcastTabsUpdate();
+          owner().onStateChange();
+          owner().historyManager.addVisit(url, t.title);
         }
       });
 
       view.webContents.on('did-navigate-in-page', (_e, url, isMainFrame) => {
-        const t = this.tabs.get(id);
+        const t = owner().tabs.get(id);
         // A subframe's fragment change is not the tab's: only the main frame moves the tab.
         if (t && isMainFrame) {
           t.url = url;
-          this.syncNavHistory(t);
-          if (isMainFrame && id === this.activeTabId) this.recordLocation();
-          this.broadcastTabsUpdate();
-          this.onStateChange();
-          this.historyManager.addVisit(url, t.title);
+          owner().syncNavHistory(t);
+          if (isMainFrame && id === owner().activeTabId) owner().recordLocation();
+          owner().broadcastTabsUpdate();
+          owner().onStateChange();
+          owner().historyManager.addVisit(url, t.title);
         }
       });
 
       // A failed load commits an error page under the failed URL, with no did-navigate
       // (loadErrors.ts): the tab moves there all the same, and preload-tab draws the page.
       watchLoadErrors(view.webContents, () => {
-        const t = this.tabs.get(id);
+        const t = owner().tabs.get(id);
         if (!t || view.webContents.isDestroyed()) return;
         const url = view.webContents.getURL();
         if (originOf(url) !== originOf(t.url)) {
@@ -599,24 +607,24 @@ export class TabManager {
           iconRequest++;
         }
         t.url = url;
-        this.syncNavHistory(t);
-        if (id === this.activeTabId) {
-          this.recordLocation();
-          this.updateTitleBar();
+        owner().syncNavHistory(t);
+        if (id === owner().activeTabId) {
+          owner().recordLocation();
+          owner().updateTitleBar();
         }
-        this.broadcastTabsUpdate();
-        this.onStateChange();
+        owner().broadcastTabsUpdate();
+        owner().onStateChange();
       });
 
       // HTTP authentication: the overlay's sign-in prompt (httpAuth.ts), once this tab is in front.
       view.webContents.on('login', (event, details, authInfo, callback) => {
         event.preventDefault();
         queueAuthRequest(view.webContents, details, authInfo, callback);
-        if (id === this.activeTabId && this.currentMode === 'hidden') this.setUiMode('auth');
+        if (id === owner().activeTabId && owner().currentMode === 'hidden') owner().setUiMode('auth');
       });
 
       // After the handlers above, which update tab.url first.
-      const refreshTitleBar = () => { if (id === this.activeTabId) this.updateTitleBar(); };
+      const refreshTitleBar = () => { if (id === owner().activeTabId) owner().updateTitleBar(); };
       view.webContents.on('did-start-loading', refreshTitleBar);
       view.webContents.on('did-stop-loading', refreshTitleBar);
       view.webContents.on('did-navigate', refreshTitleBar);
@@ -624,8 +632,8 @@ export class TabManager {
 
       // The page dims while it navigates away (pageLoadDim.ts). A finished or failed load counts as
       // painted, for pages that never paint content (blank, an error, a download).
-      dimWhileNavigating(view.webContents, () => this.pageLoadDim());
-      view.webContents.on('did-stop-loading', () => this.tabPainted(view.webContents));
+      dimWhileNavigating(view.webContents, () => owner().pageLoadDim());
+      view.webContents.on('did-stop-loading', () => owner().tabPainted(view.webContents));
 
       // Apply page zoom setting to new tab
       if (settings.pageZoom && settings.pageZoom !== 100) {
@@ -658,9 +666,9 @@ export class TabManager {
 
     if (tab.muted) view.webContents.setAudioMuted(true);
     // Keeps the switcher's audio icon current while it is open.
-    view.webContents.on('audio-state-changed', () => this.broadcastTabsUpdate());
-    view.webContents.on('render-process-gone', (_e, details) => void this.tabCrashed(id, details));
-    view.webContents.on('unresponsive', () => void this.tabHung(id));
+    view.webContents.on('audio-state-changed', () => owner().broadcastTabsUpdate());
+    view.webContents.on('render-process-gone', (_e, details) => void owner().tabCrashed(id, details));
+    view.webContents.on('unresponsive', () => void owner().tabHung(id));
     // What keeps the page as it is: sound, the camera, an unread count in its title (tabLifecycle.ts).
     watchTabForLifecycle(view.webContents);
     // Runs as if in front, focused too (tabKeepAwake.ts).
@@ -670,7 +678,7 @@ export class TabManager {
     // echo (removeTab) then finds nothing. Not while the window closes: main.ts has dropped this
     // manager by then, nor for a tab put to sleep: sleepTab takes its view away first.
     view.webContents.once('destroyed', () => {
-      if (!this.windowClosing && this.tabs.get(id)?.view === view) this.closeTabOrUnload(id);
+      if (!owner().windowClosing && owner().tabs.get(id)?.view === view) owner().closeTabOrUnload(id);
     });
 
     tab.view = view;
@@ -1549,6 +1557,75 @@ export class TabManager {
     }
     if (tab.keepAwake && !tab.view) this.wakeInBackground(id);
     this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  /**
+   * Move a tab to another window's manager with its page, which goes on running: its history,
+   * scroll and script state stay (a WebContentsView moves to another window with addChildView;
+   * tested on Electron 45.8). The tab keeps its id. Its opener stays behind, and the tabs it opened
+   * count as opened by that opener, as when it closes. It becomes the target's active tab, in
+   * front. This window shows the tab before it in MRU order, or closes if none is left.
+   * False if there is nothing to move.
+   */
+  public moveTabTo(target: TabManager, id: string | null = this.activeTabId): boolean {
+    const tab = id ? this.tabs.get(id) : undefined;
+    if (!id || !tab || target === this || target.mainWindow.isDestroyed()) return false;
+    const wasActive = id === this.activeTabId;
+    // Find, Go to Heading and the sign-in prompt hold the active tab's page.
+    if (wasActive && this.currentMode !== 'hidden') this.hideUi();
+    // A tab it covers shows now (un-dimming it); one waiting itself goes unseen.
+    if (this.pendingShow?.coverId === id) this.endPendingShow(true);
+    else if (this.pendingShow?.tabId === id) this.endPendingShow(false);
+
+    this.tabs.delete(id);
+    let reparented = false;
+    for (const t of this.tabs.values()) {
+      if (t.openerId === id) { t.openerId = tab.openerId; reparented = true; }
+    }
+    tab.openerId = undefined;
+    this.openOrder = this.openOrder.filter(tid => tid !== id);
+    this.switchHistory = this.switchHistory.filter(tid => tid !== id);
+    this.forgetLocations(id);
+    if (wasActive) this.activeTabId = null;
+
+    const wc = tab.view?.webContents;
+    if (tab.view && wc && !wc.isDestroyed()) {
+      tabOwners.set(wc, target);
+      if (this.painted.has(wc)) target.painted.add(wc);
+      this.tabFramed(wc);
+      try {
+        this.mainWindow.contentView.removeChildView(tab.view);
+      } catch (e) {}
+      moveTrackedTab(wc, target.mainWindow);
+    }
+    target.receiveTab(tab);
+
+    if (!wasActive) {
+      this.broadcastTabsUpdate();
+      if (reparented) this.updateTitleBar();
+    } else if (this.switchHistory.length > 0) {
+      this.switchToTab(this.switchHistory[0]);
+    } else {
+      this.mainWindow.close();
+    }
+    this.onStateChange();
+    return true;
+  }
+
+  /** A tab moved here from another window (moveTabTo): last in open order, in front. */
+  private receiveTab(tab: TabData) {
+    this.tabs.set(tab.id, tab);
+    this.openOrder.push(tab.id);
+    this.sortPinnedFirst();
+    if (tab.view) {
+      // On top for now: switchToTab puts it in its place.
+      this.mainWindow.contentView.addChildView(tab.view);
+      this.updateBounds();
+    }
+    this.switchToTab(tab.id);
+    this.broadcastTabsUpdate();
+    this.mainWindow.focus();
     this.onStateChange();
   }
 

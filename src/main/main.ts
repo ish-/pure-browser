@@ -85,6 +85,8 @@ const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 // icon, and Finder, the Dock tooltip and the menu bar's app name still come from the bundle.
 const APP_ICON = path.join(app.getAppPath(), 'resources', 'icon.png');
 const windowManagers = new Map<number, TabManager>();
+/** Browser windows by when they were last in front, the latest first (Move Tab to Other Window). */
+let windowFocusOrder: number[] = [];
 let isQuitting = false;
 const historyManager = new HistoryManager();
 // The end-to-end tests (tests/e2e) reach the windows' tabs through the main process's inspector.
@@ -596,6 +598,10 @@ function createWindow(initialState?: WindowState) {
 
   const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, () => browserSettings, initialState);
   windowManagers.set(mainWindow.id, manager);
+  const windowId = mainWindow.id;
+  const toFront = () => { windowFocusOrder = [windowId, ...windowFocusOrder.filter(id => id !== windowId)]; };
+  toFront();
+  mainWindow.on('focus', toFront);
   // A new window comes to the front: the View menu's checkbox shows its title bar.
   syncTitleBarMenuItem(mainWindow);
 
@@ -626,6 +632,7 @@ function createWindow(initialState?: WindowState) {
   });
 
   mainWindow.on('closed', () => {
+    windowFocusOrder = windowFocusOrder.filter(id => id !== windowId);
     if (windowManagers.size === 0 && !isQuitting) {
       if (process.platform !== 'darwin') {
         app.quit();
@@ -1372,6 +1379,11 @@ app.whenReady().then(async () => {
   setupCommands({
     managerFor: (win) => windowManagers.get(win.id),
     createWindow: () => createWindow(),
+    openWindow: () => createWindow(),
+    previousWindow: (win) => {
+      const id = [...windowFocusOrder, ...windowManagers.keys()].find(id => id !== win.id && windowManagers.has(id));
+      return id === undefined ? undefined : BrowserWindow.fromId(id) ?? undefined;
+    },
     toggleSetting,
     setting: (key) => browserSettings[key],
     toggleTitleBar,
