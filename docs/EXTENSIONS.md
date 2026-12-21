@@ -396,7 +396,8 @@ Two Electron problems. Both have open fixes from the library's author, unmerged 
    45 and 46). The workaround is already in `syncWebRequestHandlers()` (`src/main/main.ts`): DNT/GPC
    headers, third-party cookie stripping and image blocking register their listener only while the
    setting is on. Settings shows a note on those three toggles. A change applies to pages loaded
-   afterwards.
+   afterwards. `tests/e2e/extensions.test.ts` checks it on every run (Electron 45.8.0): a dynamic
+   block rule blocks; with Do Not Track on, a reloaded page loads; off again, it is blocked.
 
 Options until #55729 lands:
 
@@ -523,7 +524,14 @@ still there; perhaps Electron keeps dynamic scripts across restarts where Chrome
 
 ## 6. Testing recipe
 
-Test against an isolated profile, never your real `userData`. Drive the app through CDP:
+`tests/e2e/extensions.test.ts` runs on every `npm run test:e2e`: it writes a probe extension of
+its own into the profile (with a `key`, since the loader takes no unpacked extension), and checks
+that it loads and is listed, its content script runs on its site only, the worker's messages carry
+the tab, `onInstalled` gives install and, after a new version and a restart, update with the
+version before, `chrome.tabs.query`, `create` and `remove` keep both orderings whole, and the DNR
+gap above. Not in it: the Web Store install, popups, context menus, updates over the network.
+
+By hand, test against an isolated profile, never your real `userData`. Drive the app through CDP:
 
 ```sh
 NODE_ENV=production node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . \
