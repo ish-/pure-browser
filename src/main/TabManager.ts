@@ -19,6 +19,7 @@ import { queueAuthRequest, nextAuthRequest, answerAuth, cancelAuth } from './htt
 import type { TaskPages } from './tasks';
 import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
+import { newTabId, noteTabIds } from './tabIds';
 import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
@@ -139,7 +140,7 @@ const TIMELINE_MAX = 100;
 
 /** A closed tab, as Cmd+Shift+T brings it back (reopenClosedTab). */
 type ClosedTab = TabManagerState['tabs'][number] & {
-  /** Window it was closed in: its opener and position count only there (tab ids are per window). */
+  /** Window it was closed in: its position counts only there. */
   windowId: number;
   /** Its place in that window's openOrder. */
   openIndex: number;
@@ -188,7 +189,6 @@ export class TabManager {
   private activeTabId: string | null = null;
   private mainWindow: BrowserWindow;
   private uiView: WebContentsView;
-  private tabCounter = 0;
   public currentMode: UiMode = 'hidden';
   private onStateChange: () => void;
   private historyManager: HistoryManager;
@@ -240,11 +240,8 @@ export class TabManager {
         const entries = navHistory?.entries.length ? navHistory.entries : [tab.url];
         const currentIndex = Math.min(Math.max(navHistory?.currentIndex ?? 0, 0), entries.length - 1);
         this.tabs.set(tab.id, { ...tab, navHistory: { entries, currentIndex }, savedEntries: navEntries, lastSeenAt: tab.lastSeenAt ?? Date.now() });
-        const numericId = parseInt(tab.id.replace('tab-', ''));
-        if (!isNaN(numericId) && numericId >= this.tabCounter) {
-          this.tabCounter = numericId + 1;
-        }
       });
+      noteTabIds(this.tabs.keys());
       this.activeTabId = initialState.activeTabId;
 
       // Restore open order (visual order)
@@ -714,7 +711,7 @@ export class TabManager {
     }
 
     const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
-    const id = `tab-${this.tabCounter++}`;
+    const id = newTabId();
 
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
     
@@ -754,7 +751,7 @@ export class TabManager {
    */
   public openTabInBackground(url: string, openerId?: string, load?: Electron.LoadURLOptions): string {
     const finalUrl = url.includes('://') ? url : `https://${url}`;
-    const id = `tab-${this.tabCounter++}`;
+    const id = newTabId();
 
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, load });
     
@@ -1658,7 +1655,7 @@ export class TabManager {
 
     // A pinned tab's page (closePinnedTab) goes back into that tab, while it is still pinned and
     // unloaded; otherwise it opens as a tab of its own.
-    const pinnedTab = sameWindow && closed.pinnedId ? this.tabs.get(closed.pinnedId) : undefined;
+    const pinnedTab = closed.pinnedId ? this.tabs.get(closed.pinnedId) : undefined;
     if (pinnedTab?.pinned && !pinnedTab.view) {
       Object.assign(pinnedTab, {
         url: closed.url,
@@ -1678,7 +1675,7 @@ export class TabManager {
       return true;
     }
 
-    const id = `tab-${this.tabCounter++}`;
+    const id = newTabId();
     this.tabs.set(id, {
       id,
       url: closed.url,
@@ -1686,7 +1683,7 @@ export class TabManager {
       favicon: closed.favicon,
       navHistory: { entries, currentIndex },
       savedEntries: closed.navEntries,
-      openerId: sameWindow && closed.openerId && this.tabs.has(closed.openerId) ? closed.openerId : undefined,
+      openerId: closed.openerId && this.tabs.has(closed.openerId) ? closed.openerId : undefined,
     });
 
     if (sameWindow && closed.openIndex >= 0) {
@@ -1726,7 +1723,7 @@ export class TabManager {
       this.openInternalPage(archived.url);
       return;
     }
-    const id = `tab-${this.tabCounter++}`;
+    const id = newTabId();
     const entries = archived.navHistory?.entries.length ? archived.navHistory.entries : [archived.url];
     const currentIndex = Math.min(Math.max(archived.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
     this.tabs.set(id, {
@@ -1905,7 +1902,7 @@ export class TabManager {
       }
     }
     // Create new tab
-    const id = `tab-${this.tabCounter++}`;
+    const id = newTabId();
     this.tabs.set(id, { id, url, title: internalPageTitle(url), navHistory: { entries: [url], currentIndex: 0 }, openerId });
     const openerIndex = openerId ? this.openOrder.indexOf(openerId) : -1;
     if (openerIndex >= 0) this.openOrder.splice(openerIndex + 1, 0, id);

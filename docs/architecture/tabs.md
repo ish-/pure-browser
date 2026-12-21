@@ -4,6 +4,7 @@ How a window keeps its tabs. Freezing, sleeping and archiving: [tab-lifecycle.md
 
 ## Orderings
 
+- Tab ids (`tab-<n>`, `src/main/tabIds.ts`) are unique across the windows of the app and kept in the session: `newTabId` counts on from the highest id read from disk (`noteTabIds`). They were counted per window before, so `loadSession` gives the tabs of an older session that share an id with an earlier window new ones (`uniqueTabIds`), openers included. The tab id that extensions see is another one, the webContents id.
 - There are two orderings: `openOrder` (creation and visual order, used by the switcher's `search` intent from Cmd+P and Cmd+E) and `switchHistory` (MRU, with index 0 as the current tab, used by Ctrl+Tab's `navigate` intent and for choosing the fallback when a tab closes). Every tab add or remove must update both.
 
 ## Back and forward
@@ -20,7 +21,7 @@ How a window keeps its tabs. Freezing, sleeping and archiving: [tab-lifecycle.md
 
 ## Closing and reopening
 
-- Every tab that goes through `closeTab` (⌘W, back to the opener, extensions, agents) is pushed onto `closedTabs`, an app-wide stack of the last 25 that is kept in memory only. Each entry is saved in the same shape as a session tab, `navEntries` with page state included. Cmd+Shift+T (`reopenClosedTab`) restores it as a new tab id through `initTabView`'s restore path. The tab gets back its `openIndex` and its opener only in the window it was closed in, because tab ids are per window. Closing a whole window records nothing.
+- Every tab that goes through `closeTab` (⌘W, back to the opener, extensions, agents) is pushed onto `closedTabs`, an app-wide stack of the last 25 that is kept in memory only. Each entry is saved in the same shape as a session tab, `navEntries` with page state included. Cmd+Shift+T (`reopenClosedTab`) restores it as a new tab id through `initTabView`'s restore path. The tab gets back its `openIndex` only in the window it was closed in, and its opener, or the pinned tab it was closed from, wherever that tab is still open in the window it reopens in. Closing a whole window records nothing.
 - Closing the active tab (unless the overlay stays open) fades it out over the tab that takes its place (`src/main/tabCloseFade.ts`): `closeTab` drops the tab from state at once, but its view goes back on top for 180 ms with a transparent base background and a user stylesheet animating `:root` opacity, and only then is removed and closed. Views have no opacity, and Chromium paints the canvas background outside the root's `opacity` and `filter`, so for the fade that background moves into fixed `:root::before`/`::after` boxes.
 
 ## Page load effect and first paint

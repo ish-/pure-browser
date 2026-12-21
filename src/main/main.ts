@@ -2,6 +2,7 @@ import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState } from './TabManager';
+import { newTabId, noteTabIds, uniqueTabIds } from './tabIds';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
@@ -631,7 +632,7 @@ function createWindow(initialState?: WindowState) {
 function createWindowWithUrls(urls: string[], bounds: Partial<Electron.Rectangle> = {}) {
   if (urls.length === 0) return createWindow();
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-  const tabs = urls.map((url, i) => ({ id: `tab-${i}`, url, title: url }));
+  const tabs = urls.map((url) => ({ id: newTabId(), url, title: url }));
   return createWindow({
     tabs,
     openOrder: tabs.map(t => t.id),
@@ -1335,7 +1336,10 @@ function loadSession() {
         // Filter out empty windows
         const validWindows = data.windows.filter(w => w.tabs && w.tabs.length > 0);
         if (validWindows.length > 0) {
-          validWindows.forEach(w => createWindow(w));
+          // Ids were counted per window before, so windows of an older session may share them.
+          noteTabIds(validWindows.flatMap(w => w.tabs.map(t => t.id)));
+          const taken = new Set<string>();
+          validWindows.forEach(w => createWindow(uniqueTabIds(w, taken)));
           return true;
         }
       }
