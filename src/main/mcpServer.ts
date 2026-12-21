@@ -144,8 +144,32 @@ async function actOnTab(tabId: unknown, act: (wc: WebContents) => Promise<string
   const wc = sharedTab(num(tabId, 'tabId'), true).webContents;
   const before = new Set(sharedTabs().map((t) => t.webContents.id));
   const done = await act(wc);
-  const opened = sharedTabs().filter((t) => !before.has(t.webContents.id)).map(openedLine);
+  const openedIds = sharedTabs().map((t) => t.webContents).filter((o) => !before.has(o.id));
+  // A tab without its first page has no site yet, so it reads as paused (agentTabState).
+  await Promise.all(openedIds.map((o) => firstPage(o, OPENED_PAGE_WAIT_MS)));
+  const opened = sharedTabs().filter((t) => openedIds.includes(t.webContents)).map(openedLine);
   return [done, ...opened, tabStatus(wc)].join('\n');
+}
+
+/** How long a tab the page opened may take to get its first page before it is described. */
+const OPENED_PAGE_WAIT_MS = 5_000;
+
+/** Resolves once `wc` has a page (its first navigation committed or failed), or after `ms`. */
+function firstPage(wc: WebContents, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (wc.isDestroyed() || wc.getURL()) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      wc.removeListener('did-navigate', done);
+      wc.removeListener('did-fail-load', done);
+      wc.removeListener('destroyed', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    wc.on('did-navigate', done);
+    wc.on('did-fail-load', done);
+    wc.on('destroyed', done);
+  });
 }
 
 /** After open_tab or navigate: where the tab is, and a dialog that holds up its load. */

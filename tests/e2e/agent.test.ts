@@ -87,8 +87,13 @@ let uploadFile: string;
 before(async () => {
   server = await new TestServer().start();
   server.route('/opener', html('opener', `
-    <a href="/p/same-child" target="_blank">Same-site child</a>
+    <a href="/slow-child" target="_blank">Same-site child</a>
     <a href="${server.otherOrigin('/p/cross-child')}" target="_blank">Cross-site child</a>`));
+  // Answers late: the click on its link returns before the tab has a page, so before it has a site.
+  server.route('/slow-child', (_req, res) => setTimeout(() => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(html('same-child'));
+  }, 1500));
   server.route('/form', html('form', '<input type="file" id="f" aria-label="Attachment">'));
   app = await launch();
   home = (await app.state()).openOrder[0];
@@ -234,7 +239,7 @@ describe('sites', () => {
     const same = await agent.ok('click', { tabId, ref: await refOf(tabId, /link "Same-site child"/) });
     const sameId = Number(/opened tab (\d+)/.exec(same)?.[1]);
     assert.match(same, /\(shared with you\)/);
-    assert.equal(await agent.ok('evaluate', { tabId: sameId, expression: 'document.title' }), 'same-child');
+    assert.equal(await agent.ok('evaluate', { tabId: sameId, expression: 'location.pathname' }), '/slow-child');
 
     const cross = await agent.ok('click', { tabId, ref: await refOf(tabId, /link "Cross-site child"/) });
     const crossId = Number(/opened tab (\d+)/.exec(cross)?.[1]);
