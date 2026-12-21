@@ -4,13 +4,14 @@ Build, run, test and code conventions. How the app is built: the docs in [archit
 
 ## Commands
 
-There is no test runner and no linter.
+There is no linter. The tests are end-to-end: [End-to-end tests](#end-to-end-tests) below.
 
 - `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then launches Electron after `sleep 2`.
 - `npm run build`: main → `dist/main/sygn.js` (Vite names it after `name` in `package.json`), preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
 - `npm start`: runs `electron .` (the entry is `main` in `package.json`).
 - `npm run build:main`, `npm run build:preload`, `npm run build:renderer`: rebuild a single target. `npm run dev:main` and `npm run dev:preload` are `--watch` variants that `npm run dev` does not use.
-- Typecheck with `npx tsc --noEmit`. Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
+- `npm run test:e2e`: builds the app into a temp folder and runs `tests/e2e`, see below.
+- Typecheck with `npm run typecheck` (`tsc --noEmit` for `src`, and again for `tests/e2e` with its own tsconfig). Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
 - `better-sqlite3` 13 is N-API and ships prebuilt binaries, so nothing is rebuilt against Electron on install. Since Electron 42 the `electron` package downloads its binary on the first run of `electron`, not at install.
 
 ## Build targets
@@ -38,6 +39,18 @@ There are three build targets, each with its own Vite config: `vite.main.config.
 - Synthetic input over CDP: a trackpad pinch is `Input.synthesizePinchGesture` with `gestureSourceType: 'mouse'`; a swipe is a run of `Input.dispatchMouseEvent` `mouseWheel` events every 16 ms (rising, steady, then decaying ×0.88 as inertia), with the Alt modifier for the swipe across tabs; a file drop is `Input.dispatchDragEvent` with `files`.
 - Menu accelerators need a focused window: call the menu item's `click()` instead (EXTENSIONS.md §6). A native context menu cannot be clicked over CDP: see [Context menus](architecture/overlay.md#context-menus).
 - `TabManager.findQuery` answers only in the `'find'` mode: run `browserAPI.runCommand('page.find')` from the overlay page first.
+
+## End-to-end tests
+
+`tests/e2e/*.test.ts`, run by `node --test` (Node runs the TypeScript itself, so only erasable syntax: no enums, namespaces or constructor parameter properties). `npm run test:e2e` builds the three targets into a temp folder (not `dist/`), then runs the files three at a time, each in a process of its own with an app instance of its own on a temp profile. `npm run test:e2e -- tabs session` runs the files whose path contains `tabs` or `session`; options starting with `--` go to `node --test` (`--test-name-pattern=…`). `SYGN_E2E_APP=<dir>` tests an app folder built earlier, `SYGN_E2E_KEEP=1` keeps the build and the profiles, `SYGN_E2E_VERBOSE=1` prints the apps' output, `SYGN_E2E_ONSCREEN=1` leaves the windows on screen.
+
+- **How a test drives the app** (`tests/e2e/lib/app.ts`). Electron runs with `--inspect=0 --remote-debugging-port=0` (random ports, read from its stderr) and `SYGN_E2E=1`, which makes `main.ts` put `windowManagers`, `historyManager` and the settings on `globalThis.__sygnE2E`. `app.eval(fn, ...args)` runs `fn(ctx, ...args)` in the main process over the inspector: `fn` is sent as source, so it sees only `ctx` and its arguments, never the test file's variables. `ctx` has `mgr(i)` (window `i`'s `TabManager`, private fields included), `state(i)` (`getState()`), `wc(tabId)`, `overlay(i)`, `command(id)` (`browserAPI.runCommand`, a command as its hotkey runs it). `app.inTab` and `app.inOverlay` run a function in a page; `app.click`, `app.type` and `app.press` send trusted input with `sendInputEvent`; `app.pageCdp(webContentsId)` opens a CDP session on a page, and `app.pageText` reads text in closed shadow roots (the error page).
+- **Waiting.** `app.waitFor(fn)` polls `fn` in main until it is truthy; `app.poll` does the same in the test. No fixed sleeps: Chromium writes scroll positions and form values into an entry's page state a second or more after the change, more under load, so `app.commitPageState(tabId, change)` waits until it has.
+- **Isolation.** Each file starts its instance in `before` and quits it in `after`; most files reset to one tab in `beforeEach`. `app.restart()` quits and starts again on the same profile; the `settings` and `session` options of `launch` write `settings.json` / `session.json` before the start. Test pages come from `TestServer` (`lib/server.ts`); `127.0.0.1` and `localhost` on its port are two sites.
+- **Dialogs.** `app.stubDialogs(answers)` replaces `dialog.showMessageBox` and `showMessageBoxSync` (permission prompts, the crash and `beforeunload` sheets) and records them for `app.dialogs()`.
+- **Exceptions in main.** An exception nothing catches would show Electron's "Uncaught Exception" box, which holds the process, a quit too, until clicked. The harness prints it instead, and `app.quit()` fails the file on it.
+- **Measured pitfalls.** The inspector runs an evaluation as a V8 interrupt, which can land in the middle of main's synchronous code (a test saw `openTab`'s new tab in `tabs` but not yet active): `app.eval` waits for a task of its own first. A test window in the background is not key, so `webContents.isFocused()` reads false whatever the app does: check that the app called `focus()` instead. The windows are moved off the left edge of the screen, as far as macOS lets them (a 40 px strip stays), out of the way of the user's pointer and keyboard; their pages stay `visible` and draw at 60 fps there (measured). A test window still takes the keyboard when it opens.
+- Not covered: the swipe and pinch gestures, the title bar strip's auto-hide, the ⌥ link hint, the tab switcher's own UI, extensions and the agent server.
 
 ## Conventions
 

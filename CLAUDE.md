@@ -8,7 +8,7 @@ Sygn is a keyboard-first browser with no tab bar or address bar, built on Electr
 
 ## Commands
 
-No test runner, no linter. Typecheck with `npx tsc --noEmit`: the Vite build strips types without checking them.
+No linter. `npm run test:e2e` runs the end-to-end tests (`tests/e2e`, [how they work](docs/DEVELOPER_GUIDE.md#end-to-end-tests)); `npm run typecheck` checks the types of `src` and the tests: the Vite build strips types without checking them.
 
 - `npm run dev`: main and preload built once, the renderer on the Vite dev server with HMR, then Electron. Main and preload are not watched: after editing `src/main/**` or `src/preload/**`, rebuild that target (`npm run build:main`, `npm run build:preload`) and restart Electron.
 - `npm run build`, then `NODE_ENV=production npm start` to run the built renderer (without `NODE_ENV` it still loads `localhost:5173`).

@@ -85,6 +85,10 @@ const APP_ICON = path.join(app.getAppPath(), 'resources', 'icon.png');
 const windowManagers = new Map<number, TabManager>();
 let isQuitting = false;
 const historyManager = new HistoryManager();
+// The end-to-end tests (tests/e2e) reach the windows' tabs through the main process's inspector.
+if (process.env.SYGN_E2E === '1') {
+  Object.assign(globalThis, { __sygnE2E: { windowManagers, historyManager, settings: () => browserSettings } });
+}
 
 /* ────── Settings persistence ────── */
 const DEFAULT_SETTINGS: Record<string, any> = {
