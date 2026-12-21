@@ -281,6 +281,9 @@ export class TabManager {
     this.mainWindow.on('enter-html-full-screen', () => this.updateBounds());
     this.mainWindow.on('leave-html-full-screen', () => this.updateBounds());
     this.mainWindow.on('close', () => { this.windowClosing = true; });
+    // A view's webContents outlives its window unless closed (measured, Electron 45): the overlay
+    // and each tab's page kept their renderer, ~70 MB apiece, until quit.
+    this.mainWindow.on('closed', () => this.closePages());
 
     // The window's own webContents (the title bar strip, or an empty page while the strip is not
     // pinned, windowControls.ts) has nothing to type into, yet takes the keyboard: when the strip loads, on a click on
@@ -2233,6 +2236,12 @@ export class TabManager {
   public openTabForExtension(url: string, active: boolean): Electron.WebContents | undefined {
     const id = this.isInternalUrl(url) || active ? this.openTab(url, true) : this.openTabInBackground(url);
     return this.tabs.get(id)?.view?.webContents;
+  }
+
+  /** On the window's 'closed': the overlay's page and every tab's. windowClosing keeps their 'destroyed' handlers from closing tabs. */
+  private closePages() {
+    const pages = [this.uiView.webContents, ...[...this.tabs.values()].map(t => t.view?.webContents)];
+    for (const wc of pages) if (wc && !wc.isDestroyed()) wc.close();
   }
 
   /* ────── Agents (agentAccess.ts) ────── */

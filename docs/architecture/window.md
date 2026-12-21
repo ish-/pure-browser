@@ -7,6 +7,8 @@ Each window, created in `createWindow` in `src/main/main.ts`, has:
 - one `uiView` `WebContentsView` with the `preload-ui` preload, which hosts the overlay renderer (`src/renderer`, component `App`);
 - one `WebContentsView` per tab, created lazily in `TabManager.initTabView`. A restored tab does not load until you switch to it (one kept awake does, behind the others). Only the tab in front, a tab waiting under it (`pendingShow`), tabs kept awake and tabs shared with an agent are visible; every other tab view is hidden with `setVisible(false)` (`TabManager.syncTabVisibility`), so its page reads `hidden`, draws no frames and runs throttled timers, as a background tab does in Chrome. A view covered by another is still `visible` to Chromium, with `requestAnimationFrame` at 60 fps. A webContents Chromium created (an adopted one, see [tabs.md](tabs.md#openers-and-popups)) never reads `hidden`, whatever its view does, even taken out of the window: those tabs keep rendering in the background.
 
+Closing the window destroys only its own webContents: a `WebContentsView`'s page, attached or not, keeps its renderer until closed (measured on Electron 45.8). So on `closed` `TabManager.closePages` closes the overlay's page and every tab's; before that each closed window left them running until quit, ~70 MB per page in the task manager.
+
 ## Z-order and visibility
 
 Z-order is managed with `addChildView`: the last view added ends up on top, and adding a view that is already a child only moves it, to that index of the resulting list (`TabManager.placeUnder`). Do not remove a tab's view to reorder it: removing hides its page, and it gets `visibilitychange` twice. The overlay is hidden by removing `uiView` from the window, not with CSS (see `TabManager.setUiMode`).
