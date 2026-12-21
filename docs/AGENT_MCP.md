@@ -22,7 +22,7 @@ If the browser was not running when the agent started, start it and reconnect th
 
 Nothing is shared at first. A tab becomes shared in one of two ways:
 
-1. **You share it.** Cmd+Shift+A (File → Share Tab with Agent / Stop Sharing, or the command palette) shares the tab in front with the site it is on. Pressing it again stops sharing.
+1. **You share it.** Cmd+Shift+A (File → Share Tab with Agent / Stop Sharing, or the command palette) shares the tab in front with the site it is on. Pressing it again stops sharing. Share with Agents / Stop Sharing with Agents in a tab's right-click menu in the Cmd+P switcher does the same for that tab, in front or not.
 2. **The agent asks, you allow.** `open_tab` shows a prompt with the URL, and the agent waits for your answer. Deny is the default button, so pressing Enter while you type elsewhere does not allow anything.
 
 Access is per tab and per site. If a shared tab moves to another site (a link, a redirect, or you typing an address), it is **paused**: the agent sees its URL and nothing else. The agent can ask for that site with `request_access`, or you can press Cmd+Shift+A in the tab. A `navigate` to a site the tab is not yet allowed on asks first as well.

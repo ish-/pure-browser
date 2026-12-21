@@ -26,7 +26,7 @@ import {
 } from './extensionUpdates';
 import { EMPTY_FIND_RESULT, FindOptions } from './findInPage';
 import { EMPTY_OUTLINE } from './pageOutline';
-import { setupCommands, runCommand, commandMenuItem, commandStates } from './commands';
+import { setupCommands, runCommand, runTabAction, copyLink, commandMenuItem, commandStates } from './commands';
 import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
 import { setWindowControls, titleBarModeOf, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone, setDownloadsIndicator, showDownloadStarted } from './windowControls';
@@ -858,6 +858,19 @@ ipcMain.on('tab:set-keep-awake', (event, tabId: unknown, on: unknown) => {
 ipcMain.on('tab:move', (event, tabId: unknown, beforeId: unknown, pinned: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) windowManagers.get(win.id)?.moveTab(String(tabId), typeof beforeId === 'string' ? beforeId : null, pinned === true);
+});
+
+// A tab's right-click menu in the switcher: a command that acts on the tab in front, for the row's tab (commands.ts)
+ipcMain.on('tab:action', (event, tabId: unknown, action: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win) runTabAction(action, win, String(tabId));
+});
+
+// Its Copy URL and Copy as Markdown Link, for any row: a tab of this space or another, or an archived one
+ipcMain.on('ui:copy-link', (event, url: unknown, title: unknown, markdown: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const manager = win ? windowManagers.get(win.id) : undefined;
+  if (manager && typeof url === 'string' && url) copyLink(manager, url, typeof title === 'string' ? title : '', markdown === true);
 });
 
 // Buttons of the title bar strip: the window's own webContents, or the auto-hiding strip's view.

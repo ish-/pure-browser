@@ -461,6 +461,31 @@ export async function sleepOtherTabs(manager: TabManager): Promise<number> {
   return count;
 }
 
+/** What keeps a tab awake (`blocker`), as Put to Sleep's notice says it. */
+const WHY_AWAKE: Record<string, string> = {
+  'exempt site': 'Its site is never put to sleep (Settings → Performance)',
+  audio: 'It plays sound, or did a moment ago',
+  'camera or microphone': 'It was given the camera or microphone',
+  DevTools: 'Its DevTools are open',
+  opener: 'It opened a page that is still open, or was opened by one',
+  'unsaved input': 'It holds text typed and not sent',
+};
+
+/**
+ * Put to Sleep in a tab's menu in the switcher: the tab sleeps now if Put Other Tabs to Sleep
+ * would let it. Null once it is asleep, else why it is not.
+ */
+export async function sleepTabNow(manager: TabManager, id: string): Promise<string | null> {
+  const c = manager.lifecycleCandidates().find((t) => t.id === id);
+  if (!c) return manager.hasTab(id) ? 'It is on screen, kept awake or shared with agents' : null;
+  if (!c.wc) return null; // asleep already
+  const why = await blocker(c, 'sleep', false, settings());
+  if (why) return WHY_AWAKE[why] ?? why;
+  if (!manager.sleepTab(id)) return 'It is on screen';
+  logged({ ...c, manager }, 'asleep', 'asked');
+  return null;
+}
+
 /** A `tab…` setting changed (main.ts applySetting): thaw what may no longer be frozen, and look again. */
 export function tabLifecycleSettingsChanged() {
   if (!freezeAllowed(settings())) thawAll();

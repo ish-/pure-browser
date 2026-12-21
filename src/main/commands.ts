@@ -1,8 +1,8 @@
 import { BrowserWindow, clipboard, dialog, MenuItemConstructorOptions, webContents } from 'electron';
 import { CommandId, commandSpec, commandAccelerator, heldKeysOf } from '../shared/commands';
 import type { TabManager } from './TabManager';
-import { siteLabel, stopAllAgentAccess, toggleAgentAccess } from './agentAccess';
-import { sleepOtherTabs } from './tabLifecycle';
+import { siteLabel, stopAllAgentAccess, toggleAgentAccess, type AgentShareResult } from './agentAccess';
+import { sleepOtherTabs, sleepTabNow } from './tabLifecycle';
 import { localPaths } from './localFiles';
 import { titleBarModeOf } from './windowControls';
 
@@ -96,6 +96,35 @@ const toggleQuietSetting = (id: CommandId, appliesTo: string) => ({ manager }: C
 /** The modifiers still down when a command ran by its hotkey: ⌘ after ⌘P. */
 const heldKeys = (id: CommandId) => heldKeysOf(commandAccelerator(id, isMac), isMac);
 
+/** Copy URL / Copy as Markdown Link: of the tab in front, or of a row in the switcher's menu (`ui:copy-link`). */
+export function copyLink(manager: TabManager, url: string, title: string, markdown: boolean) {
+  if (markdown) copy(manager, markdownLink(title, url), 'Markdown link copied');
+  else copy(manager, url, 'URL copied');
+}
+
+/** Move a tab, the active one by default, to a new window; never the window's only tab, which would close it. */
+function moveToNewWindow(manager: TabManager, id?: string) {
+  if (!host) return;
+  if (manager.getTabsCount() < 2) return manager.showToast('This is the only tab in the window');
+  const target = host.managerFor(host.openWindow());
+  if (target) manager.moveTabTo(target, id);
+}
+
+/** Move a tab, the active one by default, to the window that was in front before `win`. */
+function moveToOtherWindow(win: BrowserWindow, manager: TabManager, id?: string) {
+  const other = host?.previousWindow(win);
+  const target = other && host?.managerFor(other);
+  if (!target) return manager.showToast('No other window');
+  manager.moveTabTo(target, id);
+}
+
+/** What Share Tab with Agent did. */
+function sayShared(manager: TabManager, shared: AgentShareResult) {
+  if (shared.result === 'shared') manager.showToast('Tab shared with agents', siteLabel(shared.site));
+  else if (shared.result === 'stopped') manager.showToast('Tab no longer shared with agents');
+  else manager.showToast('This page cannot be shared with agents');
+}
+
 /** ⌘1 – ⌘8: the nth tab in open order; ⌘9: the last one. */
 const selectTab = (n: number) => ({ manager }: CommandContext) => {
   if (manager && !manager.selectTabByNumber(n)) manager.showToast(`No tab ${n}`);
@@ -156,24 +185,13 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
     );
   },
   'tab.moveToNewWindow': ({ manager }) => {
-    if (!manager || !host) return;
-    if (manager.getTabsCount() < 2) return manager.showToast('This is the only tab in the window');
-    const target = host.managerFor(host.openWindow());
-    if (target) manager.moveTabTo(target);
+    if (manager) moveToNewWindow(manager);
   },
   'tab.moveToWindow': ({ win, manager }) => {
-    if (!manager || !host || !win) return;
-    const other = host.previousWindow(win);
-    const target = other && host.managerFor(other);
-    if (!target) return manager.showToast('No other window');
-    manager.moveTabTo(target);
+    if (manager && win) moveToOtherWindow(win, manager);
   },
   'agent.shareTab': ({ manager }) => {
-    if (!manager) return;
-    const shared = toggleAgentAccess(manager);
-    if (shared.result === 'shared') manager.showToast('Tab shared with agents', siteLabel(shared.site));
-    else if (shared.result === 'stopped') manager.showToast('Tab no longer shared with agents');
-    else manager.showToast('This page cannot be shared with agents');
+    if (manager) sayShared(manager, toggleAgentAccess(manager));
   },
   'agent.stopAll': ({ manager }) => {
     const n = stopAllAgentAccess();
@@ -187,11 +205,11 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'page.hardReload': ({ manager }) => manager?.reloadActiveTab(true),
   'page.copyUrl': ({ manager }) => {
     const tab = manager?.activeTabInfo();
-    if (tab) copy(manager!, tab.url, 'URL copied');
+    if (tab) copyLink(manager!, tab.url, tab.title, false);
   },
   'page.copyMarkdownLink': ({ manager }) => {
     const tab = manager?.activeTabInfo();
-    if (tab) copy(manager!, markdownLink(tab.title, tab.url), 'Markdown link copied');
+    if (tab) copyLink(manager!, tab.url, tab.title, true);
   },
   'page.siteSettings': ({ manager }) => {
     if (manager && !manager.openSiteSettings()) manager.showToast('This page has no site settings');
@@ -269,6 +287,44 @@ export function commandStates(win: BrowserWindow | null): Partial<Record<Command
 export function runCommand(id: CommandId, win: BrowserWindow | null, byKey = false) {
   const manager = win && host ? host.managerFor(win) : undefined;
   HANDLERS[id]({ win, manager, byKey });
+}
+
+/**
+ * A tab's right-click menu in the switcher (TabSwitcher.tsx, `tab:action`): what the commands above
+ * do to the tab in front, done to the row's tab of the window's space, with the same notices. The
+ * row's own calls do the rest (pin, mute, keep awake, close, move to a space), `ui:copy-link` copies.
+ */
+const TAB_ACTIONS = {
+  reload: (_win: BrowserWindow, manager: TabManager, id: string) => manager.reloadTab(id),
+  // The row dims once it sleeps: only a tab that stays awake says why
+  sleep: (_win: BrowserWindow, manager: TabManager, id: string) => {
+    void sleepTabNow(manager, id).then((why) => why && manager.showToast('This tab cannot sleep now', why));
+  },
+  'share-with-agents': (_win: BrowserWindow, manager: TabManager, id: string) => {
+    const wc = manager.tabWebContents(id);
+    sayShared(manager, wc ? toggleAgentAccess(manager, wc) : { result: 'unavailable' });
+  },
+  // The switcher closes first: the tab shows in the other window, which comes to the front
+  'move-to-new-window': (_win: BrowserWindow, manager: TabManager, id: string) => {
+    manager.hideUi();
+    moveToNewWindow(manager, id);
+  },
+  'move-to-other-window': (win: BrowserWindow, manager: TabManager, id: string) => {
+    manager.hideUi();
+    moveToOtherWindow(win, manager, id);
+  },
+  'site-settings': (_win: BrowserWindow, manager: TabManager, id: string) => {
+    if (!manager.openSiteSettings(id)) manager.showToast('This page has no site settings');
+  },
+};
+
+export type TabAction = keyof typeof TAB_ACTIONS;
+
+/** Run a tab action of the switcher's menu in `win` on its tab `tabId`; anything else is ignored. */
+export function runTabAction(action: unknown, win: BrowserWindow, tabId: string) {
+  const manager = host?.managerFor(win);
+  if (!manager?.hasTab(tabId) || typeof action !== 'string' || !Object.hasOwn(TAB_ACTIONS, action)) return;
+  TAB_ACTIONS[action as TabAction](win, manager, tabId);
 }
 
 /** A menu item for a command: its title, its hotkey, and a click that runs it in the focused window. */

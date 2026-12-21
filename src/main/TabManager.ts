@@ -1171,16 +1171,22 @@ export class TabManager {
   }
 
   public reloadActiveTab(ignoreCache: boolean = false) {
-    if (!this.activeTabId) return;
-    const activeTab = this.tabs.get(this.activeTabId);
-    if (activeTab?.view) {
-      markReload(activeTab.view.webContents);
-      if (ignoreCache) {
-        activeTab.view.webContents.reloadIgnoringCache();
-      } else {
-        activeTab.view.webContents.reload();
-      }
-    }
+    if (this.activeTabId) this.reloadTab(this.activeTabId, ignoreCache);
+  }
+
+  /** Reload a tab's page (⌘R for the active tab, Reload in a row's menu in the switcher); a tab asleep has none. */
+  public reloadTab(id: string, ignoreCache: boolean = false) {
+    const wc = this.tabWebContents(id);
+    if (!wc) return;
+    markReload(wc);
+    if (ignoreCache) wc.reloadIgnoringCache();
+    else wc.reload();
+  }
+
+  /** A tab's live page; none while it is asleep or its page is going. */
+  public tabWebContents(id: string): Electron.WebContents | undefined {
+    const wc = this.tabs.get(id)?.view?.webContents;
+    return wc && !wc.isDestroyed() ? wc : undefined;
   }
 
   /**
@@ -2296,9 +2302,9 @@ export class TabManager {
       this.openInternalPage(`${BROWSER_SCHEME}://settings`);
   }
 
-  /** browser://site-settings of the active tab's site, after that tab. False when its page has none (a browser:// page). */
-  public openSiteSettings(): boolean {
-      const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+  /** browser://site-settings of the site of a tab, the active one by default, after that tab. False when its page has none (a browser:// page). */
+  public openSiteSettings(id: string | null = this.activeTabId): boolean {
+      const tab = id ? this.tabs.get(id) : undefined;
       const origin = tab && settingsOrigin(tab.url);
       if (!tab || !origin) return false;
       this.openInternalPage(siteSettingsUrl(origin), tab.id);

@@ -19,6 +19,7 @@ import type { SpaceRowInfo, SpaceTabInfo } from '../main/spaces';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
 import type { EngineSuggestion, SearchEnginesInfo } from '../shared/searchEngines';
 import type { OmniboxAnswer } from '../main/extensionOmnibox';
+import type { TabAction } from '../main/commands';
 
 export type { FindOptions, FindResult, TabInfo, SitePermissionEntry, OutlineItem, OutlineResult };
 export type { Decision, PermissionDefault, SitePermissionRow, SiteDataInfo, SiteDataKind, SiteDetails };
@@ -30,6 +31,7 @@ export type { ArchivedTabInfo };
 export type { SpaceRowInfo, SpaceTabInfo };
 export type { AgentConnectInfo };
 export type { DefaultBrowserStatus };
+export type { TabAction };
 export type { EngineSuggestion, SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
@@ -148,6 +150,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   setTabPinned: (tabId: string, pinned: boolean) => ipcRenderer.send('tab:set-pinned', tabId, pinned),
   setTabKeepAwake: (tabId: string, on: boolean) => ipcRenderer.send('tab:set-keep-awake', tabId, on),
   moveTab: (tabId: string, beforeId: string | null, pinned: boolean) => ipcRenderer.send('tab:move', tabId, beforeId, pinned),
+  // A tab's right-click menu in the switcher (src/main/commands.ts runTabAction)
+  tabAction: (tabId: string, action: TabAction) => ipcRenderer.send('tab:action', tabId, action),
+  copyLink: (url: string, title: string, markdown: boolean) => ipcRenderer.send('ui:copy-link', url, title, markdown),
   hideUi: () => ipcRenderer.send('hide-ui'),
   authSubmit: (username: string, password: string) => ipcRenderer.send('auth:submit', username, password),
 
@@ -388,6 +393,10 @@ declare global {
       setTabKeepAwake: (tabId: string, on: boolean) => void;
       /** Move a tab before `beforeId` (null: last in its section), pinning or unpinning it on the way. */
       moveTab: (tabId: string, beforeId: string | null, pinned: boolean) => void;
+      /** What a command does to the tab in front, done to this tab of the window's space: its menu in the switcher. */
+      tabAction: (tabId: string, action: TabAction) => void;
+      /** Copy URL, or Copy as Markdown Link, of any page, with the commands' notice. */
+      copyLink: (url: string, title: string, markdown: boolean) => void;
       hideUi: () => void;
       /** Sign In in the HTTP authentication prompt (UiMode 'auth'). */
       authSubmit: (username: string, password: string) => void;

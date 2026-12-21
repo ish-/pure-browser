@@ -1,7 +1,8 @@
 import { createSignal, createMemo, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
-import { Search, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
-import type { TabInfo, ArchivedTabInfo, SpaceTabInfo } from '@/preload/preload-ui';
+import { Search, X, Volume2, VolumeX, Bot, Pin } from 'lucide-solid';
+import type { TabInfo, ArchivedTabInfo, SpaceTabInfo, SpaceRowInfo, ContextMenuItem, TabAction } from '@/preload/preload-ui';
 import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands';
+import { settingsOrigin } from '@/shared/siteSettings';
 import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
 import { PAGE_FIELDS, searchWords } from '@/renderer/search/wordSearch';
@@ -54,6 +55,8 @@ const ARCHIVED_MAX = 20;
 /** Tabs of other spaces listed below the window's own, at most. */
 const OTHER_SPACES_MAX = 20;
 const SEARCH_ID = 'search:';
+/** The ids of Move to Space's items in a row's menu: this prefix and the space's id. */
+const SPACE_ITEM = 'space:';
 
 function filterTabs(tabs: Tab[], query: string): Tab[] {
   return query.trim() ? searchWords(tabs, query, PAGE_FIELDS) : tabs;
@@ -65,6 +68,13 @@ function archivedRow(a: ArchivedTabInfo): Row {
 
 function otherSpaceRow(t: SpaceTabInfo): Row {
   return { id: t.id, title: t.title, url: t.url, favicon: t.favicon, audible: false, muted: false, asleep: t.asleep, otherSpace: { id: t.spaceId, name: t.spaceName, icon: t.spaceIcon } };
+}
+
+/** A space in Move to Space: its icon and name, an unnamed one by its tab in front. */
+function spaceLabel(space: SpaceRowInfo): string {
+  const title = space.activeTitle && space.activeTitle.length > 40 ? `${space.activeTitle.slice(0, 39)}…` : space.activeTitle;
+  const name = space.name ?? `Unnamed space${title ? `: ${title}` : ''}`;
+  return space.icon ? `${space.icon}  ${name}` : name;
 }
 
 /** "today", "yesterday", "3 days ago", "5 weeks ago". */
@@ -88,11 +98,11 @@ function Favicon(props: { src?: string; url: string }) {
 }
 
 /**
- * A row button (mute, close). Ctrl+click runs it too: macOS turns Ctrl+click into a
- * right click (a `contextmenu`, no `click`), and Ctrl is held down for as long as the
- * Ctrl+Tab list is open. Without this the row's own contextmenu handler switches to the tab.
+ * A row button (pin, mute, close). A right click on it opens the row's menu, but in the Ctrl+Tab list
+ * (`ctrlClicks`) Ctrl is held down for as long as the list is open, and macOS turns Ctrl+click into a
+ * right click (a `contextmenu`, no `click`): there it runs the button.
  */
-function RowAction(props: { title: string; class?: string; run: () => void; children: JSX.Element }) {
+function RowAction(props: { title: string; class?: string; run: () => void; ctrlClicks: boolean; children: JSX.Element }) {
   return (
     <button
       type="button"
@@ -105,9 +115,10 @@ function RowAction(props: { title: string; class?: string; run: () => void; chil
         props.run();
       }}
       onContextMenu={(e) => {
+        if (!props.ctrlClicks || !e.ctrlKey) return; // the row's menu
         e.preventDefault();
         e.stopPropagation();
-        if (e.ctrlKey) props.run();
+        props.run();
       }}
     >
       {props.children}
@@ -305,6 +316,69 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const togglePin = (row: Row) => window.browserAPI?.setTabPinned(row.id, !row.pinned);
   const toggleKeepAwake = (row: Row) => window.browserAPI?.setTabKeepAwake(row.id, !row.keepAwake);
 
+  /**
+   * A row's menu, on a right click: what its buttons do, and what the tab commands do to the tab in
+   * front, done to the row's tab (`tabAction`, src/main/commands.ts). Another space's tab and an
+   * archived one get opening, copying and closing.
+   */
+  const showMenu = async (row: Row) => {
+    const api = window.browserAPI;
+    if (!api || row.searchUrl) return;
+    // The keyboard's row too: ⌘⇧I and Keep Awake's key, shown in the menu, act on the selected row.
+    const index = filteredTabs().findIndex((r) => r.id === row.id);
+    if (index !== -1) setSelectedIndex(index);
+    const copyItems: ContextMenuItem[] = [
+      { id: 'copy-url', label: 'Copy URL' },
+      { id: 'copy-markdown-link', label: 'Copy as Markdown Link' },
+    ];
+    let items: ContextMenuItem[];
+    if (row.archivedAt || row.otherSpace) {
+      items = [
+        { id: 'open', label: row.archivedAt ? 'Open Again' : 'Go to Tab' },
+        { type: 'separator' },
+        ...copyItems,
+        { type: 'separator' },
+        { id: 'close', label: row.archivedAt ? 'Remove from Archive' : 'Close Tab' },
+      ];
+    } else {
+      const spaces = (await api.spacesList().catch((): SpaceRowInfo[] => [])).filter((s) => !s.current);
+      const hasSite = settingsOrigin(row.url) !== null;
+      items = [
+        { id: 'reload', label: 'Reload', enabled: !row.asleep },
+        { type: 'separator' },
+        { id: 'pin', label: row.pinned ? 'Unpin Tab' : 'Pin Tab', accelerator: accelerator('tab.togglePin') },
+        { id: 'mute', label: row.muted ? 'Unmute Tab' : 'Mute Tab' },
+        { id: 'keep-awake', label: 'Keep Awake', checked: !!row.keepAwake, accelerator: accelerator('tab.toggleKeepAwake') },
+        // Greyed for what never sleeps (lifecycleCandidates); for the rest main says what holds it (sound, an unsaved form)
+        { id: 'sleep', label: 'Put to Sleep', enabled: !row.asleep && !row.active && !row.keepAwake && !row.agent },
+        { id: 'share-with-agents', label: row.agent === 'on' ? 'Stop Sharing with Agents' : 'Share with Agents', enabled: !row.asleep && hasSite },
+        { type: 'separator' },
+        spaces.length > 0
+          ? { id: 'move-to-space', label: 'Move to Space', submenu: spaces.map((s) => ({ id: SPACE_ITEM + s.id, label: spaceLabel(s), color: s.color })) }
+          : { id: 'move-to-space', label: 'Move to Space', enabled: false },
+        { id: 'move-to-new-window', label: 'Move to New Window', enabled: props.tabs.length > 1 },
+        { id: 'move-to-other-window', label: 'Move to Other Window' },
+        { type: 'separator' },
+        ...copyItems,
+        { id: 'site-settings', label: 'Site Settings', enabled: hasSite },
+        { type: 'separator' },
+        { id: 'close', label: 'Close Tab' },
+      ];
+    }
+    const choice = await api.showContextMenu(items);
+    // As it is now: the tab may have changed while the menu was open
+    const now = filteredTabs().find((r) => r.id === row.id) ?? row;
+    if (!choice) return;
+    if (choice === 'open') activate(now);
+    else if (choice === 'close') closeTab(now.id);
+    else if (choice === 'copy-url' || choice === 'copy-markdown-link') api.copyLink(now.url, now.title, choice === 'copy-markdown-link');
+    else if (choice === 'pin') togglePin(now);
+    else if (choice === 'mute') toggleMute(now.id);
+    else if (choice === 'keep-awake') toggleKeepAwake(now);
+    else if (choice.startsWith(SPACE_ITEM)) api.moveTabToSpace(now.id, choice.slice(SPACE_ITEM.length));
+    else api.tabAction(now.id, choice as TabAction);
+  };
+
   /** Pin / Unpin Tab and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
   const toggleSelected = (flag: 'pin' | 'keep-awake') => {
     const row = prefix() ? undefined : filteredTabs()[selectedIndex()];
@@ -475,7 +549,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        activate(tab);
+        // The Ctrl+Tab list: Ctrl is held down, and macOS turns every click into a right click
+        if (currentIntent() === 'navigate') activate(tab);
+        else void showMenu(tab);
       }}
       onAuxClick={(e) => {
         // Middle click closes, as on a tab strip
@@ -507,23 +583,21 @@ export function TabSwitcher(props: TabSwitcherProps) {
           <Show when={tab.archivedAt}>
             <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
           </Show>
+          {/* Keep Awake is in the row's menu; the row says it is on */}
+          <Show when={tab.keepAwake}>
+            <span class="TabSwitcher__item-awake">Kept awake · </span>
+          </Show>
           {pageAddress(tab.url)}
         </span>
       </div>
       <div class="TabSwitcher__item-actions">
         <Show when={!tab.archivedAt && !tab.searchUrl && !tab.otherSpace}>
           <RowAction
-            class={tab.keepAwake ? '--shown --on' : ''}
-            title={tab.keepAwake ? 'Kept awake: let it sleep again' : 'Keep awake: runs as if in front, never sleeps'}
-            run={() => toggleKeepAwake(tab)}
-          >
-            <Coffee size={14} />
-          </RowAction>
-          <RowAction
             // In the Pinned section the section says it; elsewhere the pin does.
             class={`${tab.pinned && !sectioned() ? '--shown' : ''} ${tab.pinned ? '--on' : ''}`}
             title={tab.pinned ? 'Unpin tab' : 'Pin tab'}
             run={() => togglePin(tab)}
+            ctrlClicks={currentIntent() === 'navigate'}
           >
             <Pin size={14} />
           </RowAction>
@@ -531,6 +605,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
             class={`${tab.audible || tab.muted ? '--shown' : ''} ${tab.muted ? '--muted' : ''}`}
             title={tab.muted ? 'Unmute tab' : 'Mute tab'}
             run={() => toggleMute(tab.id)}
+            ctrlClicks={currentIntent() === 'navigate'}
           >
             {tab.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </RowAction>
@@ -539,6 +614,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
           <RowAction
             title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : tab.otherSpace ? 'Close tab in its space' : 'Close tab'}
             run={() => closeTab(tab.id)}
+            ctrlClicks={currentIntent() === 'navigate'}
           >
             <X size={14} />
           </RowAction>

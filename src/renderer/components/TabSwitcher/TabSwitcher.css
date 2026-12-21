@@ -150,7 +150,7 @@
   @apply text-red-400;
 }
 
-/* Pinned, or kept awake (TabManager.setKeepAwake) */
+/* Pinned (TabManager.setPinned) */
 .TabSwitcher__item-action.--on {
   @apply text-amber-300;
 }
@@ -173,6 +173,11 @@
 
 /* An archived tab's row (src/main/tabArchive.ts): when it went there */
 .TabSwitcher__item-archived {
+  @apply text-amber-300/80;
+}
+
+/* A tab kept awake (TabManager.setKeepAwake, from the row's menu), in the colour of a pin that is on */
+.TabSwitcher__item-awake {
   @apply text-amber-300/80;
 }
 

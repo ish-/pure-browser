@@ -174,11 +174,12 @@ export type AgentShareResult =
   | { result: 'unavailable' };
 
 /**
- * Share Tab with Agent, on the tab in front: stop sharing a tab the agent can use;
- * share a tab that is not shared, or allow the site a paused tab moved to.
+ * Share Tab with Agent, on the tab in front, or on the page `wc` (a tab's menu in the switcher):
+ * stop sharing a tab the agent can use; share a tab that is not shared, or allow the site a paused
+ * tab moved to.
  */
-export function toggleAgentAccess(manager: TabManager): AgentShareResult {
-  const tab = manager.agentTabs().find((t) => t.active);
+export function toggleAgentAccess(manager: TabManager, wc?: WebContents): AgentShareResult {
+  const tab = manager.agentTabs().find((t) => (wc ? t.webContents === wc : t.active));
   const site = tab ? siteOf(tab.webContents.getURL()) : null;
   if (!tab) return { result: 'unavailable' };
   if (agentTabState(tab.webContents) === 'on') {
