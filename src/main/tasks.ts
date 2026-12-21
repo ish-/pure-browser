@@ -44,8 +44,8 @@ export interface TaskEntry {
   favicon?: string;
   /** For the extension's icon (crx://) */
   extensionId?: string;
-  /** The tab Enter switches to: a tab's own page, or the page of a subframe or DevTools */
-  tab?: { windowId: number; tabId: string };
+  /** The tab Enter switches to: a tab's own page, or the page of a subframe or DevTools. Tab ids are unique across spaces. */
+  tab?: { tabId: string };
   /** The page's address, where the title is not it (tabs, other pages) */
   url?: string;
   /** The tab in front of the window that asked: the task manager opens on it */
@@ -236,16 +236,16 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Every process with its tasks, memory and CPU. Concurrent calls share one sample. The memory dump
  * goes through `via`'s debugger: the overlay that asks.
  */
-export async function sampleTasks(managers: ReadonlyMap<number, TabManager>, via?: WebContents): Promise<TaskProcess[]> {
+export async function sampleTasks(managers: readonly TabManager[], via?: WebContents): Promise<TaskProcess[]> {
   inflight ??= collect(managers, via).finally(() => {
     inflight = null;
   });
   const processes = await inflight;
   // The active tab of the asking window, marked for that window only: callers share the sample
-  const windowId = via && !via.isDestroyed() ? BrowserWindow.fromWebContents(via)?.id : undefined;
-  const activeTabId = windowId === undefined ? undefined : managers.get(windowId)?.taskPages().activeTabId;
+  const win = via && !via.isDestroyed() ? BrowserWindow.fromWebContents(via) : null;
+  const activeTabId = win ? managers.find((m) => m.window() === win)?.taskPages().activeTabId : undefined;
   if (!activeTabId) return processes;
-  const isActive = (task: TaskEntry) => task.kind === 'tab' && task.tab?.windowId === windowId && task.tab?.tabId === activeTabId;
+  const isActive = (task: TaskEntry) => task.kind === 'tab' && task.tab?.tabId === activeTabId;
   return processes.map((p) => (p.tasks.some(isActive) ? { ...p, tasks: p.tasks.map((t) => (isActive(t) ? { ...t, active: true } : t)) } : p));
 }
 
@@ -262,7 +262,7 @@ function readGpuMemory(dump: Map<number, ProcessDump>, gpuPid: number | undefine
   return { at: Date.now(), clients, totalKb };
 }
 
-async function collect(managers: ReadonlyMap<number, TabManager>, via?: WebContents): Promise<TaskProcess[]> {
+async function collect(managers: readonly TabManager[], via?: WebContents): Promise<TaskProcess[]> {
   const started = Date.now();
   const primed = started - lastMetricsAt > STALE_METRICS_MS;
   if (primed) app.getAppMetrics();
@@ -318,7 +318,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>, via?: WebConte
 
   /** DevTools webContents id → the tab it inspects */
   const devTools = new Map<number, TaskEntry>();
-  for (const [windowId, manager] of managers) {
+  for (const manager of managers) {
     const pages = manager.taskPages();
     if (liveContents(pages.overlay)) browserUi.add(addPage(pages.overlay, { kind: 'ui', title: 'Overlay' }, true));
     for (const wc of pages.titleBars) if (liveContents(wc)) browserUi.add(addPage(wc, { kind: 'ui', title: 'Title bar' }, true));
@@ -326,7 +326,7 @@ async function collect(managers: ReadonlyMap<number, TabManager>, via?: WebConte
     if (liveContents(pages.linkHint)) browserUi.add(addPage(pages.linkHint, { kind: 'ui', title: 'Link hint' }, true));
     for (const tab of pages.tabs) {
       if (!liveContents(tab.webContents)) continue;
-      const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, url: tab.url, favicon: tab.favicon, tab: { windowId, tabId: tab.id } };
+      const task: TaskEntry = { kind: 'tab', title: tab.title || tab.url, url: tab.url, favicon: tab.favicon, tab: { tabId: tab.id } };
       addPage(tab.webContents, task, true);
       const inspector = tab.webContents.devToolsWebContents;
       if (inspector && !inspector.isDestroyed()) devTools.set(inspector.id, { kind: 'devtools', title: task.title, tab: task.tab });
@@ -446,11 +446,11 @@ async function collect(managers: ReadonlyMap<number, TabManager>, via?: WebConte
  * webContents, so its tabs see a crash (tabCrash.ts: the active one asks, the others reload when
  * switched to); any other process is killed, and Chromium starts the GPU and utility ones again.
  */
-export function endTaskProcess(pid: number, created: number, managers: ReadonlyMap<number, TabManager>): boolean {
+export function endTaskProcess(pid: number, created: number, managers: readonly TabManager[]): boolean {
   const known = lastSample.get(pid);
   if (!known || known.created !== created || !known.endable) return false;
   // The browser's UI may have moved into this process since the sample
-  for (const manager of managers.values()) {
+  for (const manager of managers) {
     const { overlay, titleBars, notices, linkHint } = manager.taskPages();
     if ([overlay, ...titleBars, ...(notices ? [notices] : []), ...(linkHint ? [linkHint] : [])].some((wc) => liveContents(wc) && wc.getOSProcessId() === pid)) return false;
   }

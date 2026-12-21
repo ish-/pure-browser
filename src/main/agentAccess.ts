@@ -48,11 +48,11 @@ const grants = new Map<WebContents, Grant>();
 /** Tabs whose 'destroyed' listener is installed, so toggling does not stack listeners. */
 const watched = new WeakSet<WebContents>();
 const revokeListeners = new Set<(wc: WebContents) => void>();
-let managers: Map<number, TabManager> = new Map();
+/** Every space (spaces.ts), whether a window shows it or not. */
+let managers: () => readonly TabManager[] = () => [];
 
-/** @param windowManagers main.ts's map, read live: windows come and go. */
-export function setupAgentAccess(windowManagers: Map<number, TabManager>) {
-  managers = windowManagers;
+export function setupAgentAccess(spaces: () => readonly TabManager[]) {
+  managers = spaces;
 }
 
 /** Called when a tab stops being shared, so the agent's debugger can let go of it. */
@@ -107,7 +107,7 @@ export function agentTabState(wc: WebContents): AgentTabState | undefined {
 }
 
 function allTabs(): AgentTab[] {
-  return [...managers.values()].flatMap((m) => m.agentTabs());
+  return managers().flatMap((m) => m.agentTabs());
 }
 
 export function sharedTabs(): SharedTab[] {
@@ -161,7 +161,7 @@ function revoke(wc: WebContents) {
 
 /** The title bar and the tab switcher show which tabs are shared. */
 function refreshIndicators() {
-  for (const manager of managers.values()) manager.refreshAgentState();
+  for (const manager of managers()) manager.refreshAgentState();
 }
 
 /* ────── The hotkey ────── */
@@ -241,19 +241,17 @@ function ask(win: BrowserWindow | undefined, message: string, detail: string): P
 
 const CONSEQUENCE = 'with your cookies and logins';
 
+/** The window that shows the tab's space; none for a space no window shows (the prompt goes without a parent). */
 function windowOf(wc: WebContents): BrowserWindow | undefined {
-  for (const [id, manager] of managers) {
-    if (manager.hasTabWebContents(wc.id)) return BrowserWindow.fromId(id) ?? undefined;
-  }
-  return undefined;
+  return managers().find((m) => m.hasTabWebContents(wc.id))?.window() ?? undefined;
 }
 
-/** The window an agent's new tab goes to: the focused browser window, else any. */
+/** The window an agent's new tab goes to, and the space it shows: the focused browser window, else any. */
 function targetManager(): [BrowserWindow, TabManager] | undefined {
   const focused = BrowserWindow.getFocusedWindow();
-  const entries = [...managers.entries()];
-  const [id, manager] = entries.find(([wid]) => wid === focused?.id) ?? entries[0] ?? [];
-  const win = id !== undefined ? BrowserWindow.fromId(id) : null;
+  const shown = managers().filter((m) => m.window());
+  const manager = shown.find((m) => m.window() === focused) ?? shown[0];
+  const win = manager?.window();
   return win && manager ? [win, manager] : undefined;
 }
 
@@ -345,7 +343,7 @@ export async function requestUpload(agent: string, wc: WebContents, files: { pat
 
 /** close_tab, for a shared tab. */
 export function closeSharedTab(wc: WebContents) {
-  for (const manager of managers.values()) {
+  for (const manager of managers()) {
     if (manager.hasTabWebContents(wc.id)) {
       manager.closeTabByWebContentsId(wc.id);
       return;

@@ -85,6 +85,9 @@ export const hotkeyGroups = (): HotkeyGroup[] => [
       { keys: keysOf('tab.close'), label: 'Close tab' },
       { keys: keysOf('tab.reopenClosed'), label: 'Reopen closed tab' },
       { keys: keysOf('window.new'), label: 'New window' },
+      // A window shows one space at a time (src/main/spaces.ts).
+      { keys: keysOf('space.select1', 'space.select8'), label: 'Space 1 – 8' },
+      { keys: keysOf('space.select9'), label: 'Last space' },
       // The Window menu's Close role, re-bound in setupMenu (main.ts) off Close Tab's Ctrl+W.
       ...(isMac ? [] : [{ keys: ['Ctrl+Shift+W'], label: 'Close window' }]),
     ],

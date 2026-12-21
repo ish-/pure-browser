@@ -112,6 +112,20 @@ export const COMMANDS = {
 
   'window.new': { title: 'New Window', category: 'Window', accelerator: 'CmdOrCtrl+N' },
 
+  // A new unnamed space, shown in this window (src/main/spaces.ts)
+  'space.new': { title: 'New Space', category: 'Spaces' },
+  // Arc's keys on macOS: the nth space, ⌃9 the last; a space another window shows brings that window
+  // to the front. Ctrl+1 – 9 is Go to Tab elsewhere, hence Alt.
+  'space.select1': { title: 'Go to Space 1', category: 'Spaces', accelerator: { mac: 'Ctrl+1', other: 'Alt+1' }, hidden: true },
+  'space.select2': { title: 'Go to Space 2', category: 'Spaces', accelerator: { mac: 'Ctrl+2', other: 'Alt+2' }, hidden: true },
+  'space.select3': { title: 'Go to Space 3', category: 'Spaces', accelerator: { mac: 'Ctrl+3', other: 'Alt+3' }, hidden: true },
+  'space.select4': { title: 'Go to Space 4', category: 'Spaces', accelerator: { mac: 'Ctrl+4', other: 'Alt+4' }, hidden: true },
+  'space.select5': { title: 'Go to Space 5', category: 'Spaces', accelerator: { mac: 'Ctrl+5', other: 'Alt+5' }, hidden: true },
+  'space.select6': { title: 'Go to Space 6', category: 'Spaces', accelerator: { mac: 'Ctrl+6', other: 'Alt+6' }, hidden: true },
+  'space.select7': { title: 'Go to Space 7', category: 'Spaces', accelerator: { mac: 'Ctrl+7', other: 'Alt+7' }, hidden: true },
+  'space.select8': { title: 'Go to Space 8', category: 'Spaces', accelerator: { mac: 'Ctrl+8', other: 'Alt+8' }, hidden: true },
+  'space.select9': { title: 'Go to Last Space', category: 'Spaces', accelerator: { mac: 'Ctrl+9', other: 'Alt+9' }, hidden: true },
+
   'settings.images': { title: 'Load Images', category: 'Settings', setting: 'enableImages' },
   'settings.javascript': { title: 'JavaScript in New Tabs', category: 'Settings', setting: 'enableJavascript' },
   'settings.doNotTrack': { title: 'Send Do Not Track', category: 'Settings', setting: 'doNotTrack' },

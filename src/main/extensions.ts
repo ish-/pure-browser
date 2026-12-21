@@ -19,6 +19,8 @@ import type { TabManager } from './TabManager';
 export interface ExtensionsHost {
   /** The TabManager that owns the given window, if any. */
   getManager(win: BaseWindow): TabManager | undefined;
+  /** The space a tab belongs to (TabManager's tabOwner): extensions keep a hidden space's tabs in the window that showed it last. */
+  tabOwner(wc: Electron.WebContents): TabManager | undefined;
   /** Open a new browser window showing the given URLs as tabs. */
   createWindow(urls: string[], bounds?: Partial<Electron.Rectangle>): BrowserWindow;
 }
@@ -104,13 +106,14 @@ export async function setupExtensions(host: ExtensionsHost): Promise<void> {
       return [wc, win];
     },
 
+    // The tab's own space, which the window may no longer show (spaces.ts): its active tab changes there.
     selectTab(wc, win) {
       if (syncDepth > 0) return;
-      host.getManager(win)?.switchToTabByWebContentsId(wc.id);
+      (host.tabOwner(wc) ?? host.getManager(win))?.switchToTabByWebContentsId(wc.id);
     },
 
     removeTab(wc, win) {
-      host.getManager(win)?.closeTabByWebContentsId(wc.id);
+      (host.tabOwner(wc) ?? host.getManager(win))?.closeTabByWebContentsId(wc.id);
     },
 
     async createWindow(details) {

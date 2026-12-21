@@ -3,11 +3,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { writeFileAtomic } from './writeFileAtomic';
 import { noteTabIds } from './tabIds';
+import { noteSpaceIds } from './spaces';
 import type { TabManagerState } from './TabManager';
 
 /*
- * What ⌘⇧T brings back (TabManager.reopenClosedTab): closed tabs and closed windows of all windows,
- * newest last, with their history and page state as the session saves them. Kept across restarts
+ * What ⌘⇧T brings back (TabManager.reopenClosedTab): closed tabs of all spaces, and closed windows
+ * with their unnamed space (spaces.ts), newest last, with their history and page state as the session saves them. Kept across restarts
  * in `closed-tabs.json`, written a second after a change and at quit (flushClosedTabs). Closing the
  * whole app records nothing: the session brings its windows back.
  */
@@ -25,15 +26,15 @@ const SAVE_DELAY_MS = 1000;
 /** A closed tab. */
 export type ClosedTab = TabManagerState['tabs'][number] & {
   kind: 'tab';
-  /** Window it was closed in, in this run: its position counts only there. None once read from disk. */
-  windowId?: number;
-  /** Its place in that window's openOrder. */
+  /** Space it was closed in: its position counts only there. */
+  spaceId?: string;
+  /** Its place in that space's openOrder. */
   openIndex: number;
   /** A pinned tab's page, closed while the tab stayed (closePinnedTab): it comes back into that tab. */
   pinnedId?: string;
 };
 
-/** A closed window with all its tabs, as the session saves a window (main.ts). */
+/** A closed window with its space and all its tabs (main.ts). Before spaces, the window and its tabs. */
 export interface ClosedWindow<W extends TabManagerState = TabManagerState> {
   kind: 'window';
   window: W;
@@ -63,9 +64,11 @@ function load(): ClosedEntry[] {
     stack = [];
   }
   for (const e of stack) {
-    // Window ids are this run's.
-    if (e.kind === 'tab') delete e.windowId;
+    // Before spaces: the window it was closed in, an id of that run.
+    if (e.kind === 'tab') delete (e as { windowId?: number }).windowId;
     noteTabIds(e.kind === 'window' ? e.window.tabs.map((t) => t.id) : [e.id]);
+    const spaceId = e.kind === 'window' ? (e.window as { id?: unknown }).id : e.spaceId;
+    if (typeof spaceId === 'string') noteSpaceIds([spaceId]);
   }
   return stack;
 }

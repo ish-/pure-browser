@@ -122,11 +122,13 @@ describe('session', () => {
   test('a change is saved within about a second, atomically, without quitting', async () => {
     const app = await start();
     const a = await app.openTab(server.url('/p/saved'));
+    // The window's space has the tab (src/main/spaces.ts).
+    const shown = (s: any) => s?.spaces?.find((sp: { id: string }) => sp.id === s.windows?.[0]?.spaceId);
     const saved = await app.poll(() => {
       const s = app.readProfileJson('session.json');
-      return s?.windows?.[0]?.tabs?.some((t: { id: string }) => t.id === a) && s;
+      return shown(s)?.tabs?.some((t: { id: string }) => t.id === a) && s;
     }, { what: 'session.json with the new tab', timeout: 3000 });
-    assert.ok(saved.windows[0].openOrder.includes(a));
+    assert.ok(shown(saved).openOrder.includes(a));
     assert.equal(fs.existsSync(path.join(app.profile, 'session.json.tmp')), false, 'no temp file left behind');
 
     // A crash (no quit work) loses nothing that was saved.

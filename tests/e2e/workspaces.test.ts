@@ -1,6 +1,6 @@
 /**
  * Tabs across windows: ids unique across the app (docs/architecture/tabs.md), the ⌘⇧T stack
- * across restarts and windows.
+ * across restarts and windows, moving tabs between windows, and spaces (docs/architecture/spaces.md).
  */
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -322,6 +322,183 @@ describe('a tab set in another window, or in none', () => {
     assert.deepEqual(shown, { inWindow: true, visible: true, owner: true });
     await app.command('tab.switch', w2);
     await app.waitFor((ctx, w2) => ctx.uiMode(w2) === 'tab-switcher', { what: 'its overlay again' }, w2);
+    await quit(app);
+  });
+});
+
+interface SpaceRow { id: string; name?: string; window: number; urls: string[] }
+
+/** Every space in order: its id and name, the index of the window that shows it (-1: none), its tabs' addresses. */
+const spaceList = (app: App): Promise<SpaceRow[]> => app.eval((ctx) => (globalThis as any).__sygnE2E.spaces().map((s: any) => ({
+  id: s.space.id,
+  name: s.space.name,
+  window: ctx.windows().indexOf(s.window()),
+  urls: s.tabUrls(),
+})));
+
+/** The id of the space window `i` shows. */
+const shownSpace = (app: App, i = 0) => app.eval((ctx, i) => ctx.mgr(i).space.id as string, i);
+
+/** Runs New Space in window `i` and waits for its home page; returns the new space's id. */
+async function newSpace(app: App, i = 0): Promise<string> {
+  const before = await shownSpace(app, i);
+  await app.command('space.new', i);
+  return app.waitFor((ctx, i, before) => ctx.mgr(i).space.id !== before && ctx.activeId(i) !== null && ctx.mgr(i).space.id, { what: 'the new space' }, i, before);
+}
+
+describe('spaces', () => {
+  test('New Space shows an empty space in the window; ⌃1 brings the first back, its page running on', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/one'));
+    await app.inTab(a, () => { (window as any).marker = 'one'; });
+    const first = await shownSpace(app);
+    const second = await newSpace(app);
+    assert.deepEqual((await app.state()).tabs.map((t) => t.url), ['browser://home']);
+
+    const hidden = await app.eval((ctx, first, a) => {
+      const m = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first);
+      const view = m.tabs.get(a).view;
+      return { attached: m.isAttached(), inWindow: ctx.win().contentView.children.includes(view), visible: view.getVisible() };
+    }, first, a);
+    assert.deepEqual(hidden, { attached: false, inWindow: false, visible: false });
+    assert.deepEqual((await spaceList(app)).map((s) => [s.id, s.window]), [[first, -1], [second, 0]]);
+
+    await app.command('space.select1');
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the first space back' }, first);
+    assert.equal(await app.eval((ctx) => ctx.activeId()), a);
+    assert.equal(await app.inTab(a, () => (window as any).marker), 'one', 'not reloaded');
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first], 'the unnamed space with only browser://home went');
+
+    await app.command('space.select2');
+    await app.waitForToast('No space 2');
+    await quit(app);
+  });
+
+  test('choosing a space another window shows brings that window to the front and moves nothing', async () => {
+    const app = await start();
+    const w2 = await newWindow(app);
+    await app.openTab(server.url('/p/b'), w2);
+    const before = await spaceList(app);
+    assert.deepEqual(before.map((s) => s.window), [0, 1]);
+    // Window focus is the OS's to give: the call is what is checked.
+    await app.eval((ctx, w2) => {
+      const w = ctx.win(w2);
+      w.focus = () => { (globalThis as any).__e2eFocused = w.id; };
+    }, w2);
+    await app.command('space.select2', 0);
+    assert.equal(await app.eval((ctx, w2) => (globalThis as any).__e2eFocused === ctx.win(w2).id, w2), true);
+    assert.deepEqual(await spaceList(app), before);
+    await quit(app);
+  });
+
+  test('closing a window: a named space stays, asleep; an unnamed one goes to ⌘⇧T with its window', async () => {
+    const app = await start();
+    const first = await shownSpace(app);
+    let w = await newWindow(app);
+    const n = await app.openTab(server.url('/p/named'), w);
+    const named = await app.eval((ctx, w) => { const m = ctx.mgr(w); m.space.name = 'Work'; return m.space.id as string; }, w);
+    await app.eval((ctx, w) => ctx.win(w).close(), w);
+    await app.waitFor((ctx) => ctx.windows().length === 1);
+    const kept = await app.eval((ctx, named) => {
+      const m = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === named);
+      return m && { attached: m.isAttached(), urls: m.tabUrls(), views: [...m.tabs.values()].filter((t: any) => t.view).length };
+    }, named);
+    assert.deepEqual(kept, { attached: false, urls: ['browser://home', server.url('/p/named')], views: 0 });
+
+    w = await newWindow(app);
+    await app.openTab(server.url('/p/unnamed'), w);
+    const unnamed = await shownSpace(app, w);
+    await app.eval((ctx, w) => ctx.win(w).close(), w);
+    await app.waitFor((ctx) => ctx.windows().length === 1);
+    // Only the unnamed space's window: the named one recorded nothing.
+    const stack = await app.poll(() => { const s = closedStack(app); return s.length > 0 && s; }, { what: 'closed-tabs.json' });
+    assert.deepEqual(stack.map((e) => [e.kind, (e.window as any)?.id]), [['window', unnamed]]);
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first, named]);
+
+    await app.command('tab.reopenClosed');
+    assert.equal(await app.waitFor((ctx) => ctx.windows().length === 2 && ctx.mgr(1).space.id), unnamed, 'it comes back with its id');
+
+    // ⌃2 in the first window: the named space, its tab loading again; the first space (only
+    // browser://home) goes.
+    await app.command('space.select2', 0);
+    await app.waitFor((ctx, named) => ctx.mgr(0).space.id === named, { what: 'the named space' }, named);
+    assert.equal(await app.waitForLoad(n, 0), server.url('/p/named'));
+    assert.deepEqual((await spaceList(app)).map((s) => [s.id, s.window]), [[named, 0], [unnamed, 1]]);
+    await quit(app);
+  });
+
+  test('across a restart: each window shows its space, and a named space no window shows comes back asleep', async () => {
+    let app = await start();
+    const a = await app.openTab(server.url('/p/a'));
+    const first = await app.eval((ctx) => { const m = ctx.mgr(); m.space.name = 'Main'; m.space.icon = '🏠'; return m.space.id as string; });
+    const second = await newSpace(app);
+    const b = await app.openTab(server.url('/p/b'));
+    app = await restart(app);
+
+    const saved = app.readProfileJson<{ spaces: Array<{ id: string; name?: string; icon?: string }>; windows: Array<{ spaceId: string }> }>('session.json')!;
+    assert.deepEqual(saved.spaces.map((s) => [s.id, s.name, s.icon]), [[first, 'Main', '🏠'], [second, undefined, undefined]]);
+    assert.deepEqual(saved.windows.map((w) => w.spaceId), [second]);
+
+    assert.equal(await shownSpace(app), second);
+    assert.equal(await app.waitForLoad(b), server.url('/p/b'));
+    const list = await spaceList(app);
+    assert.deepEqual(list.map((s) => [s.id, s.name, s.window]), [[first, 'Main', -1], [second, undefined, 0]]);
+    assert.equal(await app.eval((ctx, first) => [...(globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first).tabs.values()].some((t: any) => t.view), first), false, 'asleep');
+
+    await app.command('space.select1');
+    assert.equal(await app.waitForLoad(a), server.url('/p/a'));
+    assert.deepEqual((await spaceList(app)).map((s) => s.id), [first, second], 'the space left keeps its page');
+    await quit(app);
+  });
+
+  test('a tab kept awake stays in the window, visible under the next space, and follows its size', async () => {
+    const app = await start();
+    const k = await app.openTab(server.url('/p/awake'));
+    await app.eval((ctx, k) => ctx.mgr().setKeepAwake(k, true), k);
+    const other = await app.openTab(server.url('/p/other'));
+    const first = await shownSpace(app);
+    await newSpace(app);
+
+    const parked = () => app.eval((ctx, first, k, other) => {
+      const m = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first);
+      const [kv, ov] = [m.tabs.get(k).view, m.tabs.get(other).view];
+      const children = ctx.win().contentView.children;
+      const front = ctx.tab(ctx.activeId()!).view;
+      return {
+        kept: { inWindow: children.includes(kv), visible: kv.getVisible(), under: children.indexOf(kv) < children.indexOf(front) },
+        other: { inWindow: children.includes(ov), visible: ov.getVisible() },
+        sameBounds: JSON.stringify(kv.getBounds()) === JSON.stringify(front.getBounds()),
+      };
+    }, first, k, other);
+    assert.deepEqual(await parked(), {
+      kept: { inWindow: true, visible: true, under: true },
+      other: { inWindow: false, visible: false },
+      sameBounds: true,
+    });
+    const visibility = await app.eval((ctx, first, k) => (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first).tabs.get(k).view.webContents.executeJavaScript('document.visibilityState'), first, k);
+    assert.equal(visibility, 'visible', 'the page reads visible');
+
+    await app.eval((ctx) => { const b = ctx.win().getBounds(); ctx.win().setBounds({ ...b, width: b.width - 100, height: b.height - 50 }); });
+    await app.waitFor((ctx, first, k) => {
+      const kv = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first).tabs.get(k).view;
+      return JSON.stringify(kv.getBounds()) === JSON.stringify(ctx.tab(ctx.activeId()!).view.getBounds());
+    }, { what: 'the kept tab resized with the window' }, first, k);
+
+    await app.command('space.select1');
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the first space back' }, first);
+    assert.equal(await app.eval((ctx, k) => ctx.tab(k).view.getVisible(), k), true);
+    assert.equal(await app.eval((ctx) => ctx.activeId()), other);
+    await quit(app);
+  });
+
+  test('the task manager opens a tab of a space no window shows in its own window', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/a'));
+    const first = await shownSpace(app);
+    await newSpace(app);
+    await app.inOverlay((a) => (window as any).browserAPI.tasksOpen(a), a);
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'its space in the window' }, first);
+    assert.equal(await app.eval((ctx) => ctx.activeId()), a);
     await quit(app);
   });
 });

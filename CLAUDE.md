@@ -22,6 +22,7 @@ Read the [gotchas](docs/DEVELOPER_GUIDE.md#gotchas) before running anything. The
 Three Vite targets: main (`src/main`), preloads (`src/preload`) and the renderer (`src/renderer`, SolidJS); `src/shared` is used by all three.
 
 - A window is a frameless `BrowserWindow`, one overlay `WebContentsView` (`uiView`, the renderer's `App`) and one `WebContentsView` per tab, run by a `TabManager` (`windowManagers` in `main.ts`). The window's own webContents lies under every view and holds the title bar strip. [window.md](docs/architecture/window.md)
+- A `TabManager` is a space: the app's spaces are `allSpaces()` (`src/main/spaces.ts`), a window shows one at a time, and a space no window shows has no `mainWindow` or `uiView`. Code that must reach every tab goes through `allSpaces()`, not `windowManagers`. [spaces.md](docs/architecture/spaces.md)
 - All `ipcMain` handlers are in `main.ts` and find their window's manager through `BrowserWindow.fromWebContents(event.sender)`. `window.browserAPI` in `src/preload/preload-ui.ts` is the only bridge: a new IPC call changes the handler, the bridge object and its `Window.browserAPI` type.
 - Hotkeys are Application Menu accelerators of the command registry `src/shared/commands.ts`; what each command does is `HANDLERS` in `src/main/commands.ts`. [commands.md](docs/architecture/commands.md)
 
@@ -45,6 +46,7 @@ Three Vite targets: main (`src/main`), preloads (`src/preload`) and the renderer
 | Command registry, menu, hotkeys, key bindings | [commands.md](docs/architecture/commands.md) |
 | Notices (toasts) and the ⌥ link hint | [notices-and-link-hint.md](docs/architecture/notices-and-link-hint.md) |
 | Tabs: orderings, history, openers, popups, closing, pinned, kept awake, switcher, pinch zoom | [tabs.md](docs/architecture/tabs.md) |
+| Spaces: switching, named and unnamed, hidden spaces, session format | [spaces.md](docs/architecture/spaces.md) |
 | Freeze, sleep, archive | [tab-lifecycle.md](docs/architecture/tab-lifecycle.md) |
 | Overlay conventions, context menus, `browser://` pages, Quick Open, find in page | [overlay.md](docs/architecture/overlay.md) |
 | Preloads: bridge, swipe gesture, background media, Alt+click, file drop | [preloads.md](docs/architecture/preloads.md) |

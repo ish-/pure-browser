@@ -1,8 +1,9 @@
 import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import { TabManager, TabManagerState, BROWSER_SCHEME } from './TabManager';
-import { newTabId, noteTabIds, uniqueTabIds } from './tabIds';
+import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
+import { newTabId, uniqueTabIds } from './tabIds';
+import { addSpace, allSpaces, newSpaceId, readSession, removeSpace, spaceById, spaceByNumber, spaceState, SessionData, SpaceInfo, WindowState } from './spaces';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
@@ -51,15 +52,8 @@ import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } fro
 import { setupSearchSuggest } from './searchSuggest';
 import { SEARCH_DEFAULTS } from '../shared/searchEngines';
 
-interface WindowState extends TabManagerState {
-  bounds: Electron.Rectangle;
-  /** The window's own title bar (⌘⇧D). Absent in sessions from before, whose windows take newWindowTitleBar's. */
-  titleBar?: 'pinned' | 'auto';
-}
-
-interface SessionData {
-  windows: WindowState[];
-}
+/** A closed window as ⌘⇧T keeps it: its space, and where the window was. Before spaces it had no SpaceInfo. */
+type ClosedWindowState = TabManagerState & Partial<SpaceInfo> & Omit<WindowState, 'spaceId'>;
 
 // One process per profile. Without the lock a second launch restores the same session.json
 // into windows of its own process, which Cmd+` and App Exposé do not cycle with ours (both
@@ -74,8 +68,8 @@ if (!app.requestSingleInstanceLock()) {
 useChromeUserAgent();
 setupDrmNotice();
 setupLoadErrors();
-// windowManagers is read only when a page asks, after it is set up below.
-setupPasskeyRequests((wc) => [...windowManagers.values()].some((m) => m.isActiveTabWebContents(wc)));
+// The spaces are read only when a page asks.
+setupPasskeyRequests((wc) => allSpaces().some((m) => m.isActiveTabWebContents(wc)));
 
 const SESSION_FILE = path.join(app.getPath('userData'), 'session.json');
 const SESSION_COOKIES_FILE = path.join(app.getPath('userData'), 'session-cookies.json');
@@ -84,14 +78,17 @@ const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 // node_modules' Electron.app, so macOS shows that bundle's icon until whenReady sets the Dock
 // icon, and Finder, the Dock tooltip and the menu bar's app name still come from the bundle.
 const APP_ICON = path.join(app.getAppPath(), 'resources', 'icon.png');
+/** The space each browser window shows, by window id (showSpace). Every space, shown or not: allSpaces (spaces.ts). */
 const windowManagers = new Map<number, TabManager>();
+/** Each browser window's overlay: the window keeps it whatever space it shows. */
+const windowOverlays = new Map<number, WebContentsView>();
 /** Browser windows by when they were last in front, the latest first (Move Tab to Other Window). */
 let windowFocusOrder: number[] = [];
 let isQuitting = false;
 const historyManager = new HistoryManager();
 // The end-to-end tests (tests/e2e) reach the windows' tabs through the main process's inspector.
 if (process.env.SYGN_E2E === '1') {
-  Object.assign(globalThis, { __sygnE2E: { windowManagers, historyManager, settings: () => browserSettings } });
+  Object.assign(globalThis, { __sygnE2E: { windowManagers, spaces: allSpaces, historyManager, settings: () => browserSettings } });
 }
 
 /* ────── Settings persistence ────── */
@@ -228,25 +225,31 @@ function syncWebRequestHandlers() {
   webRequest.onBeforeRequest(browserSettings.enableImages === false ? blockImages : null);
 }
 
-/** A window as the session saves it, and as ⌘⇧T keeps a closed one. */
-function windowState(window: BrowserWindow, manager: TabManager): WindowState {
+/** A window as the session saves it. */
+function windowState(window: BrowserWindow, space: TabManager): WindowState {
   return {
-    ...manager.getState(),
     bounds: window.getBounds(),
     titleBar: titleBarModeOf(window) === 'auto' ? 'auto' : 'pinned',
+    spaceId: space.space.id,
   };
+}
+
+/** An unnamed space with no page but browser:// ones: nothing to keep once no window shows it. */
+function isDisposable(space: TabManager): boolean {
+  return !space.space.name && space.tabUrls().every(url => url.startsWith(`${BROWSER_SCHEME}://`));
 }
 
 function saveSession() {
   if (isQuitting) return;
   
-  const windowsState: WindowState[] = [];
+  const windows: WindowState[] = [];
   for (const [windowId, manager] of windowManagers.entries()) {
     const window = BrowserWindow.fromId(windowId);
-    if (window && !window.isDestroyed()) windowsState.push(windowState(window, manager));
+    if (window && !window.isDestroyed()) windows.push(windowState(window, manager));
   }
+  const spaces = allSpaces().filter(s => s.isAttached() || !isDisposable(s)).map(spaceState);
 
-  const data: SessionData = { windows: windowsState };
+  const data: SessionData = { spaces, windows };
   try {
     writeFileAtomic(SESSION_FILE, JSON.stringify(data, null, 2));
     console.log('[Main] Session saved.');
@@ -498,6 +501,22 @@ function setupMenu() {
       ]
     },
     {
+      label: 'Spaces',
+      submenu: [
+        cmd('space.new'),
+        { type: 'separator' },
+        cmd('space.select1'),
+        cmd('space.select2'),
+        cmd('space.select3'),
+        cmd('space.select4'),
+        cmd('space.select5'),
+        cmd('space.select6'),
+        cmd('space.select7'),
+        cmd('space.select8'),
+        cmd('space.select9'),
+      ]
+    },
+    {
       label: 'Window',
       submenu: [
         { role: 'minimize' },
@@ -555,14 +574,54 @@ function setupMenu() {
   setExtensionKeys(extensionKeys());
 }
 
-function createWindow(initialState?: WindowState) {
+/** A space no window shows yet, added to the list: new and unnamed, or from a saved state, keeping its id while no other space has it. */
+function makeSpace(state?: TabManagerState & Partial<SpaceInfo>): TabManager {
+  const info: SpaceInfo = { id: state?.id && !spaceById(state.id) ? state.id : newSpaceId() };
+  if (state?.name) info.name = state.name;
+  if (state?.icon) info.icon = state.icon;
+  const space = new TabManager(info, debouncedSaveSession, historyManager, () => browserSettings, state);
+  addSpace(space);
+  return space;
+}
+
+/** A space dropped from the list: its pages close. */
+function dropSpace(space: TabManager) {
+  removeSpace(space);
+  space.discard();
+  debouncedSaveSession();
+}
+
+/**
+ * Show `space` in the browser window `win`, in place of the space it shows (⌃1 – ⌃9, New Space).
+ * A space another window shows stays there: that window comes to the front instead. The space
+ * left goes if it was unnamed with nothing worth keeping (isDisposable).
+ */
+function showSpace(win: BrowserWindow, space: TabManager) {
+  const shownIn = space.window();
+  if (shownIn) {
+    if (shownIn !== win) shownIn.focus();
+    return;
+  }
+  const overlay = windowOverlays.get(win.id);
+  if (!overlay) return;
+  const left = windowManagers.get(win.id);
+  space.attachTo(win, overlay);
+  windowManagers.set(win.id, space);
+  space.showActiveTab();
+  space.focusFront();
+  if (left && left !== space && isDisposable(left)) dropSpace(left);
+  debouncedSaveSession();
+}
+
+/** A new browser window showing `space`, by default a new unnamed one. */
+function createWindow(opts: { space?: TabManager; bounds?: Partial<Electron.Rectangle>; titleBar?: unknown } = {}) {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
 
   const mainWindow = new BrowserWindow({
-    x: initialState?.bounds.x,
-    y: initialState?.bounds.y,
-    width: initialState?.bounds.width || Math.floor(width * 0.8),
-    height: initialState?.bounds.height || Math.floor(height * 0.8),
+    x: opts.bounds?.x,
+    y: opts.bounds?.y,
+    width: opts.bounds?.width || Math.floor(width * 0.8),
+    height: opts.bounds?.height || Math.floor(height * 0.8),
     frame: false,
     transparent: true,
     backgroundColor: '#333333',
@@ -588,7 +647,7 @@ function createWindow(initialState?: WindowState) {
 
   mainWindow.contentView.addChildView(uiView);
   // Before the TabManager, so that its first layout already leaves room for the strip.
-  setWindowControls(mainWindow, newWindowTitleBar(initialState?.titleBar));
+  setWindowControls(mainWindow, newWindowTitleBar(opts.titleBar));
 
   registerContextMenu(uiView.webContents);
   
@@ -596,8 +655,10 @@ function createWindow(initialState?: WindowState) {
     console.log(`[UI Renderer] ${message} (line ${lineNumber})`);
   });
 
-  const manager = new TabManager(mainWindow, uiView, debouncedSaveSession, historyManager, () => browserSettings, initialState);
-  windowManagers.set(mainWindow.id, manager);
+  const space = opts.space ?? makeSpace();
+  space.attachTo(mainWindow, uiView);
+  windowManagers.set(mainWindow.id, space);
+  windowOverlays.set(mainWindow.id, uiView);
   const windowId = mainWindow.id;
   const toFront = () => { windowFocusOrder = [windowId, ...windowFocusOrder.filter(id => id !== windowId)]; };
   toFront();
@@ -605,15 +666,12 @@ function createWindow(initialState?: WindowState) {
   // A new window comes to the front: the View menu's checkbox shows its title bar.
   syncTitleBarMenuItem(mainWindow);
 
+  // The active tab loads once the overlay has: its view goes under the overlay. Tabs kept awake
+  // load then too, behind it.
   uiView.webContents.on('did-finish-load', () => {
-    manager.broadcastTabsUpdate();
-    if (initialState?.activeTabId) {
-      manager.switchToTab(initialState.activeTabId);
-    } else if (manager.getTabsCount() === 0) {
-      manager.showHome();
-    }
-    // Tabs kept awake load at once, behind the one shown.
-    manager.wakeKeptAwakeTabs();
+    const shown = windowManagers.get(windowId);
+    shown?.broadcastTabsUpdate();
+    shown?.showActiveTab();
   });
 
   if (isDev) {
@@ -623,15 +681,31 @@ function createWindow(initialState?: WindowState) {
   }
 
   mainWindow.on('close', () => {
-    // ⌘⇧T can open it again, unless it held only internal pages. Not while quitting: the session
-    // brings the windows back.
-    const state = windowState(mainWindow, manager);
-    if (!isQuitting && state.tabs.some(t => !t.url.startsWith(`${BROWSER_SCHEME}://`))) pushClosed({ kind: 'window', window: state });
-    windowManagers.delete(mainWindow.id);
+    const shown = windowManagers.get(windowId);
+    windowManagers.delete(windowId);
+    // Not while quitting: the session brings the windows back with their spaces.
+    if (shown && !isQuitting) {
+      if (shown.space.name) {
+        // A named space stays in the list, its tabs asleep, for a window to show again.
+        shown.detach();
+        shown.sleepAll();
+      } else {
+        // An unnamed one goes with its window; ⌘⇧T can open both again, unless it held only
+        // internal pages. Its pages close with the window (TabManager.wireWindow).
+        const state: ClosedWindowState = { ...spaceState(shown), ...windowState(mainWindow, shown) };
+        delete (state as Partial<WindowState>).spaceId;
+        if (!isDisposable(shown)) pushClosed({ kind: 'window', window: state });
+        removeSpace(shown);
+      }
+    }
     debouncedSaveSession();
   });
 
   mainWindow.on('closed', () => {
+    // The space shown closes its pages, the overlay among them; a named space let go of it first.
+    const overlay = windowOverlays.get(windowId)?.webContents;
+    if (overlay && !overlay.isDestroyed()) overlay.close();
+    windowOverlays.delete(windowId);
     windowFocusOrder = windowFocusOrder.filter(id => id !== windowId);
     if (windowManagers.size === 0 && !isQuitting) {
       if (process.platform !== 'darwin') {
@@ -649,10 +723,12 @@ function createWindowWithUrls(urls: string[], bounds: Partial<Electron.Rectangle
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const tabs = urls.map((url) => ({ id: newTabId(), url, title: url }));
   return createWindow({
-    tabs,
-    openOrder: tabs.map(t => t.id),
-    switchHistory: tabs.map(t => t.id),
-    activeTabId: tabs[0].id,
+    space: makeSpace({
+      tabs,
+      openOrder: tabs.map(t => t.id),
+      switchHistory: tabs.map(t => t.id),
+      activeTabId: tabs[0].id,
+    }),
     bounds: {
       x: bounds.x ?? Math.floor(width * 0.1),
       y: bounds.y ?? Math.floor(height * 0.1),
@@ -816,7 +892,7 @@ ipcMain.on('keybindings:record-cancel', (event) => cancelRecording(event.sender)
 function keyBindingsChanged() {
   setupMenu();
   const bindings = keyBindings();
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     manager.sendToUi('keybindings:changed', bindings);
     manager.sendToInternalPages('keybindings:changed', bindings);
   }
@@ -897,7 +973,7 @@ function applySetting(key: string, value: any) {
   saveSettings(browserSettings);
   // Zoom is the only setting that needs immediate application to existing tabs
   if (key === 'pageZoom') {
-    for (const manager of windowManagers.values()) {
+    for (const manager of allSpaces()) {
       manager.setAllTabsZoom(value / 100);
     }
   }
@@ -913,11 +989,11 @@ function applySetting(key: string, value: any) {
   if (key.startsWith('tab') && key in DEFAULT_SETTINGS) tabLifecycleSettingsChanged();
   // The overlay draws the backdrop behind its dialogs itself (App.tsx).
   if (key.startsWith('overlayBackdrop')) {
-    for (const manager of windowManagers.values()) manager.sendToUi('settings:changed', key, value);
+    for (const manager of allSpaces()) manager.sendToUi('settings:changed', key, value);
   }
   // Hidden on browser://home, shown again from browser://settings: each page follows the other
   if (key === 'hiddenRecommendations') {
-    for (const manager of windowManagers.values()) manager.sendToInternalPages('settings:changed', key, value);
+    for (const manager of allSpaces()) manager.sendToInternalPages('settings:changed', key, value);
   }
 }
 
@@ -925,7 +1001,7 @@ function applySetting(key: string, value: any) {
 function toggleSetting(key: string): boolean {
   const value = !browserSettings[key];
   applySetting(key, value);
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     manager.sendToInternalPages('settings:changed', key, value);
   }
   return value;
@@ -952,7 +1028,7 @@ ipcMain.on('settings:reset', () => {
 function applyPageBorder() {
   setPageBorder(browserSettings.pageBorderWidth, browserSettings.pageBorderRadius);
   setPageBorderColorMode(browserSettings.pageBorderColor, browserSettings.pageBorderCustomColor);
-  for (const manager of windowManagers.values()) manager.updateBounds();
+  for (const manager of allSpaces()) manager.updateBounds();
   refreshTitleBars();
 }
 
@@ -1005,24 +1081,29 @@ app.on('browser-window-focus', (_event, win) => syncTitleBarMenuItem(win));
 
 // Extensions IPC Handlers
 // Task manager (overlay mode 'tasks'), see tasks.ts
-ipcMain.handle('tasks:sample', (event) => sampleTasks(windowManagers, event.sender));
+ipcMain.handle('tasks:sample', (event) => sampleTasks(allSpaces(), event.sender));
 
 ipcMain.handle('tasks:end', (_event, pid: unknown, created: unknown) =>
-  endTaskProcess(Number(pid), Number(created), windowManagers));
+  endTaskProcess(Number(pid), Number(created), allSpaces()));
 
-ipcMain.on('tasks:open', (event, windowId: unknown, tabId: unknown) => {
+/** The space that has the tab: tab ids are unique across spaces. */
+const spaceOfTab = (tabId: string) => allSpaces().find(m => m.hasTab(tabId));
+
+// A tab of any space: in its window, or a space no window shows comes into the task manager's window
+ipcMain.on('tasks:open', (event, tabId: unknown) => {
   const from = BrowserWindow.fromWebContents(event.sender);
-  const target = BrowserWindow.fromId(Number(windowId));
-  const manager = windowManagers.get(Number(windowId));
-  if (!target || !manager) return;
+  const space = spaceOfTab(String(tabId));
+  const target = space?.window() ?? from;
+  if (!space || !target) return;
   if (from && from !== target) windowManagers.get(from.id)?.hideUi();
+  if (!space.isAttached()) showSpace(target, space);
   target.focus();
-  manager.switchToTab(String(tabId));
+  space.switchToTab(String(tabId));
 });
 
-// Close a tab of any window from the task manager's menu; the overlay stays open
-ipcMain.on('tasks:close-tab', (_event, windowId: unknown, tabId: unknown) => {
-  windowManagers.get(Number(windowId))?.closeTabOrUnload(String(tabId), true);
+// Close a tab of any space from the task manager's menu; the overlay stays open
+ipcMain.on('tasks:close-tab', (_event, tabId: unknown) => {
+  spaceOfTab(String(tabId))?.closeTabOrUnload(String(tabId), true);
 });
 
 // A list's own right-click menu (the overlay shows no default one outside text fields, see contextMenu.ts)
@@ -1246,7 +1327,7 @@ ipcMain.on('nav-gesture-back', (event, acrossTabs?: boolean) => {
   const wc = event.sender;
   console.log(`[nav-gesture] BACK${acrossTabs ? ' across tabs' : ''} received – wcId=${wc.id}, url=${wc.getURL()}`);
   lastGestureNavAt.set(wc, Date.now());
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(wc.id)) {
       // A tab with nothing to go back to may close and show its opener, and a move across tabs shows
       // another tab: that page gets the inertia then.
@@ -1261,7 +1342,7 @@ ipcMain.on('nav-gesture-forward', (event, acrossTabs?: boolean) => {
   const wc = event.sender;
   console.log(`[nav-gesture] FORWARD${acrossTabs ? ' across tabs' : ''} received – wcId=${wc.id}, url=${wc.getURL()}`);
   lastGestureNavAt.set(wc, Date.now());
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(wc.id)) {
       if (acrossTabs === true) {
         const shown = manager.moveInTimelineByGesture(1);
@@ -1277,7 +1358,7 @@ ipcMain.on('nav-gesture-forward', (event, acrossTabs?: boolean) => {
 // A tab's page painted its first content (preload-tab): a new tab waiting under the dimmed tab
 // in front comes to the front (TabManager.pendingShow).
 ipcMain.on('tab:first-paint', (event) => {
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(event.sender.id)) {
       manager.tabPainted(event.sender);
       break;
@@ -1289,7 +1370,7 @@ ipcMain.on('tab:first-paint', (event) => {
 // it is shown (src/preload/backgroundMedia.ts). Synchronous: returnValue must be set on every path.
 ipcMain.on('tab:in-front', (event) => {
   let inFront = true;
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(event.sender.id)) {
       // A tab kept awake runs as if in front: nothing of its page is held back.
       inFront = manager.isActiveTabWebContents(event.sender) || manager.isKeptAwakeWebContents(event.sender);
@@ -1302,7 +1383,7 @@ ipcMain.on('tab:in-front', (event) => {
 // Files or links dropped on a page (src/preload/fileDrop.ts), the overlay, a browser:// page or the
 // title bar (its copy in preload-ui): new tabs in that window (TabManager.openFilesAndLinks).
 ipcMain.on('files:dropped', (event, payload) => {
-  let manager = [...windowManagers.values()].find(m => m.hasTabWebContents(event.sender.id));
+  let manager = allSpaces().find(m => m.hasTabWebContents(event.sender.id));
   if (!manager) {
     const win = BrowserWindow.fromWebContents(event.sender);
     manager = win ? windowManagers.get(win.id) : undefined;
@@ -1313,7 +1394,7 @@ ipcMain.on('files:dropped', (event, payload) => {
 // A tab's page drew a frame after its tab was shown (preload-tab, preload-ui): a hidden tab
 // waiting under the tab in front comes to the front (TabManager.pendingShow).
 ipcMain.on('tab:frame', (event) => {
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(event.sender.id)) {
       manager.tabFramed(event.sender);
       break;
@@ -1330,7 +1411,7 @@ ipcMain.handle('nav-can-navigate', (event) => {
   const navAt = lastGestureNavAt.get(wc);
   // null, not Infinity: IPC turns Infinity into null, and null < n is true in the preload.
   const sinceGestureNavMs = navAt === undefined ? null : Date.now() - navAt;
-  for (const manager of windowManagers.values()) {
+  for (const manager of allSpaces()) {
     if (manager.hasTabWebContents(wc.id)) {
       return {
         ...manager.canNavigateByWebContentsId(wc.id),
@@ -1344,21 +1425,23 @@ ipcMain.handle('nav-can-navigate', (event) => {
   return { canGoBack: false, canGoForward: false, backClosesTab: false, canGoBackAcrossTabs: false, canGoForwardAcrossTabs: false, swipeEnabled, sinceGestureNavMs };
 });
 
-function loadSession() {
+/**
+ * The saved spaces, and with `windows` the windows that showed them. Without (startup 'home' or
+ * 'blank'), only the named spaces come back, shown by no window. Returns whether a window opened.
+ */
+function loadSession(windows: boolean) {
   try {
     if (fs.existsSync(SESSION_FILE)) {
-      const data: SessionData = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8'));
-      if (data.windows && data.windows.length > 0) {
-        // Filter out empty windows
-        const validWindows = data.windows.filter(w => w.tabs && w.tabs.length > 0);
-        if (validWindows.length > 0) {
-          // Ids were counted per window before, so windows of an older session may share them.
-          noteTabIds(validWindows.flatMap(w => w.tabs.map(t => t.id)));
-          const taken = new Set<string>();
-          validWindows.forEach(w => createWindow(uniqueTabIds(w, taken)));
-          return true;
-        }
+      const session = readSession(JSON.parse(fs.readFileSync(SESSION_FILE, 'utf-8')) as SessionData);
+      for (const state of session.spaces) {
+        if (windows || state.name) makeSpace(state);
       }
+      if (!windows) return false;
+      for (const w of session.windows) {
+        const space = spaceById(w.spaceId);
+        if (space && !space.isAttached()) createWindow({ space, bounds: w.bounds, titleBar: w.titleBar });
+      }
+      return session.windows.length > 0;
     }
   } catch (err) {
     console.error('[Main] Failed to load session:', err);
@@ -1380,6 +1463,12 @@ app.whenReady().then(async () => {
     managerFor: (win) => windowManagers.get(win.id),
     createWindow: () => createWindow(),
     openWindow: () => createWindow(),
+    showSpaceByNumber: (win, n) => {
+      const space = spaceByNumber(n);
+      if (space) showSpace(win, space);
+      return !!space;
+    },
+    newSpace: (win) => showSpace(win, makeSpace()),
     previousWindow: (win) => {
       const id = [...windowFocusOrder, ...windowManagers.keys()].find(id => id !== win.id && windowManagers.has(id));
       return id === undefined ? undefined : BrowserWindow.fromId(id) ?? undefined;
@@ -1402,50 +1491,50 @@ app.whenReady().then(async () => {
       clearDataOnExit: browserSettings.clearDataOnExit === true,
     }),
     broadcast: (delta) => {
-      for (const manager of windowManagers.values()) manager.sendToInternalPages('downloads:changed', delta);
+      for (const manager of allSpaces()) manager.sendToInternalPages('downloads:changed', delta);
     },
     // A local file Chromium does not show (localFiles.ts): the tab opened for it closes unseen, and
     // the file shows in Quick Look over the tab's window.
     openLocalFile: (filePath, wc) => {
-      for (const [id, manager] of windowManagers) {
+      for (const manager of allSpaces()) {
         if (!manager.hasTabWebContents(wc.id)) continue;
         manager.closeUnloadedTab(wc);
-        showLocalFile(BrowserWindow.fromId(id), filePath);
+        showLocalFile(manager.window() ?? BrowserWindow.getFocusedWindow(), filePath);
         return;
       }
       showLocalFile(BrowserWindow.fromWebContents(wc) ?? BrowserWindow.getFocusedWindow(), filePath);
     },
   });
-  // The window a tab's webContents belongs to, also for tabs not on screen: where dialogs go
+  // The window a tab's webContents belongs to, also for tabs not on screen: where dialogs go. A
+  // space no window shows has the window that showed it last.
   const windowFor = (wc: Electron.WebContents) => {
-    for (const [id, manager] of windowManagers) {
-      if (manager.hasTabWebContents(wc.id)) return BrowserWindow.fromId(id) ?? undefined;
-    }
-    return BrowserWindow.fromWebContents(wc) ?? undefined;
+    const win = allSpaces().find(m => m.hasTabWebContents(wc.id))?.window();
+    return win ?? BrowserWindow.fromWebContents(wc) ?? undefined;
   };
   // Before any tab exists: without these handlers Electron grants every permission silently
   setupSitePermissions({
     windowFor,
     onChange: () => {
-      for (const manager of windowManagers.values()) manager.sendToInternalPages('permissions:changed');
+      for (const manager of allSpaces()) manager.sendToInternalPages('permissions:changed');
     },
   });
   // Screen sharing (getDisplayMedia): without a handler Electron refuses it
   setupDisplayCapture({ windowFor });
   // Tabs not looked at for a while freeze, sleep and get archived (tabLifecycle.ts)
-  setupTabLifecycle({ managers: () => windowManagers.values(), settings: () => browserSettings });
+  setupTabLifecycle({ managers: allSpaces, settings: () => browserSettings });
   // Agents over MCP: only tabs the user shares (agentAccess.ts), through the socket of mcpServer.ts
-  setupAgentAccess(windowManagers);
+  setupAgentAccess(allSpaces);
   void startAgentServer();
 
   // Load extensions before any tab exists, so content scripts reach restored tabs
   try {
     await setupExtensions({
       getManager: (win) => windowManagers.get(win.id),
+      tabOwner,
       createWindow: createWindowWithUrls,
     });
     watchInstalledExtensions(() => {
-      for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
+      for (const manager of allSpaces()) manager.sendToInternalPages('extensions:changed');
     });
     // Icons hidden from the title bar strip, from an extension's menu or browser://extensions
     setHiddenExtensions(hiddenExtensions());
@@ -1474,7 +1563,7 @@ app.whenReady().then(async () => {
     setupExtensionUpdates({
       minimumReleaseAgeDays: () => browserSettings.extensionsMinimumReleaseAge,
       onChange: () => {
-        for (const manager of windowManagers.values()) manager.sendToInternalPages('extensions:changed');
+        for (const manager of allSpaces()) manager.sendToInternalPages('extensions:changed');
         // The title bar's button: updates waiting, or extensions Google turned off
         setExtensionNotice(extensionNotice());
       },
@@ -1491,19 +1580,15 @@ app.whenReady().then(async () => {
   // Before the session: new tab ids pass the ids of the closed windows kept for ⌘⇧T.
   loadClosedTabs();
   onReopenWindow(({ window }) => {
-    const live = new Set([...windowManagers.values()].flatMap(m => m.getState().openOrder));
-    createWindow(uniqueTabIds(window as WindowState, live));
+    const live = new Set(allSpaces().flatMap(m => m.getState().openOrder));
+    const state = uniqueTabIds(window as ClosedWindowState, live);
+    createWindow({ space: makeSpace(state), bounds: state.bounds, titleBar: state.titleBar });
   });
 
-  if (startupBehavior === 'restore') {
-    if (!loadSession()) {
-      createWindow(); // Falls back to fresh window → browser://home
-    }
-  } else {
-    // 'home' or 'blank' → skip session restore, open fresh window
+  // 'home' or 'blank': no window of the session comes back, only the named spaces; a fresh window
+  // shows browser://home, our new-tab page, for 'blank' too.
+  if (!loadSession(startupBehavior === 'restore')) {
     createWindow();
-    // For 'blank', showHome() still opens browser://home which is our new-tab page.
-    // This matches the expected behavior of a clean start page.
   }
 
   app.on('activate', () => {

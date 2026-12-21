@@ -26,6 +26,10 @@ export interface CommandHost {
   openWindow(): BrowserWindow;
   /** The browser window that was in front before `win`, else any other. */
   previousWindow(win: BrowserWindow): BrowserWindow | undefined;
+  /** Show the nth space in `win` (9: the last), or bring the window that shows it to the front. False when there is none. */
+  showSpaceByNumber(win: BrowserWindow, n: number): boolean;
+  /** A new unnamed space, shown in `win`. */
+  newSpace(win: BrowserWindow): void;
   /** Flip a boolean setting and apply it, as the Settings page would. Returns the new value. */
   toggleSetting(key: string): boolean;
   /** A setting's value now. */
@@ -95,6 +99,11 @@ const heldKeys = (id: CommandId) => heldKeysOf(commandAccelerator(id, isMac), is
 /** ⌘1 – ⌘8: the nth tab in open order; ⌘9: the last one. */
 const selectTab = (n: number) => ({ manager }: CommandContext) => {
   if (manager && !manager.selectTabByNumber(n)) manager.showToast(`No tab ${n}`);
+};
+
+/** ⌃1 – ⌃8: the nth space; ⌃9: the last one. */
+const selectSpace = (n: number) => ({ win, manager }: CommandContext) => {
+  if (win && manager && host && !host.showSpaceByNumber(win, n)) manager.showToast(`No space ${n}`);
 };
 
 const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
@@ -215,6 +224,19 @@ const HANDLERS: Record<CommandId, (ctx: CommandContext) => void> = {
   'view.windowControls': ({ win }) => host?.toggleTitleBar(win),
 
   'window.new': () => host?.createWindow(),
+
+  'space.new': ({ win, manager }) => {
+    if (win && manager) host?.newSpace(win);
+  },
+  'space.select1': selectSpace(1),
+  'space.select2': selectSpace(2),
+  'space.select3': selectSpace(3),
+  'space.select4': selectSpace(4),
+  'space.select5': selectSpace(5),
+  'space.select6': selectSpace(6),
+  'space.select7': selectSpace(7),
+  'space.select8': selectSpace(8),
+  'space.select9': selectSpace(9),
 
   // webRequest listeners (syncWebRequestHandlers in main.ts) see only new requests; initTabView reads enableJavascript.
   'settings.images': toggleQuietSetting('settings.images', 'Pages loaded from now on'),

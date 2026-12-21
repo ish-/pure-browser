@@ -255,9 +255,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
 
   // Task manager (overlay mode 'tasks'), see src/main/tasks.ts
   tasksSample: (): Promise<TaskProcess[]> => ipcRenderer.invoke('tasks:sample'),
-  tasksOpen: (windowId: number, tabId: string) => ipcRenderer.send('tasks:open', windowId, tabId),
+  tasksOpen: (tabId: string) => ipcRenderer.send('tasks:open', tabId),
   tasksEnd: (pid: number, created: number): Promise<boolean> => ipcRenderer.invoke('tasks:end', pid, created),
-  tasksCloseTab: (windowId: number, tabId: string) => ipcRenderer.send('tasks:close-tab', windowId, tabId),
+  tasksCloseTab: (tabId: string) => ipcRenderer.send('tasks:close-tab', tabId),
 
   // A list's own right-click menu (the overlay shows no default one, see src/main/contextMenu.ts)
   showContextMenu: (items: ContextMenuItem[]): Promise<string | null> => ipcRenderer.invoke('ui:context-menu', items),
@@ -477,12 +477,12 @@ declare global {
       // Task manager
       /** Every process of the app with its tasks, memory and CPU (CPU since the previous call). */
       tasksSample: () => Promise<TaskProcess[]>;
-      /** Close the overlay and switch to a tab, in whichever window it is. */
-      tasksOpen: (windowId: number, tabId: string) => void;
+      /** Close the overlay and switch to a tab, in the window that shows its space; a space no window shows comes into this one. */
+      tasksOpen: (tabId: string) => void;
       /** End a process of the last sample; false if it cannot be ended or has changed. */
       tasksEnd: (pid: number, created: number) => Promise<boolean>;
-      /** Close a tab of any window (a pinned one unloads); the overlay stays open. */
-      tasksCloseTab: (windowId: number, tabId: string) => void;
+      /** Close a tab of any space (a pinned one unloads); the overlay stays open. */
+      tasksCloseTab: (tabId: string) => void;
       /** A native menu at the pointer; resolves with the chosen item's id, or null. */
       showContextMenu: (items: ContextMenuItem[]) => Promise<string | null>;
       // Agents over MCP

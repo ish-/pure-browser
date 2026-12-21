@@ -158,7 +158,7 @@ function toView(processes: TaskProcess[]): ViewProcess[] {
     const id = `${p.pid}:${p.created}`;
     const counts = new Map<string, number>();
     const tasks = p.tasks.map((task) => {
-      const where = task.tab ? `${task.tab.windowId}:${task.tab.tabId}` : '';
+      const where = task.tab ? task.tab.tabId : '';
       // A tab keeps its id when its page moves to another process
       let taskId = task.kind === 'tab' ? `tab|${where}` : `${id}|${task.kind}|${where}|${task.extensionId ?? task.title}`;
       const n = counts.get(taskId) ?? 0;
@@ -326,7 +326,7 @@ export function TaskManager() {
   };
 
   const open = (task: ViewTask | undefined) => {
-    if (task?.tab) window.browserAPI?.tasksOpen(task.tab.windowId, task.tab.tabId);
+    if (task?.tab) window.browserAPI?.tasksOpen(task.tab.tabId);
   };
 
   const flash = (text: string) => {
@@ -374,7 +374,7 @@ export function TaskManager() {
     const choice = await window.browserAPI?.showContextMenu(items);
     if (choice === 'open') open(task);
     else if (choice === 'close' && task.tab) {
-      window.browserAPI.tasksCloseTab(task.tab.windowId, task.tab.tabId);
+      window.browserAPI.tasksCloseTab(task.tab.tabId);
       setTimeout(() => void refresh(), 250);
     } else if (choice === 'end') void endProcess(p, true);
     else if (choice === 'copy-pid') void navigator.clipboard.writeText(String(p.pid));
