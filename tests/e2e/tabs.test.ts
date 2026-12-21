@@ -216,6 +216,20 @@ describe('closing and reopening', () => {
     assertOrderingsConsistent(s);
   });
 
+  test('⌘⇧T puts a tab whose place the pinned tabs took since right after them', async () => {
+    const a = await app.openTab(server.url('/p/a'));
+    const b = await app.openTab(server.url('/p/b'));
+    const c = await app.openTab(server.url('/p/c'));
+    await app.eval((ctx, a) => ctx.mgr().closeTab(a), a);
+    // a was second; now the first two places are pinned.
+    await app.eval((ctx, b, c) => { ctx.mgr().setPinned(b, true); ctx.mgr().setPinned(c, true); }, b, c);
+    assert.deepEqual((await app.state()).openOrder, [b, c, home]);
+    await app.command('tab.reopenClosed');
+    const s = await app.state();
+    assert.deepEqual(s.openOrder, [b, c, s.activeTabId, home], 'after the pinned tabs, not between them');
+    assertOrderingsConsistent(s);
+  });
+
   test('⌘⇧T restores the scroll position', async () => {
     server.route('/tall', '<!doctype html><title>tall</title><div style="height:5000px">tall</div>');
     const t = await app.openTab(server.url('/tall'));
