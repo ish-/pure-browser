@@ -6,7 +6,12 @@
 
 /* ─── Header ─── */
 .Settings__header {
-  @apply flex items-center gap-4 px-6 py-4 border-b border-gray-200 shrink-0 bg-white/80 backdrop-blur-sm;
+  @apply flex items-center pr-6 py-4 border-b border-gray-200 shrink-0 bg-white/80 backdrop-blur-sm;
+}
+
+/* The header's columns are the body's: this one as wide as the sidebar, its icon over theirs */
+.Settings__brand {
+  @apply w-52 shrink-0 flex items-center gap-2.5 pl-5;
 }
 
 .Settings__title {
@@ -19,7 +24,8 @@
 
 /* ─── Search (settingsSearch.tsx) ─── */
 .Settings__search {
-  @apply flex flex-1 max-w-md items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-1.5
+  /* ml-8: the content's padding, over the sections' headings */
+  @apply ml-8 mr-4 flex flex-1 max-w-md items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-1.5
          focus-within:ring-2 focus-within:ring-blue-200 focus-within:border-blue-300 transition-all;
 }
 

@@ -1205,8 +1205,11 @@ export function Settings() {
     <div class="Settings">
       {/* ── Header ── */}
       <div class="Settings__header">
-        <SettingsIcon size={18} class="text-gray-500" />
-        <span class="Settings__title">Settings</span>
+        {/* As wide as the sidebar, so that the search starts where the sections do */}
+        <div class="Settings__brand">
+          <SettingsIcon size={18} class="text-gray-500" />
+          <span class="Settings__title">Settings</span>
+        </div>
         <label class="Settings__search">
           <Search size={14} class="Settings__search-icon" />
           <input
