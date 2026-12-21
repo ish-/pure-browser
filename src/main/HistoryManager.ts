@@ -129,6 +129,7 @@ export class HistoryManager {
    * Add or update a visit. The UNIQUE index on `url` + ON CONFLICT handles dedup automatically.
    */
   public addVisit(url: string, title: string) {
+    if (!this.db.open) return;
     if (!url || url === 'about:blank' || url.startsWith('chrome://') || url.startsWith('devtools://')) return;
 
     const id = `h-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -143,6 +144,7 @@ export class HistoryManager {
    * Optionally filtered by date range.
    */
   public getAll(startTime?: number, endTime?: number): HistoryEntry[] {
+    if (!this.db.open) return [];
     if (startTime !== undefined && endTime !== undefined) {
       return this.stmtGetRange.all({ startTime, endTime }) as HistoryEntry[];
     }
@@ -157,18 +159,20 @@ export class HistoryManager {
    * The renderer searches by words on its own (src/renderer/search/wordSearch.ts).
    */
   public search(query: string, limit: number = 100): HistoryEntry[] {
+    if (!this.db.open) return [];
     if (!query) return this.stmtGetAll.all() as HistoryEntry[];
     return this.stmtSearch.all({ q: `%${query}%`, limit }) as HistoryEntry[];
   }
 
   /** The last visit to exactly `url` and how many there were, if it is in the history (linkHint.ts). */
   public lastVisit(url: string): { time: number; count: number } | undefined {
+    if (!this.db.open) return undefined;
     return this.stmtLastVisit.get(url) as { time: number; count: number } | undefined;
   }
 
   /** Delete specific entries by ID. */
   public deleteByIds(ids: string[]) {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || !this.db.open) return;
     // SQLite has no array binding — build a parameterized IN clause dynamically
     const placeholders = ids.map(() => '?').join(',');
     this.db.prepare(`DELETE FROM visits WHERE id IN (${placeholders})`).run(...ids);
@@ -176,10 +180,15 @@ export class HistoryManager {
 
   /** Clear all history. */
   public clearAll() {
+    if (!this.db.open) return;
     this.stmtClear.run();
   }
 
-  /** Close the database cleanly (call on quit). */
+  /**
+   * Close the database cleanly (call on quit). Every method is a no-op from then on: pages still
+   * loading while the windows close go on reporting visits, and a write to the closed database
+   * threw in their event handlers, which held the quit behind Electron's "Uncaught Exception" box.
+   */
   public flush() {
     this.db.close();
   }
