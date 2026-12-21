@@ -781,4 +781,47 @@ describe('a space\'s colour', () => {
     await app.poll(async () => (await colours(app)).strip === '', { what: 'the strip in the system colours' });
     await quit(app);
   });
+
+  test('any colour from the editor\'s field: shown while picking, kept by Enter, put back by Escape, cleared by its ×', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    await app.eval((ctx) => { ctx.mgr().space.color = '#45a362'; });
+    const openEditor = async () => {
+      await openSwitcherRow(app);
+      await app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__title')!.click());
+      await app.poll(() => app.inOverlay(() => document.activeElement?.classList.contains('SpaceBar__name-input')), { what: 'the editor' });
+    };
+    /** What the system's picker does: sets the field's value and fires input. */
+    const pick = (hex: string) => app.inOverlay((hex) => {
+      const input = document.querySelector<HTMLInputElement>('.SpaceBar__color-input')!;
+      input.value = hex;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, hex);
+
+    await openEditor();
+    assert.equal(await app.inOverlay(() => document.querySelector<HTMLInputElement>('.SpaceBar__color-input')?.value), '#45a362');
+    await pick('#123456');
+    await app.waitFor((ctx) => ctx.mgr().space.color === '#123456', { what: 'the colour shown while the editor is open' });
+    await app.poll(async () => (await colours(app)).strip === '#123456', { what: 'the strip in it' });
+    await app.press('overlay', 'Escape');
+    await app.waitFor((ctx) => ctx.mgr().space.color === '#45a362', { what: 'Escape: the colour before' });
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'tab-switcher', 'Escape closes the editor only');
+
+    await app.press('overlay', 'Escape');
+    await app.waitFor((ctx) => ctx.uiMode() === 'hidden');
+    await openEditor();
+    await pick('#abcdef');
+    await app.press('overlay', 'Enter');
+    await app.waitFor((ctx) => ctx.mgr().space.color === '#abcdef', { what: 'Enter keeps it' });
+    await app.poll(() => app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__space.--current')?.style.getPropertyValue('--space-color') === '#abcdef'), { what: 'the icon tinted with it' });
+
+    await app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__title')!.click());
+    await app.poll(() => app.inOverlay(() => !!document.querySelector('.SpaceBar__color-clear')), { what: 'the × of the colour' });
+    await app.inOverlay(() => document.querySelector<HTMLElement>('.SpaceBar__color-clear')!.click());
+    await app.waitFor((ctx) => ctx.mgr().space.color === undefined, { what: 'no colour' });
+    assert.equal(await app.inOverlay(() => document.querySelector('.SpaceBar__color')?.classList.contains('--none')), true);
+    await app.press('overlay', 'Enter');
+    await app.waitFor((ctx) => ctx.uiMode() === 'tab-switcher' && ctx.mgr().space.color === undefined, { what: 'saved without one' });
+    await quit(app);
+  });
 });

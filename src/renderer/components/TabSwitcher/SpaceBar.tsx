@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { Plus } from 'lucide-solid';
-import type { SpaceRowInfo } from '@/preload/preload-ui';
+import { Plus, X } from 'lucide-solid';
+import type { ContextMenuItem, SpaceRowInfo } from '@/preload/preload-ui';
 import type { CommandId } from '@/shared/commands';
 import { SPACE_COLORS } from '@/shared/spaceColors';
 import { commandKeysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
@@ -14,7 +14,9 @@ import './SpaceBar.css';
  * first letter of its name; an unnamed one, transit, the icon of its active tab in grey. A dot
  * under a space says another window shows it: choosing it brings that window to the front. A space
  * with a colour has its icon tinted with it (--space-color), as its window's title bar and page
- * border are (windowControls.ts). Icons are dragged sideways to reorder the spaces (spaces:move),
+ * border are (windowControls.ts): one of SPACE_COLORS from the menu, or any from the editor's
+ * colour field (Custom…), which shows it live while the system's picker is open. Icons are dragged
+ * sideways to reorder the spaces (spaces:move),
  * with pointer events as the tab rows are (tabDrag.ts): the row captures the pointer.
  */
 
@@ -22,6 +24,13 @@ import './SpaceBar.css';
 const DRAG_THRESHOLD_PX = 4;
 /** A dropped order shows until main's new list arrives, at most this long. */
 const DROPPED_MAX_MS = 1000;
+/** The colour picked in the editor goes to main at most this often, to be seen live. Not requestAnimationFrame: none in an occluded window. */
+const COLOR_PREVIEW_MS = 40;
+/** The colour field's value while the space has none: an input of type color always holds one. */
+const NO_COLOR_VALUE = '#7c828d';
+
+/** Editor fields: the name, the emoji, the colour. */
+type EditField = 'name' | 'icon' | 'color';
 
 /** The last character as the eye sees it: what was just typed or picked in the emoji panel. */
 function lastGrapheme(text: string): string {
@@ -61,14 +70,27 @@ export interface SpaceBarProps {
   onEditEnd?: () => void;
 }
 
+/** The menu's Custom… item: checked, with its swatch, when the space's colour is none of SPACE_COLORS. */
+function customItem(space: SpaceRowInfo): ContextMenuItem {
+  const custom = !!space.color && !SPACE_COLORS.some((c) => c.hex === space.color);
+  return { id: 'custom-color', label: 'Custom…', checked: custom, color: custom ? space.color : undefined };
+}
+
 export function SpaceBar(props: SpaceBarProps) {
   const [spaces, setSpaces] = createSignal<SpaceRowInfo[]>([]);
   /** The space being named, and the field that has the keyboard. */
-  const [editing, setEditing] = createSignal<{ id: string; field: 'name' | 'icon' } | null>(null);
+  const [editing, setEditing] = createSignal<{ id: string; field: EditField } | null>(null);
   const [name, setName] = createSignal('');
   const [icon, setIcon] = createSignal('');
+  /** `#rrggbb`, or '' for none; sent to main as it changes (preview), so the window shows it at once. */
+  const [color, setColor] = createSignal('');
+  /** The colour when the editor opened: Escape puts it back. */
+  let colorAtStart = '';
+  let pendingColor: string | null = null;
+  let colorTimer: ReturnType<typeof setTimeout> | undefined;
   let nameRef: HTMLInputElement | undefined;
   let iconRef: HTMLInputElement | undefined;
+  let colorRef: HTMLInputElement | undefined;
   let barRef: HTMLDivElement | undefined;
 
   /** An icon being dragged: the order shown meanwhile, and whether it was dropped. */
@@ -157,25 +179,58 @@ export function SpaceBar(props: SpaceBarProps) {
 
   const current = () => spaces().find((s) => s.current);
 
-  const edit = (space: SpaceRowInfo, field: 'name' | 'icon') => {
+  const edit = (space: SpaceRowInfo, field: EditField) => {
     setName(space.name ?? '');
     setIcon(space.icon ?? '');
+    setColor(space.color ?? '');
+    colorAtStart = space.color ?? '';
     setEditing({ id: space.id, field });
-    requestAnimationFrame(() => {
-      const input = field === 'name' ? nameRef : iconRef;
+    // Not requestAnimationFrame: the picker needs the user activation of the right-click, which
+    // lasts a few seconds, and a frame may be late.
+    setTimeout(() => {
+      const input = field === 'name' ? nameRef : field === 'icon' ? iconRef : colorRef;
       input?.focus();
-      input?.select();
+      if (field !== 'color') input?.select();
       if (field === 'icon') window.browserAPI?.showEmojiPanel();
+      if (field === 'color') {
+        try {
+          colorRef?.showPicker();
+        } catch {
+          // No user activation left (the menu stayed open long): a click on the field opens it.
+        }
+      }
     });
+  };
+
+  const sendColor = () => {
+    clearTimeout(colorTimer);
+    colorTimer = undefined;
+    const c = pendingColor;
+    pendingColor = null;
+    const e = editing();
+    if (c !== null && e) window.browserAPI?.spacesEdit(e.id, { color: c });
+  };
+
+  /** A colour picked or cleared in the editor: shown at once in the window (title bar, page border). */
+  const previewColor = (hex: string) => {
+    setColor(hex);
+    pendingColor = hex;
+    colorTimer ??= setTimeout(sendColor, COLOR_PREVIEW_MS);
   };
 
   const endEdit = (save: boolean) => {
     const e = editing();
     if (!e) return;
+    if (save) sendColor();
+    clearTimeout(colorTimer);
+    colorTimer = undefined;
+    pendingColor = null;
     setEditing(null);
-    if (save) window.browserAPI?.spacesEdit(e.id, { name: name(), icon: icon() });
+    if (save) window.browserAPI?.spacesEdit(e.id, { name: name(), icon: icon(), color: color() });
+    else if (color() !== colorAtStart) window.browserAPI?.spacesEdit(e.id, { color: colorAtStart });
     props.onEditEnd?.();
   };
+  onCleanup(() => clearTimeout(colorTimer));
 
   const menu = async (space: SpaceRowInfo) => {
     const choice = await window.browserAPI?.showContextMenu([
@@ -188,12 +243,15 @@ export function SpaceBar(props: SpaceBarProps) {
           { id: 'color:', label: 'None', checked: !space.color },
           { type: 'separator' },
           ...SPACE_COLORS.map((c) => ({ id: `color:${c.hex}`, label: c.name, color: c.hex, checked: space.color === c.hex })),
+          { type: 'separator' },
+          customItem(space),
         ],
       },
       { type: 'separator' },
       { id: 'delete', label: 'Delete Space' },
     ]);
     if (choice === 'name' || choice === 'icon') edit(space, choice);
+    else if (choice === 'custom-color') edit(space, 'color');
     else if (choice?.startsWith('color:')) window.browserAPI?.spacesEdit(space.id, { color: choice.slice('color:'.length) });
     else if (choice === 'delete') window.browserAPI?.spacesDelete(space.id);
   };
@@ -217,10 +275,13 @@ export function SpaceBar(props: SpaceBarProps) {
         <div
           class="SpaceBar --editing"
           on:keydown={editorKeys}
-          // Leaving the editor (a click elsewhere in the switcher) keeps what was typed.
+          // Leaving the editor (a click elsewhere in the switcher) keeps what was typed. The window
+          // losing the focus (the system's colour picker, another app) leaves it open.
           on:focusout={(e) => {
             const next = e.relatedTarget as Node | null;
-            if (!next || !e.currentTarget.contains(next)) endEdit(true);
+            if (next && e.currentTarget.contains(next)) return;
+            if (!document.hasFocus()) return;
+            endEdit(true);
           }}
         >
           <input
@@ -246,6 +307,27 @@ export function SpaceBar(props: SpaceBarProps) {
             maxLength={60}
             onInput={(e) => setName(e.currentTarget.value)}
           />
+          <span class={`SpaceBar__color ${color() ? '' : '--none'}`}>
+            <input
+              ref={colorRef}
+              type="color"
+              class="SpaceBar__color-input"
+              value={color() || NO_COLOR_VALUE}
+              title={color() ? `Color ${color()}: click to pick another` : 'No color: click to pick one'}
+              onInput={(e) => previewColor(e.currentTarget.value)}
+            />
+          </span>
+          <Show when={color()}>
+            <button
+              type="button"
+              class="SpaceBar__color-clear"
+              title="No color"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => previewColor('')}
+            >
+              <X size={12} />
+            </button>
+          </Show>
           <span class="SpaceBar__hint">Enter to save · Esc to cancel</span>
         </div>
       }

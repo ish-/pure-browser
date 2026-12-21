@@ -100,6 +100,40 @@
   @apply flex-1 px-2 text-sm;
 }
 
+/* The space's colour in the editor: a swatch that opens the system's picker */
+.SpaceBar__color {
+  @apply relative flex shrink-0;
+}
+
+.SpaceBar__color-input {
+  @apply w-8 h-8 p-0 rounded-lg border border-white/15 bg-transparent cursor-pointer outline-none focus:border-sky-400/70;
+  appearance: none;
+}
+
+.SpaceBar__color-input::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+
+.SpaceBar__color-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+
+/* No colour: the swatch faded under a slash */
+.SpaceBar__color.--none .SpaceBar__color-input {
+  @apply opacity-40;
+}
+
+.SpaceBar__color.--none::after {
+  content: '';
+  @apply absolute inset-0 pointer-events-none;
+  background: linear-gradient(to top right, transparent calc(50% - 1px), rgb(229 231 235 / 0.8) 50%, transparent calc(50% + 1px));
+}
+
+.SpaceBar__color-clear {
+  @apply -ml-1 flex items-center justify-center w-5 h-5 rounded-full text-gray-400 hover:bg-white/10 hover:text-white;
+}
+
 .SpaceBar__hint {
   @apply text-[11px] text-gray-500 whitespace-nowrap;
 }
