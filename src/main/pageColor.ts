@@ -29,8 +29,10 @@ const states = new WeakMap<Electron.WebContents, PageColorState>();
  * onChange when the colour changes (the latest onChange passed wins).
  */
 export function pageColor(view: WebContentsView, onChange: () => void): string | null {
-  const wc = view.webContents;
-  if (wc.isDestroyed()) return null;
+  // Inside a page's 'destroyed' (a grant of agentAccess.ts ending on quit redraws the title bar),
+  // a view's webContents is already undefined, whatever its type says.
+  const wc = view.webContents as Electron.WebContents | undefined;
+  if (!wc || wc.isDestroyed()) return null;
   let state = states.get(wc);
   if (!state) {
     const s: PageColorState = { theme: null, sampled: null, stale: true, sampling: false, onChange };
