@@ -9,6 +9,9 @@ import { createSignal, onCleanup } from 'solid-js';
  * Pointer events, not HTML drag and drop: the list is redrawn on every reorder, which would end a
  * native drag with its source row, and the overlay around the box lets the pointer through
  * (pointer-events: none), so the list captures the pointer for the whole drag.
+ *
+ * Above the list, the row of spaces (SpaceBar.tsx) takes a tab too: dropped on another space's
+ * icon, the tab moves to that space (targetAt, moveTo); dropped elsewhere on the row, it stays.
  */
 
 /** Tab ids of the two sections, top to bottom. */
@@ -24,6 +27,11 @@ export interface TabDrag extends TabSections {
   from: TabSections;
   /** Dropped: shown until main's new list arrives (listChanged), or DROPPED_MAX_MS. */
   dropped?: boolean;
+  /**
+   * Over the row of spaces (targetAt): the space the tab goes to on drop, or null where a drop
+   * changes nothing. The rows show the order the drag started with meanwhile.
+   */
+  target?: string | null;
 }
 
 /** How far the pointer moves before a press on a row becomes a drag, not a click. */
@@ -50,6 +58,13 @@ export interface TabDragOptions {
   enabled: () => boolean;
   /** The drop: move the tab before `beforeId` (null: last in its section), pinned or not. */
   move: (id: string, beforeId: string | null, pinned: boolean) => void;
+  /**
+   * What lies under the pointer outside the list: undefined for nothing of note, a space's id to
+   * drop the tab on, null for the rest of the row of spaces.
+   */
+  targetAt?: (x: number, y: number) => string | null | undefined;
+  /** The drop on a space (targetAt). */
+  moveTo?: (id: string, target: string) => void;
 }
 
 export function createTabDrag(opts: TabDragOptions) {
@@ -70,7 +85,7 @@ export function createTabDrag(opts: TabDragOptions) {
   const place = () => {
     const d = drag();
     const list = opts.list();
-    if (!d || d.dropped || !list) return;
+    if (!d || d.dropped || d.target !== undefined || !list) return;
     // Above the line between the sections is the Pinned section; with no such section yet, above
     // the list (the search box, which shows a drop target meanwhile).
     const divider = list.querySelector('.TabSwitcher__divider');
@@ -90,7 +105,7 @@ export function createTabDrag(opts: TabDragOptions) {
     scrollFrame = 0;
     const list = opts.list();
     const d = drag();
-    if (!list || !d || d.dropped) return;
+    if (!list || !d || d.dropped || d.target !== undefined) return;
     const r = list.getBoundingClientRect();
     const over =
       pointerY < r.top + EDGE_PX ? pointerY - (r.top + EDGE_PX) : pointerY > r.bottom - EDGE_PX ? pointerY - (r.bottom - EDGE_PX) : 0;
@@ -129,6 +144,13 @@ export function createTabDrag(opts: TabDragOptions) {
         /* the pointer is gone */
       }
     }
+    const d = drag()!;
+    const target = opts.targetAt?.(e.clientX, e.clientY);
+    if (target !== undefined) {
+      if (d.target !== target) setDrag({ ...d, pinned: d.from.pinned, others: d.from.others, target });
+      return;
+    }
+    if (d.target !== undefined) setDrag({ ...d, target: undefined });
     place();
     if (!scrollFrame) scrollFrame = requestAnimationFrame(scrollStep);
   };
@@ -141,6 +163,15 @@ export function createTabDrag(opts: TabDragOptions) {
     // The click that ends a drag is no click on a row.
     clickSuppressed = true;
     setTimeout(() => (clickSuppressed = false));
+    if (d.target !== undefined) {
+      if (!d.target || !opts.moveTo) return void setDrag(null);
+      // The row stays where it was until main's list, without it, arrives.
+      setDrag({ ...d, dropped: true });
+      clearTimeout(droppedTimer);
+      droppedTimer = setTimeout(() => setDrag(null), DROPPED_MAX_MS);
+      opts.moveTo(d.id, d.target);
+      return;
+    }
     const pinned = d.pinned.includes(d.id);
     const beforeId = nextIn(d, d.id);
     if (pinned === d.from.pinned.includes(d.id) && beforeId === nextIn(d.from, d.id)) {

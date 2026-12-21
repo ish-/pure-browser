@@ -1847,14 +1847,17 @@ export class TabManager {
    * tested on Electron 45.8). The tab keeps its id. Its opener stays behind, and the tabs it opened
    * count as opened by that opener, as when it closes. It becomes the target's active tab, in
    * front. This window shows the tab before it in MRU order, or closes if none is left.
-   * False if there is nothing to move.
+   * `stay` (a tab row dropped on a space in the switcher, main.ts): an open switcher stays open,
+   * this window opens browser://home rather than closing, and the target's window, if one shows
+   * it, is not focused. False if there is nothing to move.
    */
-  public moveTabTo(target: TabManager, id: string | null = this.activeTabId): boolean {
+  public moveTabTo(target: TabManager, id: string | null = this.activeTabId, stay = false): boolean {
     const tab = id ? this.tabs.get(id) : undefined;
     if (!id || !tab || target === this || target.mainWindow?.isDestroyed()) return false;
     const wasActive = id === this.activeTabId;
+    const keepUi = stay && this.currentMode === 'tab-switcher';
     // Find, Go to Heading and the sign-in prompt hold the active tab's page.
-    if (wasActive && this.currentMode !== 'hidden') this.hideUi();
+    if (wasActive && this.currentMode !== 'hidden' && !keepUi) this.hideUi();
     // A tab it covers shows now (un-dimming it); one waiting itself goes unseen.
     if (this.pendingShow?.coverId === id) this.endPendingShow(true);
     else if (this.pendingShow?.tabId === id) this.endPendingShow(false);
@@ -1881,13 +1884,17 @@ export class TabManager {
       // Into a tab set no window shows, it stays where extensions saw it.
       if (target.mainWindow) moveTrackedTab(wc, target.mainWindow);
     }
-    target.receiveTab(tab);
+    target.receiveTab(tab, !stay);
 
     if (!wasActive) {
       this.broadcastTabsUpdate();
       if (reparented) this.updateTitleBar();
     } else if (this.switchHistory.length > 0) {
-      this.switchToTab(this.switchHistory[0]);
+      this.switchToTab(this.switchHistory[0], keepUi);
+      if (keepUi) this.broadcastTabsUpdate();
+    } else if (stay) {
+      this.broadcastTabsUpdate();
+      this.showHome();
     } else {
       this.mainWindow?.close();
     }
@@ -1895,19 +1902,30 @@ export class TabManager {
     return true;
   }
 
-  /** A tab moved here from another window (moveTabTo): last in open order, in front. */
-  private receiveTab(tab: TabData) {
+  /**
+   * A tab moved here from another window or tab set (moveTabTo): last in open order, in front.
+   * Into a tab set no window shows, it is in front once one does (attachTo); meanwhile a sleeping
+   * page stays asleep, and a running one is hidden or parked (syncTabVisibility).
+   */
+  private receiveTab(tab: TabData, focus = true) {
     this.tabs.set(tab.id, tab);
     this.openOrder.push(tab.id);
     this.sortPinnedFirst();
-    if (tab.view && this.mainWindow) {
-      // On top for now: switchToTab puts it in its place.
-      this.mainWindow.contentView.addChildView(tab.view);
-      this.updateBounds();
+    if (!this.mainWindow) {
+      this.activeTabId = tab.id;
+      this.switchHistory = [tab.id, ...this.switchHistory.filter(tid => tid !== tab.id)];
+      this.recordLocation();
+      this.syncTabVisibility();
+    } else {
+      if (tab.view) {
+        // On top for now: switchToTab puts it in its place.
+        this.mainWindow.contentView.addChildView(tab.view);
+        this.updateBounds();
+      }
+      this.switchToTab(tab.id);
+      if (focus) this.mainWindow.focus();
     }
-    this.switchToTab(tab.id);
     this.broadcastTabsUpdate();
-    this.mainWindow?.focus();
     this.onStateChange();
   }
 

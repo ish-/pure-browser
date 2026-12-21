@@ -230,6 +230,14 @@ export function TabSwitcher(props: TabSwitcherProps) {
     },
     enabled: sectioned,
     move: (id, beforeId, pinned) => window.browserAPI?.moveTab(id, beforeId, pinned),
+    // The row of spaces (SpaceBar.tsx): another space's icon takes the tab, the rest of the row nothing
+    targetAt: (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      if (!el?.closest('.SpaceBar')) return undefined;
+      const tile = el.closest<HTMLElement>('[data-space-id]');
+      return tile && !tile.classList.contains('--current') ? tile.dataset.spaceId ?? null : null;
+    },
+    moveTo: (id, spaceId) => window.browserAPI?.moveTabToSpace(id, spaceId),
   });
 
   /** The rows as shown: while a row is dragged, in the order the drag shows. */
@@ -425,11 +433,12 @@ export function TabSwitcher(props: TabSwitcherProps) {
 
   /**
    * Dragging with no other pinned tab: the search box above the list is where the tab gets pinned
-   * (tabDrag.ts counts the pointer above the list as the Pinned section then).
+   * (tabDrag.ts counts the pointer above the list as the Pinned section then). Not while the
+   * pointer is over the row of spaces, where a drop moves the tab to a space.
    */
   const pinTarget = () => {
     const d = tabDrag.drag();
-    return !!d && !d.dropped && d.pinned.every((id) => id === d.id);
+    return !!d && !d.dropped && d.target === undefined && d.pinned.every((id) => id === d.id);
   };
 
   const renderRow = (tab: Row) => (
@@ -522,7 +531,10 @@ export function TabSwitcher(props: TabSwitcherProps) {
     >
       {/* ⌘P / ⌘E: the spaces (src/main/spaces.ts); not in Ctrl+Tab's list or another QuickOpen list */}
       <Show when={currentIntent() === 'search' && !prefix()}>
-        <SpaceBar onEditEnd={() => inputRef?.focus()} />
+        <SpaceBar
+          dropTarget={tabDrag.drag() && !tabDrag.drag()!.dropped ? tabDrag.drag()!.target : null}
+          onEditEnd={() => inputRef?.focus()}
+        />
       </Show>
       <div class="TabSwitcher__header">
         <Search class="TabSwitcher__icon" size={20} />

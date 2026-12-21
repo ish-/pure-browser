@@ -1176,6 +1176,17 @@ ipcMain.on('spaces:edit', (_event, id: unknown, changes: unknown) => {
   spacesChanged();
 });
 
+// A tab row dropped on a space of the row: the tab goes there with its page; the switcher stays
+ipcMain.on('tab:move-to-space', (event, tabId: unknown, spaceId: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const from = win && windowManagers.get(win.id);
+  const target = spaceById(String(spaceId));
+  if (!from || !target || target === from) return;
+  if (!from.moveTabTo(target, String(tabId), true)) return;
+  from.showToast(`Moved to ${target.space.name ?? 'an unnamed space'}`);
+  spacesChanged();
+});
+
 ipcMain.on('spaces:delete', (event, id: unknown) => {
   const space = spaceById(String(id));
   if (space) deleteSpace(space, BrowserWindow.fromWebContents(event.sender));

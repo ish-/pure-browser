@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   spacesNew: () => ipcRenderer.send('spaces:new'),
   spacesEdit: (id: string, changes: { name?: string; icon?: string }) => ipcRenderer.send('spaces:edit', id, changes),
   spacesDelete: (id: string) => ipcRenderer.send('spaces:delete', id),
+  moveTabToSpace: (tabId: string, spaceId: string) => ipcRenderer.send('tab:move-to-space', tabId, spaceId),
   showEmojiPanel: () => ipcRenderer.send('ui:emoji-panel'),
 
   openUrl: (url: string) => ipcRenderer.send('open-url', url),
@@ -349,6 +350,8 @@ declare global {
       spacesEdit: (id: string, changes: { name?: string; icon?: string }) => void;
       /** Delete a space; ⌘⇧T brings it back. */
       spacesDelete: (id: string) => void;
+      /** Move a tab of this window's space to another space, with its page (TabManager.moveTabTo). */
+      moveTabToSpace: (tabId: string, spaceId: string) => void;
       /** The system's emoji picker, which types into the focused field (macOS and Windows; nothing elsewhere). */
       showEmojiPanel: () => void;
       openUrl: (url: string) => void;

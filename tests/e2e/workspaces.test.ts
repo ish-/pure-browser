@@ -515,6 +515,34 @@ async function openSwitcherRow(app: App): Promise<string[]> {
 /** The tab ids the open switcher lists. */
 const switcherRows = (app: App) => app.inOverlay(() => Array.from(document.querySelectorAll<HTMLElement>('.TabSwitcher__item[data-tab-id]')).map((li) => li.dataset.tabId!));
 
+/**
+ * Drags with trusted mouse input in window 0's overlay, from the centre of `from` to the centre of
+ * `to`; `over` runs before the button is let go.
+ */
+async function dragInOverlay(app: App, from: string, to: string, over?: () => Promise<void>) {
+  const [p, q] = await app.inOverlay((sels) => sels.map((sel) => {
+    const r = document.querySelector(sel)!.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  }), [from, to]);
+  await app.eval((ctx, p, q) => {
+    const wc = ctx.overlay();
+    const held = ['leftButtonDown'] as any;
+    wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 } as any);
+    for (let i = 1; i <= 8; i++) {
+      wc.sendInputEvent({ type: 'mouseMove', x: Math.round(p.x + ((q.x - p.x) * i) / 8), y: Math.round(p.y + ((q.y - p.y) * i) / 8), modifiers: held });
+    }
+  }, p, q);
+  await over?.();
+  await app.eval((ctx, q) => ctx.overlay().sendInputEvent({ type: 'mouseUp', x: q.x, y: q.y, button: 'left', clickCount: 1 } as any), q);
+}
+
+/** The tabs of space `id`, whether a window shows it or not. */
+const tabsOfSpace = (app: App, id: string) => app.eval((_ctx, id) => {
+  const m = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === id);
+  return { ids: [...m.tabs.keys()] as string[], active: m.activeTabId as string | null };
+}, id);
+
 describe('the row of spaces in the switcher', () => {
   test('a click on a space shows it in the window, the switcher open on its tabs; "+" makes a space and shows it', async () => {
     const app = await start();
@@ -608,6 +636,55 @@ describe('the row of spaces in the switcher', () => {
     await app.waitFor((ctx, w2) => (globalThis as any).__e2eFocused === ctx.win(w2).id, { what: 'the other window called to the front' }, w2);
     assert.equal(await app.eval((ctx) => ctx.uiMode()), 'hidden');
     assert.deepEqual(await spaceList(app), before, 'nothing moved');
+    await quit(app);
+  });
+
+  test('a tab row dropped on a space moves the tab there with its page; the switcher stays; the last tab leaves browser://home', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    const first = await shownSpace(app);
+    const second = await newSpace(app);
+    const home = (await app.state()).tabs[0].id;
+    const b = await app.openTab(server.url('/p/b'));
+    await app.inTab(b, () => { (window as any).marker = 'b'; });
+    await openSwitcherRow(app);
+
+    // On the space the window shows: nothing happens.
+    await dragInOverlay(app, `.TabSwitcher__item[data-tab-id="${b}"]`, `[data-space-id="${second}"]`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok((await tabsOfSpace(app, second)).ids.includes(b));
+
+    const firstIds = (await tabsOfSpace(app, first)).ids;
+    await dragInOverlay(app, `.TabSwitcher__item[data-tab-id="${b}"]`, `[data-space-id="${first}"]`, async () => {
+      const lit = await app.poll(async () => {
+        const ids = await app.inOverlay(() => Array.from(document.querySelectorAll<HTMLElement>('.SpaceBar__space.--drop')).map((t) => t.dataset.spaceId));
+        return ids.length > 0 && ids;
+      }, { what: 'the space lit as the drop target' });
+      assert.deepEqual(lit, [first]);
+    });
+    await app.waitFor((ctx, b) => !ctx.mgr().tabs.has(b), { what: 'the tab gone from this space' }, b);
+    assert.deepEqual(await tabsOfSpace(app, first), { ids: [...firstIds, b], active: b });
+    assert.equal(await shownSpace(app), second, 'the window stays on its space');
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'tab-switcher', 'the switcher stays');
+    assert.equal(await app.eval((ctx) => ctx.activeId()), home);
+    await app.poll(async () => !(await switcherRows(app)).includes(b), { what: 'the row gone from the list' });
+    await app.waitForToast('Moved to an unnamed space');
+    const view = await app.eval((ctx, first, b) => {
+      const v = (globalThis as any).__sygnE2E.spaces().find((s: any) => s.space.id === first).tabs.get(b).view;
+      return { inWindow: ctx.win().contentView.children.includes(v), visible: v.getVisible() };
+    }, first, b);
+    assert.deepEqual(view, { inWindow: false, visible: false }, 'hidden with its space');
+
+    // The last tab of the space: the window stays, on a new browser://home.
+    await dragInOverlay(app, `.TabSwitcher__item[data-tab-id="${home}"]`, `[data-space-id="${first}"]`);
+    await app.waitFor((ctx, home) => !ctx.mgr().tabs.has(home) && ctx.activeId() !== null, { what: 'a new home tab' }, home);
+    assert.deepEqual((await app.state()).tabs.map((t) => t.url), ['browser://home']);
+    assert.equal(await app.eval((ctx) => ctx.windows().length), 1);
+
+    await app.command('space.select1');
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the first space' }, first);
+    assert.equal(await app.eval((ctx) => ctx.activeId()), home, 'the tab moved last is in front');
+    assert.equal(await app.inTab(b, () => (window as any).marker), 'b', 'not reloaded');
     await quit(app);
   });
 });
