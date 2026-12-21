@@ -11,6 +11,9 @@
  * - SYGN_E2E_APP=<dir> skips the build and tests that folder; SYGN_E2E_KEEP=1 keeps the build
  *   and the profiles; SYGN_E2E_VERBOSE=1 prints the apps' output; SYGN_E2E_ONSCREEN=1 leaves the
  *   windows on screen (they are moved off its left edge otherwise).
+ * - On macOS an instance never becomes the active app (lib/background.cjs): the user keeps the
+ *   keyboard and their Space, and tests that need a window on screen (`needsScreen` in
+ *   lib/app.ts) are skipped. SYGN_E2E_FOCUS=1 runs instances as ordinary apps, those tests too.
  */
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';

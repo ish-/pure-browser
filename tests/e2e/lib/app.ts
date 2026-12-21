@@ -215,6 +215,8 @@ export class App {
 
     const electronBin: string = require('electron');
     const proc = spawn(electronBin, [
+      // Never the active app: the user keeps the keyboard and their Space (background.cjs).
+      ...(process.env.SYGN_E2E_FOCUS === '1' ? [] : ['-r', path.join(import.meta.dirname, 'background.cjs')]),
       appDir(),
       `--user-data-dir=${profile}`,
       '--inspect=0',
@@ -374,16 +376,33 @@ export class App {
       if (!el) return null;
       el.scrollIntoView({ block: 'center' });
       const r = el.getBoundingClientRect();
+      const w = window as any;
+      w.__e2eDown = false;
+      addEventListener('mousedown', () => { w.__e2eDown = true; }, { capture: true, once: true });
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
     }, selector);
     if (!point) throw new Error(`No element matches ${selector} in tab ${id}`);
-    await this.eval((ctx, id, point, opts) => {
-      const wc = ctx.wc(id)!;
-      const base = { x: point.x, y: point.y, button: opts.button ?? 'left', clickCount: 1, modifiers: opts.modifiers ?? [] } as const;
-      wc.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y, modifiers: base.modifiers as any });
-      wc.sendInputEvent({ ...base, type: 'mouseDown' } as any);
-      wc.sendInputEvent({ ...base, type: 'mouseUp' } as any);
-    }, id, point, opts);
+    // A page whose window is not on screen (a test instance's: background.cjs) can drop a mouse
+    // down that comes soon after it loads or comes back to the front (measured: the first click
+    // lost, the second, 1.5 s later, arrived). A click whose mouse down did not arrive is sent
+    // again; one that arrived, or that took the page away (a link), never is.
+    const arrived = () => this.inTab(id, () => (window as any).__e2eDown !== false).catch(() => true);
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      await this.eval((ctx, id, point, opts) => {
+        const wc = ctx.wc(id)!;
+        const base = { x: point.x, y: point.y, button: opts.button ?? 'left', clickCount: 1, modifiers: opts.modifiers ?? [] } as const;
+        wc.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y, modifiers: base.modifiers as any });
+        wc.sendInputEvent({ ...base, type: 'mouseDown' } as any);
+        wc.sendInputEvent({ ...base, type: 'mouseUp' } as any);
+      }, id, point, opts);
+      const sentAt = Date.now();
+      while (Date.now() - sentAt < 500) {
+        if (await arrived()) return;
+        await sleep(25);
+      }
+      if (Date.now() > deadline) throw new Error(`No click on ${selector} reached tab ${id}'s page in 5 s`);
+    }
   }
 
   /**
@@ -410,6 +429,55 @@ export class App {
       if (keyCode === 'Enter') wc.sendInputEvent({ type: 'char', keyCode: '\r', modifiers: modifiers as any });
       wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers: modifiers as any });
     }, target, keyCode, modifiers);
+  }
+
+  /**
+   * Holds ⌥/Alt down, or lets go of it, in tab `id`'s page: a key event the app follows through
+   * `before-input-event` (altKey.ts), as it does the user's. The page gets it too.
+   */
+  async holdAlt(id: string, down: boolean, i = 0): Promise<void> {
+    await this.eval((ctx, id, down, i) => {
+      ctx.wc(id, i)!.sendInputEvent({ type: down ? 'keyDown' : 'keyUp', keyCode: 'Alt', modifiers: down ? ['alt'] : [] });
+    }, id, down, i);
+  }
+
+  /**
+   * Makes window `i` read as focused or not (`isFocused()`), whatever the system says, and tells
+   * the app (`browser-window-focus` / `-blur`; a blur lets go of ⌥, as a real one does): the
+   * auto-hiding title bar and the link hint follow the pointer only in the focused window. A test
+   * window is never focused (background.cjs), unless SYGN_E2E_FOCUS=1. The window also reads as
+   * visible (`isVisible()`), focused or not: macOS counts a window of an app that may not be
+   * active as hidden, and the title bar strip comes only in a visible one.
+   */
+  async fakeFocus(on: boolean, i = 0): Promise<void> {
+    await this.eval((ctx, on, i) => {
+      const w = ctx.win(i) as any;
+      w.isFocused = () => on;
+      w.isVisible = () => true;
+      ctx.electron.app.emit(on ? 'browser-window-focus' : 'browser-window-blur', {}, w);
+    }, on, i);
+  }
+
+  /**
+   * Puts the pointer, as `screen.getCursorScreenPoint` tells it, at `point` of window `i`'s content
+   * area (0, 0 is its top left), wherever the window is; null gives back the real pointer. No mouse
+   * event reaches a page: send one too where the page must see it.
+   */
+  async fakePointer(point: { x: number; y: number } | null, i = 0): Promise<void> {
+    await this.eval((ctx, point, i) => {
+      const g = globalThis as any;
+      const { screen } = ctx.electron;
+      g.__e2eCursor ??= screen.getCursorScreenPoint;
+      if (!point) {
+        screen.getCursorScreenPoint = g.__e2eCursor;
+        return;
+      }
+      const w = ctx.win(i);
+      screen.getCursorScreenPoint = () => {
+        const c = w.getContentBounds();
+        return { x: c.x + point.x, y: c.y + point.y };
+      };
+    }, point, i);
   }
 
   /**
@@ -566,5 +634,16 @@ export class App {
 
 /** Starts an instance; a test file usually starts one in `before` and quits it in `after`. */
 export const launch = (opts?: LaunchOptions) => App.launch(opts);
+
+/**
+ * Why a test that needs its window on screen is skipped (`test(name, { skip: needsScreen }, …)`),
+ * or false where it runs. A test instance never becomes the active app (background.cjs): its
+ * windows are on no screen, and a page there takes no wheel or pinch (measured: swipes and
+ * pinches lost, clicks and keys arrive). SYGN_E2E_FOCUS=1 runs the instances as ordinary apps,
+ * which take the keyboard and the Space when a window opens.
+ */
+export const needsScreen: string | false = process.platform === 'darwin' && process.env.SYGN_E2E_FOCUS !== '1'
+  ? 'needs its window on screen, takes the focus: SYGN_E2E_FOCUS=1 npm run test:e2e -- <file>'
+  : false;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
