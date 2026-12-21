@@ -29,7 +29,7 @@ import { EMPTY_OUTLINE } from './pageOutline';
 import { setupCommands, runCommand, commandMenuItem, commandStates } from './commands';
 import { COMMANDS, CommandId, commandAccelerator, commandSpec, isCommandId } from '../shared/commands';
 import { loadKeyBindings, keyBindings, setKeyBinding, resetKeyBinding, recordKeys, cancelRecording } from './keyBindings';
-import { setWindowControls, titleBarModeOf, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone } from './windowControls';
+import { setWindowControls, titleBarModeOf, setTitleBarColor, setTitleBarHiddenButtons, titleBarInset, titleBarContents, TitleBarAction, TitleBarMode, TITLE_BAR_ACTIONS, setExtensionNotice, setExtensionKeys, setHiddenExtensions, refreshTitleBars, setPageColorTone, setDownloadsIndicator, showDownloadStarted } from './windowControls';
 import { setPageBorder, setPageBorderColorMode } from './pageBorder';
 import { setupSitePermissions, listSitePermissions, setSitePermission, clearSitePermissions, sitePermissionRows, resetSitePermissions, Decision } from './sitePermissions';
 import { clearSiteData, siteDataInfo, SiteDataKind, SiteDetails } from './siteData';
@@ -38,7 +38,7 @@ import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
-import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
+import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction, markDownloadsSeen } from './downloads';
 import { droppedItems, fileUrlItems, localFolderName, showLocalFile, type FilesAndLinks } from './localFiles';
 import { defaultBrowserStatus, makeDefaultBrowser, openFromOtherApps, receiveFromOtherApps, waitingFromOtherApps } from './defaultBrowser';
 import { sampleTasks, endTaskProcess } from './tasks';
@@ -1456,6 +1456,9 @@ ipcMain.on('downloads:clear', () => {
   clearDownloads();
 });
 
+// A browser://downloads page in front listed the downloads: the title bar's dot goes
+ipcMain.on('downloads:seen', () => markDownloadsSeen());
+
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
 // Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId), or with
 // ⌥ held (`acrossTabs`) through the window's places across tabs (TabManager.moveInTimeline).
@@ -1633,6 +1636,15 @@ app.whenReady().then(async () => {
     }),
     broadcast: (delta) => {
       for (const manager of allSpaces()) manager.sendToInternalPages('downloads:changed', delta);
+    },
+    indicator: setDownloadsIndicator,
+    // A file lands on the Downloads button of the window the download came from, or a notice says
+    // it where the strip does not show the button. Nothing for a tab of a space no window shows.
+    started: (wc, filename) => {
+      const space = wc ? allSpaces().find(m => m.hasTabWebContents(wc.id)) : undefined;
+      const win = space ? space.window() : (wc && BrowserWindow.fromWebContents(wc)) ?? BrowserWindow.getFocusedWindow();
+      if (!win || win.isDestroyed() || showDownloadStarted(win)) return;
+      windowManagers.get(win.id)?.showToast(`Downloading ${filename}`);
     },
     // A local file Chromium does not show (localFiles.ts): the tab opened for it closes unseen, and
     // the file shows in Quick Look over the tab's window.

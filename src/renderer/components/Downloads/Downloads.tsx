@@ -5,7 +5,11 @@ import { Download, File, FileArchive, FileImage, FileMusic, FileText, FileVideo,
 import type { DownloadAction, DownloadEntry } from '../../../preload/preload-ui';
 import './Downloads.css';
 
-/* browser://downloads: the list kept by src/main/downloads.ts, updated live while files arrive. */
+/*
+ * browser://downloads: the list kept by src/main/downloads.ts, updated live while files arrive. A
+ * file not opened yet has a blue dot; while the page is in front, main hears that its downloads
+ * were seen, and the title bar's Downloads button loses its dot.
+ */
 
 const isMac = navigator.platform.startsWith('Mac');
 
@@ -112,11 +116,17 @@ export function Downloads() {
   const commit = () =>
     setStore('items', reconcile([...byId.values()].sort((a, b) => b.startTime - a.startTime), { key: 'id' }));
 
+  /** In front of the user: what it lists has been seen. */
+  const seen = () => {
+    if (document.visibilityState === 'visible' && document.hasFocus()) window.browserAPI.downloadsSeen();
+  };
+
   async function load() {
     try {
       const list = await window.browserAPI.downloadsList();
       byId = new Map(list.map((e) => [e.id, e]));
       commit();
+      seen();
     } catch (err) {
       console.warn('[Downloads] Failed to load the list', err);
     }
@@ -127,6 +137,7 @@ export function Downloads() {
       for (const e of delta.upsert) byId.set(e.id, e);
       for (const id of delta.remove) byId.delete(id);
       commit();
+      if (delta.upsert.some((e) => e.unseen)) seen();
     });
     void load();
     // Read the list again when the tab comes back: a file deleted meanwhile then shows as Deleted
@@ -205,6 +216,8 @@ function DownloadRow(props: { item: DownloadEntry; act: (id: string, action: Dow
   const running = () => e().state === 'progressing' || e().state === 'paused';
   const resumable = () => e().state === 'paused' || (e().state === 'interrupted' && !!e().canResume);
   const openable = () => e().state === 'completed' && !e().missing;
+  /** Finished, and neither opened from here nor, on macOS, from anywhere else since */
+  const fresh = () => openable() && !e().opened;
   const gone = () => !openable() && !running() && !resumable();
   const percent = () => (e().totalBytes > 0 ? Math.min(100, (e().receivedBytes / e().totalBytes) * 100) : 0);
   const open = () => {
@@ -215,6 +228,9 @@ function DownloadRow(props: { item: DownloadEntry; act: (id: string, action: Dow
     <div class="Downloads__item">
       <div class={`Downloads__icon${openable() ? ' --link' : ''}`} onClick={open}>
         <Dynamic component={iconFor(e())} size={20} />
+        <Show when={fresh()}>
+          <span class="Downloads__new" title="Not opened yet" />
+        </Show>
       </div>
 
       <div class="Downloads__main">

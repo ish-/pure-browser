@@ -16,8 +16,10 @@
  * Settings can hide are in src/shared/titleBarButtons.ts.
  *
  * Main pushes { url, title, favicon, file, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
- * extensionKeys, hiddenExtensions, framed, stripHeight, fullScreen }
- * with update(); color (null for the system light/dark grey) sets the background, and text and icons
+ * extensionKeys, hiddenExtensions, framed, stripHeight, fullScreen, downloads }
+ * with update(), and between updates the Downloads button's state with showDownloads() (the running downloads'
+ * progress under a bobbing arrow, a dot for a file not opened yet) and downloadStarted() (a file drops in).
+ * color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
  * window.browserAction API as the Extensions overlay. Page-controlled text (URL, title,
@@ -71,7 +73,8 @@ const ICONS = {
   // gallery-vertical-end: a stack of tabs
   tabs: '<path d="M7 2h10"/><path d="M5 6h14"/><rect width="18" height="12" x="3" y="10" rx="2"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
-  downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  // The arrow apart, to move while files arrive
+  downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><g class="arrow"><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></g>',
   // panel-top-dashed, and panel-top with its band filled: Pin Title Bar while the bar slides in, and while it stays
   'bar-auto': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 9h1"/><path d="M19 9h2"/><path d="M3 9h2"/><path d="M9 9h1"/>',
   'bar-pinned': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4z" fill="currentColor"/>',
@@ -240,11 +243,31 @@ const HTML = `<!DOCTYPE html>
   #ext-notice { color: var(--fg); }
   #ext-notice .icon-alert, #ext-notice.alert .icon-update { display: none; }
   #ext-notice.alert .icon-alert { display: block; }
-  #ext-notice::after {
+  #ext-notice::after, #downloads.unseen::after {
     content: ''; position: absolute; top: 1px; right: 5px; width: 6px; height: 6px;
     border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 1.5px var(--bg);
   }
   #ext-notice.alert::after { background: #e5484d; }
+  /* Downloads (showDownloads): while files arrive the arrow bobs over a bar of their progress, which
+     slides when no length is known and greys out while all are paused; a file just started drops in
+     with a flash (downloadStarted); the dot: a file finished and not opened yet. */
+  #downloads.running .arrow { animation: dl-bob 1.2s ease-in-out infinite; }
+  #downloads.running.paused .arrow { animation: none; }
+  #downloads.started { animation: dl-flash .8s ease-out; }
+  #downloads.started .arrow { animation: dl-drop .6s ease-out; }
+  @keyframes dl-bob { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
+  @keyframes dl-drop { from { transform: translateY(-14px); opacity: 0; } 70% { transform: translateY(2px); opacity: 1; } to { transform: none; } }
+  @keyframes dl-flash { from { background: rgba(59, 130, 246, .4); color: var(--fg); } }
+  #dl-bar {
+    position: absolute; left: 7px; right: 7px; bottom: 0; height: 2px;
+    border-radius: 1px; background: var(--sep); overflow: hidden; display: none;
+  }
+  #downloads.running #dl-bar { display: block; }
+  #dl-bar span { display: block; width: 0; height: 100%; border-radius: 1px; background: #3b82f6; transition: width .25s linear; }
+  #downloads.paused #dl-bar span { background: var(--muted); }
+  #downloads.indeterminate #dl-bar span { width: 40%; animation: dl-slide 1.2s ease-in-out infinite; }
+  #downloads.indeterminate.paused #dl-bar span { animation-play-state: paused; }
+  @keyframes dl-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
   .ext img { width: 16px; height: 16px; }
   .badge {
     position: absolute; right: 0; bottom: 0; min-width: 6px; padding: 0 2px;
@@ -318,7 +341,7 @@ const HTML = `<!DOCTYPE html>
     ${button('ext-notice', '', 'update', 'alert')}
     ${button('search-tabs', '', 'search')}
     ${button('history', '', 'history')}
-    ${button('downloads', '', 'downloads')}
+    <button id="downloads" class="btn" tabindex="-1">${svg('downloads')}<span id="dl-bar"><span></span></span></button>
     ${button('extensions', '', 'extensions')}
     ${button('settings', '', 'settings')}
     ${button('pin-title-bar', '', 'bar-auto', 'bar-pinned')}
@@ -459,6 +482,28 @@ const HTML = `<!DOCTYPE html>
     el.title = parts.join('. ');
   }
 
+  /** The Downloads button (DownloadsIndicator in downloads.ts): progress of the running downloads, -1 for none, 2 for a length not known; unseen: a dot. */
+  function showDownloads(state) {
+    if (!state) return;
+    const el = $('downloads');
+    const running = state.progress >= 0;
+    el.classList.toggle('running', running);
+    el.classList.toggle('paused', running && state.paused);
+    el.classList.toggle('indeterminate', state.progress > 1);
+    el.classList.toggle('unseen', !!state.unseen);
+    $('dl-bar').firstChild.style.width = running && state.progress <= 1 ? state.progress * 100 + '%' : '';
+  }
+
+  /** A download started from this window: a file drops into the button, which flashes. */
+  function downloadStarted() {
+    const el = $('downloads');
+    el.classList.remove('started');
+    void el.offsetWidth; // a new start plays the animation again
+    el.classList.add('started');
+  }
+  // The flash outlasts the drop
+  $('downloads').addEventListener('animationend', (e) => { if (e.animationName === 'dl-flash') $('downloads').classList.remove('started'); });
+
   window.update = (next) => {
     info = next;
     if (info.tips) {
@@ -470,6 +515,7 @@ const HTML = `<!DOCTYPE html>
     for (const id in TIPS) $(id).hidden = hidden.includes(id);
     showAgent(info.agent);
     showExtensionNotice(info.extensionNotice);
+    showDownloads(info.downloads);
     extensionKeys = info.extensionKeys || {};
     const nextHidden = info.hiddenExtensions || [];
     if (nextHidden.join() !== hiddenExtensions.join()) {

@@ -6,6 +6,7 @@ import { inPageFullScreen, watchPageFullScreen } from './pageFullScreen';
 import { isToneDirection, toneColor, ToneDirection } from './colorTone';
 import type { AgentTabState } from './agentAccess';
 import type { ExtensionNotice } from './extensionUpdates';
+import type { DownloadsIndicator } from './downloads';
 import { isTitleBarButtonId, TitleBarButtonId } from '../shared/titleBarButtons';
 import type { FileKind } from '../shared/address';
 
@@ -232,7 +233,7 @@ function pushTitleBarInfo(win: BrowserWindow) {
   const stripHeight = pinnedStripHeight(win);
   const fullScreen = win.isFullScreen();
   wc
-    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hiddenExtensions, hidden: hiddenButtons, tips, framed, stripHeight, fullScreen })})`)
+    .executeJavaScript(`update(${JSON.stringify({ ...info, color, maximized, extensionNotice, extensionKeys, hiddenExtensions, hidden: hiddenButtons, tips, framed, stripHeight, fullScreen, downloads })})`)
     .catch(() => {});
 }
 
@@ -280,4 +281,32 @@ export function setHiddenExtensions(ids: string[]) {
   if (JSON.stringify(ids) === JSON.stringify(hiddenExtensions)) return;
   hiddenExtensions = ids;
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
+}
+
+/** App-wide: what the Downloads button shows (downloads.ts): progress, and a dot for a file not opened. */
+let downloads: DownloadsIndicator = { progress: -1, paused: false, unseen: false };
+
+/**
+ * The downloads moved on: every strip's Downloads button follows. Several times a second while
+ * bytes arrive, so only the button is sent (showDownloads), not the whole update().
+ */
+export function setDownloadsIndicator(state: DownloadsIndicator) {
+  downloads = state;
+  const call = `showDownloads(${JSON.stringify(state)})`;
+  for (const win of BrowserWindow.getAllWindows()) {
+    const wc = ready.get(win);
+    if (wc && !wc.isDestroyed()) wc.executeJavaScript(call).catch(() => {});
+  }
+}
+
+/**
+ * A download started from `win`: its Downloads button shows a file landing in it, if the strip is
+ * pinned and shows the button. False when nothing showed it, so the caller tells it otherwise.
+ */
+export function showDownloadStarted(win: BrowserWindow): boolean {
+  const wc = ready.get(win);
+  if (modes.get(win) !== 'pinned' || !wc || wc.isDestroyed()) return false;
+  if (hiddenButtons.includes('downloads') || inPageFullScreen(win)) return false;
+  wc.executeJavaScript('downloadStarted()').catch(() => {});
+  return true;
 }

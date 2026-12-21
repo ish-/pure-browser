@@ -63,11 +63,16 @@
 }
 
 .Downloads__icon {
-  @apply w-10 h-10 shrink-0 rounded-lg bg-gray-100 text-gray-500 flex items-center justify-center;
+  @apply relative w-10 h-10 shrink-0 rounded-lg bg-gray-100 text-gray-500 flex items-center justify-center;
 }
 
 .Downloads__icon.--link {
   @apply cursor-pointer hover:bg-gray-200;
+}
+
+/* Not opened yet: the dot of the title bar's Downloads button */
+.Downloads__new {
+  @apply absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-blue-500 ring-2 ring-white;
 }
 
 .Downloads__main {
