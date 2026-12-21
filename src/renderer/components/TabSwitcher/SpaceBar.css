@@ -109,3 +109,13 @@
   color: transparent;
   text-shadow: 0 0 0 rgb(107 114 128 / 0.8);
 }
+
+/* An icon dragged to reorder the spaces (SpaceBar.tsx): the grabbing hand, the icon lifted */
+.SpaceBar.--reordering,
+.SpaceBar.--reordering * {
+  cursor: grabbing !important;
+}
+
+.SpaceBar__space.--dragging {
+  @apply ring-2 ring-inset ring-white/50 scale-110 z-10;
+}

@@ -639,6 +639,32 @@ describe('the row of spaces in the switcher', () => {
     await quit(app);
   });
 
+  test('an icon dragged along the row reorders the spaces, and ⌃1 – ⌃9 follow; the drag is no click', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    const a = await shownSpace(app);
+    const b = await newSpace(app);
+    await app.openTab(server.url('/p/b'));
+    const c = await newSpace(app);
+    await app.openTab(server.url('/p/c'));
+    await app.command('space.select2');
+    await app.waitFor((ctx, b) => ctx.mgr().space.id === b, { what: 'the second space' }, b);
+    assert.deepEqual(await openSwitcherRow(app), [a, b, c]);
+
+    await dragInOverlay(app, `[data-space-id="${c}"]`, `[data-space-id="${a}"]`);
+    await app.waitFor((ctx, want) => JSON.stringify((globalThis as any).__sygnE2E.spaces().map((s: any) => s.space.id)) === want, { what: 'the new order' }, JSON.stringify([c, a, b]));
+    await app.poll(async () => {
+      const ids = await app.inOverlay(() => Array.from(document.querySelectorAll<HTMLElement>('.SpaceBar [data-space-id]')).map((t) => t.dataset.spaceId!));
+      return ids.join() === [c, a, b].join();
+    }, { what: 'the row in the new order' });
+    assert.equal(await shownSpace(app), b, 'no click: the window stays on its space');
+    assert.equal(await app.eval((ctx) => ctx.uiMode()), 'tab-switcher');
+
+    await app.command('space.select1');
+    await app.waitFor((ctx, c) => ctx.mgr().space.id === c, { what: '⌃1: the space now first' }, c);
+    await quit(app);
+  });
+
   test('a tab row dropped on a space moves the tab there with its page; the switcher stays; the last tab leaves browser://home', async () => {
     const app = await start();
     await app.openTab(server.url('/p/a'));

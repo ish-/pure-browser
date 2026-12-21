@@ -130,6 +130,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   spacesNew: () => ipcRenderer.send('spaces:new'),
   spacesEdit: (id: string, changes: { name?: string; icon?: string; color?: string }) => ipcRenderer.send('spaces:edit', id, changes),
   spacesDelete: (id: string) => ipcRenderer.send('spaces:delete', id),
+  spacesMove: (id: string, beforeId: string | null) => ipcRenderer.send('spaces:move', id, beforeId),
   moveTabToSpace: (tabId: string, spaceId: string) => ipcRenderer.send('tab:move-to-space', tabId, spaceId),
   showEmojiPanel: () => ipcRenderer.send('ui:emoji-panel'),
 
@@ -359,6 +360,8 @@ declare global {
       spacesEdit: (id: string, changes: { name?: string; icon?: string; color?: string }) => void;
       /** Delete a space; ⌘⇧T brings it back. */
       spacesDelete: (id: string) => void;
+      /** Put a space before another in the row (null: last); ⌃1 – ⌃9 follow. */
+      spacesMove: (id: string, beforeId: string | null) => void;
       /** Move a tab of this window's space to another space, with its page (TabManager.moveTabTo). */
       moveTabToSpace: (tabId: string, spaceId: string) => void;
       /** The system's emoji picker, which types into the focused field (macOS and Windows; nothing elsewhere). */

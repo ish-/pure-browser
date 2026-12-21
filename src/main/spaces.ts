@@ -73,6 +73,15 @@ export function addSpace(space: TabManager): void {
   if (!spaces.includes(space)) spaces.push(space);
 }
 
+/** Put `space` before `before` in the order (null: last): the row's order, and ⌃1 – ⌃9's. */
+export function moveSpace(space: TabManager, before: TabManager | null): void {
+  const i = spaces.indexOf(space);
+  if (i < 0 || before === space) return;
+  spaces.splice(i, 1);
+  const at = before ? spaces.indexOf(before) : -1;
+  spaces.splice(at < 0 ? spaces.length : at, 0, space);
+}
+
 export function removeSpace(space: TabManager): void {
   const i = spaces.indexOf(space);
   if (i >= 0) spaces.splice(i, 1);

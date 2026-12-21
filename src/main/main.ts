@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
 import { newTabId, uniqueTabIds } from './tabIds';
 import { cleanSpaceColor } from '../shared/spaceColors';
-import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, newSpaceId, otherSpacesTabs, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
+import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, moveSpace, newSpaceId, otherSpacesTabs, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
@@ -1175,6 +1175,14 @@ ipcMain.on('spaces:show', (event, id: unknown) => {
 });
 
 // The row's "+": a new space, shown at once
+// The row's order, dragged: the ⌃ numbers follow it
+ipcMain.on('spaces:move', (_event, id: unknown, beforeId: unknown) => {
+  const space = spaceById(String(id));
+  if (!space) return;
+  moveSpace(space, typeof beforeId === 'string' ? spaceById(beforeId) ?? null : null);
+  spacesChanged();
+});
+
 ipcMain.on('spaces:new', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && windowManagers.has(win.id)) showSpace(win, makeSpace());

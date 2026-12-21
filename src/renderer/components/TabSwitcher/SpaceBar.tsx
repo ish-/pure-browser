@@ -14,8 +14,14 @@ import './SpaceBar.css';
  * first letter of its name; an unnamed one, transit, the icon of its active tab in grey. A dot
  * under a space says another window shows it: choosing it brings that window to the front. A space
  * with a colour has its icon tinted with it (--space-color), as its window's title bar and page
- * border are (windowControls.ts).
+ * border are (windowControls.ts). Icons are dragged sideways to reorder the spaces (spaces:move),
+ * with pointer events as the tab rows are (tabDrag.ts): the row captures the pointer.
  */
+
+/** How far the pointer moves sideways before a press on an icon becomes a drag, not a click. */
+const DRAG_THRESHOLD_PX = 4;
+/** A dropped order shows until main's new list arrives, at most this long. */
+const DROPPED_MAX_MS = 1000;
 
 /** The last character as the eye sees it: what was just typed or picked in the emoji panel. */
 function lastGrapheme(text: string): string {
@@ -63,11 +69,90 @@ export function SpaceBar(props: SpaceBarProps) {
   const [icon, setIcon] = createSignal('');
   let nameRef: HTMLInputElement | undefined;
   let iconRef: HTMLInputElement | undefined;
+  let barRef: HTMLDivElement | undefined;
+
+  /** An icon being dragged: the order shown meanwhile, and whether it was dropped. */
+  const [drag, setDrag] = createSignal<{ id: string; order: string[]; dropped?: boolean } | null>(null);
+  let press: { id: string; x: number; pointerId: number } | null = null;
+  let clickSuppressed = false;
+  let droppedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const listed = (list: SpaceRowInfo[]) => {
+    setSpaces(list);
+    if (drag()?.dropped) {
+      clearTimeout(droppedTimer);
+      setDrag(null);
+    }
+  };
 
   onMount(() => {
-    window.browserAPI?.spacesList().then(setSpaces, () => setSpaces([]));
-    const off = window.browserAPI?.onSpacesUpdated?.(setSpaces);
+    window.browserAPI?.spacesList().then(listed, () => setSpaces([]));
+    const off = window.browserAPI?.onSpacesUpdated?.(listed);
     onCleanup(() => off?.());
+  });
+
+  /** The spaces as the row shows them: while an icon is dragged, in the order the drag shows. */
+  const shown = () => {
+    const d = drag();
+    if (!d) return spaces();
+    const byId = new Map(spaces().map((s) => [s.id, s]));
+    return d.order.flatMap((id) => byId.get(id) ?? []);
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (!press || e.pointerId !== press.pointerId || drag()?.dropped) return;
+    let d = drag();
+    if (!d) {
+      if (Math.abs(e.clientX - press.x) < DRAG_THRESHOLD_PX) return;
+      d = { id: press.id, order: spaces().map((s) => s.id) };
+      try {
+        barRef?.setPointerCapture(e.pointerId);
+      } catch {
+        /* the pointer is gone */
+      }
+    }
+    // Its place: after every other icon whose middle the pointer has passed
+    let index = 0;
+    for (const tile of Array.from(barRef?.querySelectorAll<HTMLElement>('[data-space-id]') ?? [])) {
+      if (tile.dataset.spaceId === d.id) continue;
+      const r = tile.getBoundingClientRect();
+      if (e.clientX > r.left + r.width / 2) index++;
+    }
+    const order = d.order.filter((id) => id !== d!.id);
+    order.splice(index, 0, d.id);
+    if (drag() !== d || order.some((id, i) => id !== d!.order[i])) setDrag({ ...d, order });
+  };
+
+  const onPointerUp = (e: PointerEvent) => {
+    if (!press || e.pointerId !== press.pointerId) return;
+    press = null;
+    const d = drag();
+    if (!d || d.dropped) return;
+    // The click that ends a drag is no click on an icon.
+    clickSuppressed = true;
+    setTimeout(() => (clickSuppressed = false));
+    const from = spaces().map((s) => s.id);
+    if (d.order.every((id, i) => id === from[i])) return void setDrag(null);
+    setDrag({ ...d, dropped: true });
+    clearTimeout(droppedTimer);
+    droppedTimer = setTimeout(() => setDrag(null), DROPPED_MAX_MS);
+    window.browserAPI?.spacesMove(d.id, d.order[d.order.indexOf(d.id) + 1] ?? null);
+  };
+
+  const onPointerCancel = (e: PointerEvent) => {
+    if (!press || e.pointerId !== press.pointerId) return;
+    press = null;
+    if (!drag()?.dropped) setDrag(null);
+  };
+
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+  onCleanup(() => {
+    clearTimeout(droppedTimer);
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
   });
 
   const current = () => spaces().find((s) => s.current);
@@ -165,19 +250,22 @@ export function SpaceBar(props: SpaceBarProps) {
         </div>
       }
     >
-      <div class="SpaceBar">
-        <For each={spaces()}>
+      <div ref={barRef} class={`SpaceBar ${drag() && !drag()!.dropped ? '--reordering' : ''}`}>
+        <For each={shown()}>
           {(space) => (
             <button
               type="button"
               data-space-id={space.id}
-              class={`SpaceBar__space ${space.current ? '--current' : ''} ${space.name ? '' : '--unnamed'} ${space.color ? '--colored' : ''} ${props.dropTarget === space.id ? '--drop' : ''}`}
+              class={`SpaceBar__space ${space.current ? '--current' : ''} ${space.name ? '' : '--unnamed'} ${space.color ? '--colored' : ''} ${props.dropTarget === space.id ? '--drop' : ''} ${drag()?.id === space.id ? '--dragging' : ''}`}
               style={space.color ? { '--space-color': space.color } : undefined}
               title={tooltip(space)}
               // Keeps the keyboard in the search box
               onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                if (e.button === 0 && !drag()) press = { id: space.id, x: e.clientX, pointerId: e.pointerId };
+              }}
               onClick={() => {
-                if (!space.current) window.browserAPI?.spacesShow(space.id);
+                if (!clickSuppressed && !space.current) window.browserAPI?.spacesShow(space.id);
               }}
               onDblClick={() => edit(space, 'name')}
               onContextMenu={(e) => {
