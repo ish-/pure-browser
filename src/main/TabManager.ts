@@ -130,6 +130,9 @@ export interface TabManagerState {
 
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
+/** Where the omnibar opens what is typed: ⌘T or ⌘L. */
+type OmnibarIntent = 'new-tab' | 'current-tab';
+
 /** A place the user was at: a tab and an entry of its navHistory (see moveInTimeline). */
 interface TimelineLocation {
   tabId: string;
@@ -186,6 +189,8 @@ export class TabManager {
   private mainWindow: BrowserWindow | null;
   private uiView: WebContentsView | null;
   public currentMode: UiMode = 'hidden';
+  /** Where the omnibar last shown opens what is typed (showOmnibar). */
+  private omnibarIntent: OmnibarIntent = 'new-tab';
   private onStateChange: () => void;
   private historyManager: HistoryManager;
   private getSettings: () => Record<string, any>;
@@ -483,6 +488,9 @@ export class TabManager {
       const activeWc = () => (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
       // Panel buttons toggle: a second click closes the panel they opened.
       const togglePanel = (mode: UiMode, show: () => void) => (this.currentMode === mode ? this.hideUi() : show());
+      // The URL and New Tab share the omnibar: the other's click turns it over instead of closing it.
+      const toggleOmnibar = (intent: OmnibarIntent) =>
+          (this.currentMode === 'omnibar' && this.omnibarIntent === intent ? this.hideUi() : this.showOmnibar(intent));
       switch (action) {
           case 'back': this.goBack(); break;
           case 'forward': this.goForward(); break;
@@ -490,7 +498,8 @@ export class TabManager {
           case 'hard-reload': this.reloadActiveTab(true); break;
           case 'stop': { const wc = activeWc(); if (wc && !wc.isDestroyed()) wc.stop(); break; }
           // A click on the URL or the title: ⌘L, the omnibar on the current tab.
-          case 'open-url': togglePanel('omnibar', () => this.showOmnibar('current-tab')); break;
+          case 'open-url': toggleOmnibar('current-tab'); break;
+          case 'new-tab': toggleOmnibar('new-tab'); break;
           case 'tabs': togglePanel('tab-switcher', () => this.showTabSwitcher('search')); break;
           case 'history': togglePanel('history', () => this.showHistory()); break;
           case 'extensions': togglePanel('extensions', () => this.showExtensions()); break;
@@ -1950,7 +1959,8 @@ export class TabManager {
     this.onStateChange();
   }
 
-  public showOmnibar(intent: 'new-tab' | 'current-tab' = 'new-tab') {
+  public showOmnibar(intent: OmnibarIntent = 'new-tab') {
+      this.omnibarIntent = intent;
       this.setUiMode('omnibar', intent);
   }
 

@@ -1,7 +1,7 @@
 /**
  * The page of the title bar strip (see windowControls.ts), as a data: URL.
  *
- * Left (on macOS, right of the traffic lights): Tabs (the tab switcher, like ⌘P) and
+ * Left (on macOS, right of the traffic lights): Tabs (the tab switcher, like ⌘P), New Tab (a plus, like ⌘T) and
  * Pin Tab (a pin tilted like 📌, filled while the active tab is pinned), then back, forward, reload (stop
  * while the tab loads; Shift+click ignores the cache). Middle, right after those buttons: the active
  * tab's icon (a globe without one, a local file's kind, a braille spinner while it loads), its title, at most
@@ -70,6 +70,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   // gallery-vertical-end: a stack of tabs
   tabs: '<path d="M7 2h10"/><path d="M5 6h14"/><rect width="18" height="12" x="3" y="10" rx="2"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   // panel-top-dashed, and panel-top with its band filled: Pin Title Bar while the bar slides in, and while it stays
   'bar-auto': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 9h1"/><path d="M19 9h2"/><path d="M3 9h2"/><path d="M9 9h1"/>',
@@ -210,7 +211,7 @@ const HTML = `<!DOCTYPE html>
   [hidden] { display: none !important; }
   #extension-icons { display: flex; align-items: center; gap: 2px; }
   #extension-icons:not(:empty) { margin-right: 4px; padding-right: 6px; box-shadow: inset -1px 0 var(--sep); }
-  /* Tabs and Pin Tab, apart from the arrows: they act on tabs, the arrows within one. */
+  /* Tabs, New Tab and Pin Tab, apart from the arrows: they act on tabs, the arrows within one. */
   #tab-buttons { display: flex; align-items: center; gap: 2px; margin-right: 6px; }
   #tab-buttons:not(:has(.btn:not([hidden]))) { display: none; }
   #window { display: flex; align-items: center; gap: 2px; margin-left: 4px; padding-left: 6px; box-shadow: inset 1px 0 var(--sep); }
@@ -298,6 +299,7 @@ const HTML = `<!DOCTYPE html>
   <div id="nav" class="group">
     <div id="tab-buttons">
       ${button('tabs', '', 'tabs')}
+      ${button('new-tab', '', 'plus')}
       ${button('pin-tab', '', 'pin')}
     </div>
     ${button('back', '', 'back')}
@@ -369,7 +371,7 @@ const HTML = `<!DOCTYPE html>
   $('reload').onclick = (e) => send(info.loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
   // Search Tabs (⌘E) opens the same switcher as Tabs (⌘P).
   $('search-tabs').onclick = () => send('tabs');
-  for (const id of ['tabs', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar']) $(id).onclick = () => send(id);
+  for (const id of ['tabs', 'new-tab', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar']) $(id).onclick = () => send(id);
   $('ext-notice').hidden = true;
   $('ext-notice').onclick = () => send('extension-notice');
   // Window buttons exist outside macOS only.

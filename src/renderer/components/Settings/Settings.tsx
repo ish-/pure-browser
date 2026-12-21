@@ -14,6 +14,7 @@ import {
   Gauge,
   GalleryVerticalEnd,
   Pin,
+  Plus,
   ArrowLeft,
   ArrowRight,
   RotateCw,
@@ -210,6 +211,7 @@ const isMac = navigator.platform.toLowerCase().includes('mac');
 /** The title bar's icons (src/main/titleBarPage.ts) as lucide components, for its list of buttons. */
 const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class?: string }>> = {
   'tabs': GalleryVerticalEnd,
+  'new-tab': Plus,
   'pin-tab': Pin,
   'back': ArrowLeft,
   'forward': ArrowRight,

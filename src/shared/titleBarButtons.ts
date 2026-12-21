@@ -13,7 +13,7 @@ import type { CommandId } from './commands';
  */
 
 export type TitleBarButtonId =
-  | 'tabs' | 'pin-tab' | 'back' | 'forward' | 'reload'
+  | 'tabs' | 'new-tab' | 'pin-tab' | 'back' | 'forward' | 'reload'
   | 'extension-icons' | 'search-tabs' | 'history' | 'downloads' | 'extensions' | 'settings' | 'pin-title-bar';
 
 export interface TitleBarButtonSpec {
@@ -30,6 +30,7 @@ export interface TitleBarButtonSpec {
 
 export const TITLE_BAR_BUTTONS: readonly TitleBarButtonSpec[] = [
   { id: 'tabs', label: 'Tabs', what: 'Your open tabs, pinned ones first: switch to another', command: 'tab.switch' },
+  { id: 'new-tab', label: 'New Tab', what: 'Type an address or a search to open in a new tab', command: 'tab.new' },
   {
     id: 'pin-tab',
     label: 'Pin Tab',

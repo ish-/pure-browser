@@ -32,12 +32,12 @@ import type { FileKind } from '../shared/address';
 
 export type TitleBarAction =
   | 'back' | 'forward' | 'reload' | 'hard-reload' | 'stop' | 'open-url'
-  | 'tabs' | 'pin-tab' | 'history' | 'downloads' | 'extensions' | 'settings' | 'pin-title-bar' | 'extension-notice'
+  | 'tabs' | 'new-tab' | 'pin-tab' | 'history' | 'downloads' | 'extensions' | 'settings' | 'pin-title-bar' | 'extension-notice'
   | 'minimize' | 'maximize' | 'close';
 
 export const TITLE_BAR_ACTIONS: readonly TitleBarAction[] = [
   'back', 'forward', 'reload', 'hard-reload', 'stop', 'open-url',
-  'tabs', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar', 'extension-notice',
+  'tabs', 'new-tab', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar', 'extension-notice',
   'minimize', 'maximize', 'close',
 ];
 

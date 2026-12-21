@@ -92,6 +92,29 @@ describe('commands open the overlay', () => {
     await app.eval((ctx, t) => { delete (ctx.wc(t) as any).focus; }, t);
   });
 
+  test('the title bar\'s New Tab, between Tabs and Pin Tab, is ⌘T; the URL turns the same omnibar into ⌘L', async () => {
+    const url = server.url('/p/page');
+    const t = await app.openTab(url);
+    const inStrip = <T>(js: string) => app.eval((ctx, js) => ctx.win().webContents.executeJavaScript(js), js) as Promise<T>;
+    const input = () => app.inOverlay(() => document.querySelector<HTMLInputElement>('.Omnibar__input')?.value);
+    assert.deepEqual(await inStrip<string[]>("[...document.querySelectorAll('#tab-buttons .btn')].map((b) => b.id)"), ['tabs', 'new-tab', 'pin-tab']);
+
+    await inStrip("document.getElementById('page').click()");
+    await app.poll(async () => (await input()) === url, { what: 'the omnibar with the URL' });
+    await inStrip("document.getElementById('new-tab').click()");
+    await app.poll(async () => (await input()) === '', { what: 'the omnibar turned to a new tab' });
+    await inStrip("document.getElementById('new-tab').click()");
+    await app.poll(async () => (await mode()) === 'hidden', { what: 'a second click to close the omnibar' });
+
+    await inStrip("document.getElementById('new-tab').click()");
+    await overlayHas('.Omnibar__input');
+    await app.type('overlay', server.url('/p/typed'));
+    await app.press('overlay', 'Enter');
+    const state = await app.poll(async () => { const s = await app.state(); return s.tabs.length === 3 && s; }, { what: 'the new tab' });
+    assert.notEqual(state.activeTabId, t);
+    assert.equal(await app.waitForLoad(state.activeTabId!), server.url('/p/typed'));
+  });
+
   test('browser:// pages open as tabs', async () => {
     await app.command('view.settings');
     const s = await app.state();
