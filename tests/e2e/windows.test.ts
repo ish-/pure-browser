@@ -116,4 +116,37 @@ describe('windows', () => {
     await app.eval((ctx, w2) => ctx.win(w2).close(), w2);
     await app.waitFor((ctx) => ctx.windows().length === 1);
   });
+
+  test('with "Close the window with its last tab" on (browser://settings), closing the last tab closes the window', async () => {
+    const w2 = await newWindow();
+    // Off, the default: the last tab closed leaves the window on browser://home.
+    await app.eval((ctx, w2) => { const m = ctx.mgr(w2); m.closeTab(m.activeTabId); }, w2);
+    const left = await app.waitFor((ctx, w2) => ctx.state(w2).tabs.length === 1 && ctx.state(w2), {}, w2);
+    assert.equal(left.tabs[0].url, 'browser://home');
+    assert.equal(await app.eval((ctx) => ctx.windows().length), 2);
+
+    // Turned on in the Settings page, as a user does.
+    await app.command('view.settings', w2);
+    const settingsTab = await app.waitFor((ctx, w2) => ctx.state(w2).tabs.find((t: any) => t.url === 'browser://settings')?.id, { what: 'browser://settings' }, w2);
+    await app.waitForLoad(settingsTab, w2);
+    // A click on the row's toggle, in the page of window w2's tab.
+    const clickToggle = `(() => {
+      const row = Array.from(document.querySelectorAll('.Settings__row'))
+        .find((r) => r.querySelector('.Settings__row-label')?.textContent === 'Close the window with its last tab');
+      const toggle = row && row.querySelector('.Settings__toggle');
+      if (!toggle || toggle.classList.contains('--on')) return false;
+      toggle.click();
+      return true;
+    })()`;
+    await app.poll(() => app.eval((ctx, id, w2, js) => ctx.wc(id, w2)!.executeJavaScript(js, true), settingsTab, w2, clickToggle), { what: 'the toggle, off' });
+    await app.waitFor((ctx) => ctx.settings().closeWindowWithLastTab === true, { what: 'the setting on in main' });
+    await app.poll(() => app.readProfileJson('settings.json')?.closeWindowWithLastTab === true, { what: 'the setting saved' });
+
+    try {
+      await app.eval((ctx, w2) => { const m = ctx.mgr(w2); for (const id of [...m.openOrder]) m.closeTab(id); }, w2);
+      await app.waitFor((ctx) => ctx.windows().length === 1, { what: 'the window to close' });
+    } finally {
+      await app.eval((ctx) => { ctx.electron.ipcMain.emit('settings:set', {}, 'closeWindowWithLastTab', false); });
+    }
+  });
 });

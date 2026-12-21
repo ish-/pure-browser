@@ -51,7 +51,6 @@ describe('settings defaults', () => {
   // Main's settings that the Settings page does not show: each is here on purpose.
   const MAIN_ONLY = new Set([
     'showWindowControls', // the title bar last chosen with ⌘⇧D, for a new window (title-bar.md)
-    'closeWindowWithLastTab', // read by TabManager.closeTab; no control anywhere
   ]);
 
   test('DEFAULT_SETTINGS of main.ts and of the Settings page agree (change both)', () => {

@@ -84,6 +84,7 @@ export interface BrowserSettings {
 
   // Tabs
   switchToNewTab: boolean;
+  closeWindowWithLastTab: boolean; // otherwise the window stays, on browser://home
 
   // Performance: tabs not on screen (src/main/tabLifecycle.ts)
   tabSleepAfterMinutes: number; // the page is closed, 0: never
@@ -138,6 +139,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   downloadPath: '',
   askBeforeDownload: true,
   switchToNewTab: true,
+  closeWindowWithLastTab: false,
   tabSleepAfterMinutes: 60,
   tabSleepOnMemoryPressure: true,
   tabSleepWarnAfterMinutes: 15,
@@ -368,6 +370,10 @@ export function Settings() {
 
       <Row label="Switch to new tabs immediately" desc="Focus new tabs when they are opened">
         <Toggle value={settings().switchToNewTab} onChange={v => update('switchToNewTab', v)} />
+      </Row>
+
+      <Row label="Close the window with its last tab" desc="Otherwise the window stays, with the home page">
+        <Toggle value={settings().closeWindowWithLastTab} onChange={v => update('closeWindowWithLastTab', v)} />
       </Row>
 
       <Show when={settings().hiddenRecommendations.length > 0}>
