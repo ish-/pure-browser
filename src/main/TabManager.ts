@@ -141,6 +141,11 @@ const TIMELINE_MAX = 100;
 
 const isDev = process.env.NODE_ENV !== 'production';
 
+/** The tab set each window shows (attachTo, detach). */
+const windowSpace = new WeakMap<BrowserWindow, TabManager>();
+/** Windows whose own events are wired (TabManager.wireWindow), once each. */
+const wiredWindows = new WeakSet<BrowserWindow>();
+
 /** The manager each tab's page belongs to (initTabView, moveTabTo). */
 const tabOwners = new WeakMap<Electron.WebContents, TabManager>();
 
@@ -174,8 +179,12 @@ export class TabManager {
   private openOrder: string[] = [];       // Visual/creation order
   private switchHistory: string[] = [];   // MRU order (index 0 = most recent)
   private activeTabId: string | null = null;
-  private mainWindow: BrowserWindow;
-  private uiView: WebContentsView;
+  /**
+   * The window that shows this tab set, and its overlay; null while no window shows it (detach).
+   * Code that needs them returns early without them: a hidden tab set touches no window.
+   */
+  private mainWindow: BrowserWindow | null;
+  private uiView: WebContentsView | null;
   public currentMode: UiMode = 'hidden';
   private onStateChange: () => void;
   private historyManager: HistoryManager;
@@ -216,8 +225,8 @@ export class TabManager {
   private openedInBackground: { count: number; at: number } | null = null;
 
   constructor(mainWindow: BrowserWindow, uiView: WebContentsView, onStateChange: () => void, historyManager: HistoryManager, getSettings: () => Record<string, any>, initialState?: TabManagerState) {
-    this.mainWindow = mainWindow;
-    this.uiView = uiView;
+    this.mainWindow = null;
+    this.uiView = null;
     this.onStateChange = onStateChange;
     this.historyManager = historyManager;
     this.getSettings = getSettings;
@@ -254,20 +263,112 @@ export class TabManager {
       }
     }
 
-    // Centralize resize logic here
-    this.mainWindow.on('resize', () => {
-      this.updateBounds();
-    });
+    this.bindWindow(mainWindow, uiView);
+  }
+
+  /** The window that shows this tab set now; null while it is detached. */
+  private bindWindow(win: BrowserWindow, uiView: WebContentsView) {
+    TabManager.wireWindow(win);
+    this.mainWindow = win;
+    this.uiView = uiView;
+    this.windowClosing = false;
+    this.sentPageFrame = '';
+    windowSpace.set(win, this);
+  }
+
+  /** Whether a window shows this tab set. */
+  public isAttached(): boolean {
+    return !!this.mainWindow && !this.mainWindow.isDestroyed();
+  }
+
+  /**
+   * Show this tab set in `win`, with that window's overlay `uiView`, after the window's own was
+   * detached: its tab views go into the window, the active tab in front, and extensions place its
+   * tabs in that window (moveTrackedTab).
+   */
+  public attachTo(win: BrowserWindow, uiView: WebContentsView) {
+    if (this.mainWindow) this.detach();
+    const shown = windowSpace.get(win);
+    if (shown && shown !== this) shown.detach();
+    this.bindWindow(win, uiView);
+    const content = win.contentView;
+    const front = this.activeTabId ? this.tabs.get(this.activeTabId)?.view : undefined;
+    for (const id of this.openOrder) {
+      const view = this.tabs.get(id)?.view;
+      const wc = view?.webContents;
+      if (!view || !wc || wc.isDestroyed()) continue;
+      if (view !== front) content.addChildView(view, 0);
+      // A page made while no window showed the tab set is not tracked yet (initTabView).
+      trackTab(wc, win);
+      moveTrackedTab(wc, win);
+    }
+    if (front?.webContents && !front.webContents.isDestroyed()) {
+      if (content.children.includes(uiView)) this.placeUnder(front, uiView);
+      else content.addChildView(front);
+      markActiveTab(front.webContents);
+    }
+    this.updateBounds();
+    this.syncTabVisibility();
+    this.updateTitleBar();
+    this.broadcastTabsUpdate();
+    this.onStateChange();
+  }
+
+  /**
+   * Take this tab set out of its window, which shows none until another is attached (attachTo).
+   * The overlay closes, and the tabs' pages go on running, hidden; extensions keep them in that
+   * window. While detached the tab set touches no window: code that needs one returns early.
+   */
+  public detach() {
+    const win = this.mainWindow;
+    if (!win) return;
+    // Twice: closing find or the switcher gives way to a waiting sign-in prompt (authMode), and
+    // leaving that cancels it, as a tab switch does.
+    if (this.currentMode !== 'hidden') this.setUiMode('hidden');
+    if (this.currentMode !== 'hidden') this.setUiMode('hidden');
+    this.endPendingShow(false);
+    const now = Date.now();
+    for (const tab of this.tabs.values()) {
+      if (!tab.view) continue;
+      tab.lastSeenAt ??= now;
+      // Hidden, as a background tab is: the lifecycle counts it out of sight, and attachTo shows
+      // the active one again (syncTabVisibility).
+      tab.view.setVisible(false);
+      if (!win.isDestroyed()) {
+        try {
+          win.contentView.removeChildView(tab.view);
+        } catch (e) {}
+      }
+    }
+    if (windowSpace.get(win) === this) windowSpace.delete(win);
+    this.mainWindow = null;
+    this.uiView = null;
+    this.onStateChange();
+  }
+
+  /**
+   * What a window does for the tab set it shows, set up once per window. Which tab set that is
+   * can change (detach, attachTo), so each handler asks the window for its own (windowSpace).
+   */
+  private static wireWindow(win: BrowserWindow) {
+    if (wiredWindows.has(win)) return;
+    wiredWindows.add(win);
+    const space = () => windowSpace.get(win);
+    const updateBounds = () => space()?.updateBounds();
+    win.on('resize', updateBounds);
     // No page border in full screen (pageBorder.ts); no title bar strip while a page is in full
     // screen (windowControls.ts), which in a window already in full screen comes without the others.
-    this.mainWindow.on('enter-full-screen', () => this.updateBounds());
-    this.mainWindow.on('leave-full-screen', () => this.updateBounds());
-    this.mainWindow.on('enter-html-full-screen', () => this.updateBounds());
-    this.mainWindow.on('leave-html-full-screen', () => this.updateBounds());
-    this.mainWindow.on('close', () => { this.windowClosing = true; });
+    win.on('enter-full-screen', updateBounds);
+    win.on('leave-full-screen', updateBounds);
+    win.on('enter-html-full-screen', updateBounds);
+    win.on('leave-html-full-screen', updateBounds);
+    win.on('close', () => {
+      const s = space();
+      if (s) s.windowClosing = true;
+    });
     // A view's webContents outlives its window unless closed (measured, Electron 45): the overlay
     // and each tab's page kept their renderer, ~70 MB apiece, until quit.
-    this.mainWindow.on('closed', () => this.closePages());
+    win.on('closed', () => space()?.closePages());
 
     // The window's own webContents (the title bar strip, or an empty page while the strip is not
     // pinned, windowControls.ts) has nothing to type into, yet takes the keyboard: when the strip loads, on a click on
@@ -276,46 +377,53 @@ export class TabManager {
     // WebContentsViewDelegate to restore from, focuses it. Hand the keyboard back to what is in
     // front. Only in the key window: WebContents.focus() brings its window to the front.
     const handBackFocus = () => setImmediate(() => {
-      if (this.mainWindow.isDestroyed() || !this.mainWindow.isFocused()) return;
-      if (this.mainWindow.webContents.isFocused()) this.focusFront();
+      if (win.isDestroyed() || !win.isFocused()) return;
+      if (win.webContents.isFocused()) space()?.focusFront();
     });
-    this.mainWindow.webContents.on('focus', handBackFocus);
-    this.mainWindow.on('focus', handBackFocus);
+    win.webContents.on('focus', handBackFocus);
+    win.on('focus', handBackFocus);
     // The auto-hiding strip (titleBarAutoHide.ts) takes it on a click too.
-    onTitleBarFocus(this.mainWindow, () => {
-      if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+    onTitleBarFocus(win, () => {
+      if (!win.isDestroyed() && win.isFocused()) space()?.focusFront();
     });
     // The notices' view (toast.ts), once the window's own pages have started.
-    setTimeout(() => prepareToast(this.mainWindow), TOAST_PREPARE_DELAY_MS);
+    setTimeout(() => prepareToast(win), TOAST_PREPARE_DELAY_MS);
     // Where the link under the pointer goes, while ⌥ is held (linkHint.ts).
-    watchLinkHint(this.mainWindow, {
+    watchLinkHint(win, {
       front: () => {
-        if (this.currentMode !== 'hidden') return undefined;
-        const id = this.frontTabId();
-        const wc = id ? this.tabs.get(id)?.view?.webContents : undefined;
+        const s = space();
+        if (!s || s.currentMode !== 'hidden') return undefined;
+        const id = s.frontTabId();
+        const wc = id ? s.tabs.get(id)?.view?.webContents : undefined;
         return wc && !wc.isDestroyed() ? wc : undefined;
       },
-      area: () => this.tabBounds(),
+      area: () => space()?.tabBounds() ?? { x: 0, y: 0, width: 0, height: 0 },
       handBackFocus: () => {
-        if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+        if (!win.isDestroyed() && win.isFocused()) space()?.focusFront();
       },
-      tabs: () => this.openOrder.flatMap((id) => {
-        const t = this.tabs.get(id);
-        return t ? [{ id, url: t.url, title: t.title }] : [];
-      }),
+      tabs: () => {
+        const s = space();
+        return s ? s.openOrder.flatMap((id) => {
+          const t = s.tabs.get(id);
+          return t ? [{ id, url: t.url, title: t.title }] : [];
+        }) : [];
+      },
       showTab: (id) => {
-        if (this.mainWindow.isDestroyed() || !this.tabs.has(id)) return;
-        if (!this.mainWindow.isFocused()) this.mainWindow.focus();
-        this.switchToTab(id);
+        const s = space();
+        if (win.isDestroyed() || !s?.tabs.has(id)) return;
+        if (!win.isFocused()) win.focus();
+        s.switchToTab(id);
       },
-      lastVisit: (url) => this.historyManager.lastVisit(url),
+      lastVisit: (url) => space()?.historyManager.lastVisit(url),
       openInBackground: (url) => {
-        this.openTabInBackground(url, this.frontTabId() ?? undefined);
-        this.toastOpenedInBackground(url);
+        const s = space();
+        if (!s) return;
+        s.openTabInBackground(url, s.frontTabId() ?? undefined);
+        s.toastOpenedInBackground(url);
       },
       copy: (text, notice) => {
         clipboard.writeText(text).then(
-          () => this.showToast(notice, text),
+          () => space()?.showToast(notice, text),
           (err) => console.error('[linkHint] copy failed:', err),
         );
       },
@@ -324,24 +432,29 @@ export class TabManager {
 
   /** Give the keyboard to what is in front: the open overlay, else the active tab. */
   private focusFront() {
+      if (!this.uiView) return;
       const wc = this.currentMode !== 'hidden' ? this.uiView.webContents : this.activeWebContents();
       if (wc && !wc.isDestroyed()) wc.focus();
   }
 
   /** The views' area: the content area below the optional title bar strip. The overlay takes all of it. */
   private viewBounds(): Electron.Rectangle {
-      const { width, height } = this.mainWindow.getContentBounds();
-      const top = titleBarInset(this.mainWindow);
+      const win = this.mainWindow;
+      if (!win || win.isDestroyed()) return { x: 0, y: 0, width: 0, height: 0 };
+      const { width, height } = win.getContentBounds();
+      const top = titleBarInset(win);
       return { x: 0, y: top, width, height: Math.max(0, height - top) };
   }
 
   /** Bounds of the tab views: the views' area inside the page border (pageBorder.ts). */
   private tabBounds(): Electron.Rectangle {
+      if (!this.mainWindow || this.mainWindow.isDestroyed()) return { x: 0, y: 0, width: 0, height: 0 };
       return pageBounds(this.mainWindow, this.viewBounds());
   }
 
   /** Show the active tab's URL, load state and back/forward availability in the title bar strip. */
   private updateTitleBar() {
+      if (!this.mainWindow) return;
       const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
       const wc = tab?.view?.webContents;
       const nh = tab?.navHistory;
@@ -388,23 +501,25 @@ export class TabManager {
           // Updates waiting, or extensions Google turned off: the page lists those first
           case 'extension-notice': this.openTab('browser://extensions'); break;
           // Window buttons, drawn by the strip outside macOS (titleBarPage.ts).
-          case 'minimize': this.mainWindow.minimize(); return;
+          case 'minimize': this.mainWindow?.minimize(); return;
           case 'maximize':
-              if (this.mainWindow.isMaximized()) this.mainWindow.unmaximize();
-              else this.mainWindow.maximize();
+              if (this.mainWindow?.isMaximized()) this.mainWindow.unmaximize();
+              else this.mainWindow?.maximize();
               break;
-          case 'close': this.mainWindow.close(); return;
+          case 'close': this.mainWindow?.close(); return;
       }
       // Settings may have switched tabs: look the target up after the action.
       this.focusFront();
   }
 
   public updateBounds() {
+      const win = this.mainWindow;
+      if (!win || !this.uiView || win.isDestroyed()) return;
       const area = this.viewBounds();
       this.uiView.setBounds(area);
       // The tabs inside the page border (pageBorder.ts), with rounded corners.
-      const bounds = pageBounds(this.mainWindow, area);
-      const radius = pageRadius(this.mainWindow);
+      const bounds = pageBounds(win, area);
+      const radius = pageRadius(win);
       for (const tab of this.tabs.values()) {
           if (tab.view) {
             tab.view.setBounds(bounds);
@@ -423,8 +538,10 @@ export class TabManager {
    * changes, and on every open of the overlay (`force`), which may have reloaded meanwhile.
    */
   private sendPageFrame(force = false) {
+      const win = this.mainWindow;
+      if (!win || !this.uiView || win.isDestroyed()) return;
       const area = this.viewBounds();
-      const frame = { inset: pageBounds(this.mainWindow, area).x - area.x, radius: pageRadius(this.mainWindow) };
+      const frame = { inset: pageBounds(win, area).x - area.x, radius: pageRadius(win) };
       const json = JSON.stringify(frame);
       if (!force && json === this.sentPageFrame) return;
       this.sentPageFrame = json;
@@ -682,6 +799,9 @@ export class TabManager {
     });
 
     tab.view = view;
+    // A tab set no window shows: its page loads out of any window, hidden, and extensions see it
+    // once it is shown (attachTo).
+    if (!this.mainWindow) return;
     this.mainWindow.contentView.addChildView(view);
     this.updateBounds();
     // Hidden unless it is the tab in front: a background tab's page loads, but draws nothing.
@@ -893,6 +1013,7 @@ export class TabManager {
   private keepFrontOnTop() {
     const front = this.frontTabId() ? this.tabs.get(this.frontTabId()!)?.view : undefined;
     // Adding a child again only reorders it; removing it first would hide its page for a moment.
+    if (!this.mainWindow) return;
     if (front) this.mainWindow.contentView.addChildView(front);
     this.activeWebContents()?.focus();
   }
@@ -948,10 +1069,12 @@ export class TabManager {
    */
   private async tabCrashed(id: string, details: Electron.RenderProcessGoneDetails) {
     const tab = this.tabs.get(id);
-    if (!tab || !isCrash(details, tab.view?.webContents) || this.mainWindow.isDestroyed()) return;
+    if (!tab || !isCrash(details, tab.view?.webContents)) return;
     console.log(`[TabManager] Tab ${id} is gone (${details.reason}): ${tab.url}`);
-    if (id !== this.activeTabId) return;
-    const choice = await askAboutCrash(this.mainWindow, tab, details);
+    // A tab out of sight reloads when it is switched to (switchToTab).
+    const win = this.mainWindow;
+    if (id !== this.activeTabId || !win || win.isDestroyed()) return;
+    const choice = await askAboutCrash(win, tab, details);
     const wc = this.tabs.get(id)?.view?.webContents;
     // Reloaded (Cmd+R) or closed while the sheet was open: nothing left to do.
     if (!wc || wc.isDestroyed() || !wc.isCrashed()) return;
@@ -966,9 +1089,10 @@ export class TabManager {
   private async tabHung(id: string) {
     const tab = this.tabs.get(id);
     const wc = tab?.view?.webContents;
-    if (!tab || !wc || id !== this.activeTabId || this.mainWindow.isDestroyed()) return;
+    const win = this.mainWindow;
+    if (!tab || !wc || id !== this.activeTabId || !win || win.isDestroyed()) return;
     console.log(`[TabManager] Tab ${id} is unresponsive: ${tab.url}`);
-    const choice = await askAboutHang(this.mainWindow, tab, wc);
+    const choice = await askAboutHang(win, tab, wc);
     const current = () => !wc.isDestroyed() && this.tabs.get(id)?.view?.webContents === wc;
     if (!current() || choice === 'wait') return;
     await exitHungPage(wc);
@@ -1020,14 +1144,14 @@ export class TabManager {
    * The overlay's open detached: hiding the overlay removes its view, docked DevTools included.
    */
   private openDevTools(target: Electron.WebContents) {
-    if (target === this.uiView.webContents) target.openDevTools({ mode: 'detach' });
+    if (target === this.uiView?.webContents) target.openDevTools({ mode: 'detach' });
     else target.openDevTools();
   }
 
   /** What the user is looking at: the overlay when it is visible, otherwise the active tab. */
   private devToolsTarget(): Electron.WebContents | undefined {
     const target = this.currentMode !== 'hidden'
-      ? this.uiView.webContents
+      ? this.uiView?.webContents
       : (this.activeTabId ? this.tabs.get(this.activeTabId)?.view?.webContents : undefined);
     return target && !target.isDestroyed() ? target : undefined;
   }
@@ -1215,6 +1339,16 @@ export class TabManager {
       targetTab.view.webContents.reload();
     }
 
+    const win = this.mainWindow;
+    if (!win) {
+      // No window shows this tab set: the tab is in front once one does (attachTo).
+      this.activeTabId = id;
+      this.switchHistory = [id, ...this.switchHistory.filter(tid => tid !== id)];
+      this.recordLocation();
+      this.onStateChange();
+      return;
+    }
+
     // A web page that has not painted yet waits under the tab in front, which dims; one that was
     // hidden waits there for its first frame (pendingShow).
     const cover = this.coverFor(targetTab, this.frontTabId());
@@ -1230,7 +1364,7 @@ export class TabManager {
 
     // Push Target Tab to top of stack, or just under the tab it waits under. Adding a child again
     // only reorders it; removing it first would hide its page for a moment.
-    const content = this.mainWindow.contentView;
+    const content = win.contentView;
     if (cover) {
       this.placeUnder(targetTab.view!, cover.view!);
       dimPage(cover.view!.webContents, 'cover', this.pageLoadDim());
@@ -1250,10 +1384,10 @@ export class TabManager {
     // Media its page held back in the background starts now (src/preload/backgroundMedia.ts).
     targetTab.view!.webContents.send('tab:shown');
 
-    if (keepUi) {
+    if (keepUi && this.uiView) {
       // The tab view was just added above the overlay: put the overlay back on top.
-      try { this.mainWindow.contentView.removeChildView(this.uiView); } catch(e) {}
-      this.mainWindow.contentView.addChildView(this.uiView);
+      try { content.removeChildView(this.uiView); } catch(e) {}
+      content.addChildView(this.uiView);
       this.uiView.webContents.focus();
     } else {
       // Focus it and hide UI now that we switched
@@ -1261,7 +1395,7 @@ export class TabManager {
       this.hideUi();
     }
     this.syncOverlayBlur();
-    refreshLinkHint(this.mainWindow);
+    refreshLinkHint(win);
     this.onStateChange();
   }
 
@@ -1323,7 +1457,7 @@ export class TabManager {
     const front = this.tabs.get(frontId);
     const frontWc = front?.view?.webContents;
     if (!frontWc || frontWc.isDestroyed() || frontWc.isCrashed()) return undefined;
-    return this.mainWindow.contentView.children.includes(front!.view!) ? front : undefined;
+    return this.mainWindow?.contentView.children.includes(front!.view!) ? front : undefined;
   }
 
   /**
@@ -1338,7 +1472,7 @@ export class TabManager {
     const front = this.tabs.get(frontId);
     const frontWc = front?.view?.webContents;
     if (!frontWc || frontWc.isDestroyed() || frontWc.isCrashed() || !front!.view!.getVisible()) return undefined;
-    return this.mainWindow.contentView.children.includes(front!.view!) ? front : undefined;
+    return this.mainWindow?.contentView.children.includes(front!.view!) ? front : undefined;
   }
 
   /**
@@ -1346,6 +1480,7 @@ export class TabManager {
    * to that index of the resulting list; removing it first would hide its page for a moment.
    */
   private placeUnder(view: WebContentsView, above: WebContentsView) {
+    if (!this.mainWindow) return;
     const content = this.mainWindow.contentView;
     content.addChildView(view, content.children.filter(v => v !== view).indexOf(above));
   }
@@ -1358,6 +1493,11 @@ export class TabManager {
    * mouse input wait forever on a hidden page.
    */
   private syncTabVisibility() {
+    // No window shows this tab set: nothing of it is on screen (detach hid the views).
+    if (!this.mainWindow) {
+      for (const tab of this.tabs.values()) if (tab.view) tab.lastSeenAt ??= Date.now();
+      return;
+    }
     const shown = new Set([this.frontTabId(), this.pendingShow?.tabId]);
     for (const [id, tab] of this.tabs) {
       const view = tab.view;
@@ -1391,7 +1531,9 @@ export class TabManager {
   public lifecycleCandidates(): LifecycleCandidate[] {
     const list: LifecycleCandidate[] = [];
     for (const [id, tab] of this.tabs) {
-      if (id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId || tab.keepAwake) continue;
+      // The active tab of a tab set no window shows is out of sight like the others.
+      if (this.mainWindow && (id === this.activeTabId || id === this.frontTabId() || id === this.pendingShow?.tabId)) continue;
+      if (tab.keepAwake) continue;
       const view = tab.view;
       const wc = view?.webContents;
       // Shown (an agent's tab), or its page is going
@@ -1412,7 +1554,8 @@ export class TabManager {
     const view = tab?.view;
     const wc = view?.webContents;
     if (!tab || !view || !wc || wc.isDestroyed() || view.getVisible()) return false;
-    if (id === this.frontTabId() || id === this.pendingShow?.tabId) return false;
+    // In a tab set no window shows, the active tab may sleep too.
+    if (this.mainWindow && (id === this.frontTabId() || id === this.pendingShow?.tabId)) return false;
 
     const { navHistory, navEntries } = this.sessionHistory(tab);
     if (navHistory) tab.navHistory = navHistory;
@@ -1421,7 +1564,7 @@ export class TabManager {
     tab.view = undefined;
     this.frameWaiters.delete(wc);
     try {
-      this.mainWindow.contentView.removeChildView(view);
+      this.mainWindow?.contentView.removeChildView(view);
     } catch (e) {}
     wc.close();
 
@@ -1471,13 +1614,13 @@ export class TabManager {
     if (!pending) return;
     this.pendingShow = null;
     clearTimeout(pending.timer);
-    refreshLinkHint(this.mainWindow);
+    if (this.mainWindow) refreshLinkHint(this.mainWindow);
     const coverWc = this.tabs.get(pending.coverId)?.view?.webContents;
     if (coverWc && pending.dimmed && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');
     const view = this.tabs.get(pending.tabId)?.view;
-    if (!raise || !view || this.mainWindow.isDestroyed()) return;
+    if (!raise || !view || !this.mainWindow || this.mainWindow.isDestroyed()) return;
     const content = this.mainWindow.contentView;
-    if (content.children.includes(this.uiView)) this.placeUnder(view, this.uiView);
+    if (this.uiView && content.children.includes(this.uiView)) this.placeUnder(view, this.uiView);
     else content.addChildView(view);
     this.syncTabVisibility();
     this.syncOverlayBlur();
@@ -1515,7 +1658,7 @@ export class TabManager {
       kind: 'tab',
       id, url: tab.url, title: tab.title, favicon: tab.favicon,
       ...this.sessionHistory(tab),
-      windowId: this.mainWindow.id,
+      windowId: this.mainWindow?.id,
       openIndex: this.openOrder.indexOf(id),
       pinnedId: id,
     });
@@ -1538,11 +1681,11 @@ export class TabManager {
 
     // A view whose page is already gone (window.close()) has no webContents left.
     const wc = view?.webContents;
-    const fading = wasActive && !keepUi && !unseen && others.length > 0 && wc ? view : undefined;
+    const fading = wasActive && !keepUi && !unseen && others.length > 0 && wc && this.mainWindow ? view : undefined;
     if (wc) this.frameWaiters.delete(wc);
     if (view && !fading) {
       try {
-        this.mainWindow.contentView.removeChildView(view);
+        this.mainWindow?.contentView.removeChildView(view);
       } catch (e) {}
       if (wc && !wc.isDestroyed()) wc.close();
     }
@@ -1551,7 +1694,7 @@ export class TabManager {
       const next = this.tabs.get(others[0])?.view;
       const nextWc = next && !next.getVisible() ? next.webContents : undefined;
       this.switchToTab(others[0], keepUi);
-      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
+      if (fading && this.mainWindow) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
     } else if (wasActive) {
       this.switchToTab(id, keepUi);
     }
@@ -1561,7 +1704,7 @@ export class TabManager {
   }
 
   /**
-   * Move a tab to another window's manager with its page, which goes on running: its history,
+   * Move a tab to another tab set, shown in a window or not, with its page, which goes on running: its history,
    * scroll and script state stay (a WebContentsView moves to another window with addChildView;
    * tested on Electron 45.8). The tab keeps its id. Its opener stays behind, and the tabs it opened
    * count as opened by that opener, as when it closes. It becomes the target's active tab, in
@@ -1570,7 +1713,7 @@ export class TabManager {
    */
   public moveTabTo(target: TabManager, id: string | null = this.activeTabId): boolean {
     const tab = id ? this.tabs.get(id) : undefined;
-    if (!id || !tab || target === this || target.mainWindow.isDestroyed()) return false;
+    if (!id || !tab || target === this || target.mainWindow?.isDestroyed()) return false;
     const wasActive = id === this.activeTabId;
     // Find, Go to Heading and the sign-in prompt hold the active tab's page.
     if (wasActive && this.currentMode !== 'hidden') this.hideUi();
@@ -1595,9 +1738,10 @@ export class TabManager {
       if (this.painted.has(wc)) target.painted.add(wc);
       this.tabFramed(wc);
       try {
-        this.mainWindow.contentView.removeChildView(tab.view);
+        this.mainWindow?.contentView.removeChildView(tab.view);
       } catch (e) {}
-      moveTrackedTab(wc, target.mainWindow);
+      // Into a tab set no window shows, it stays where extensions saw it.
+      if (target.mainWindow) moveTrackedTab(wc, target.mainWindow);
     }
     target.receiveTab(tab);
 
@@ -1607,7 +1751,7 @@ export class TabManager {
     } else if (this.switchHistory.length > 0) {
       this.switchToTab(this.switchHistory[0]);
     } else {
-      this.mainWindow.close();
+      this.mainWindow?.close();
     }
     this.onStateChange();
     return true;
@@ -1618,14 +1762,14 @@ export class TabManager {
     this.tabs.set(tab.id, tab);
     this.openOrder.push(tab.id);
     this.sortPinnedFirst();
-    if (tab.view) {
+    if (tab.view && this.mainWindow) {
       // On top for now: switchToTab puts it in its place.
       this.mainWindow.contentView.addChildView(tab.view);
       this.updateBounds();
     }
     this.switchToTab(tab.id);
     this.broadcastTabsUpdate();
-    this.mainWindow.focus();
+    this.mainWindow?.focus();
     this.onStateChange();
   }
 
@@ -1645,7 +1789,7 @@ export class TabManager {
       kind: 'tab',
       id, url: tab.url, title: tab.title, openerId: tab.openerId, favicon: tab.favicon,
       ...this.sessionHistory(tab),
-      windowId: this.mainWindow.id,
+      windowId: this.mainWindow?.id,
       openIndex: this.openOrder.indexOf(id),
     });
 
@@ -1668,10 +1812,10 @@ export class TabManager {
     // The active tab fades out over the one that takes its place (tabCloseFade.ts), unless the
     // overlay stays on top; any other tab goes at once.
     // A view whose page is already gone (window.close(), see initTabView) has no webContents left.
-    const fading = wasActive && !keepUi && !unseen && this.switchHistory.length > 0 && tab.view?.webContents ? tab.view : undefined;
+    const fading = wasActive && !keepUi && !unseen && this.switchHistory.length > 0 && tab.view?.webContents && this.mainWindow ? tab.view : undefined;
     if (tab.view && !fading) {
       try {
-        this.mainWindow.contentView.removeChildView(tab.view);
+        this.mainWindow?.contentView.removeChildView(tab.view);
       } catch (e) {}
       const wc = tab.view.webContents;
       if (wc && !wc.isDestroyed()) wc.close();
@@ -1687,12 +1831,12 @@ export class TabManager {
       const next = this.tabs.get(this.switchHistory[0])?.view;
       const nextWc = next && !next.getVisible() ? next.webContents : undefined;
       this.switchToTab(this.switchHistory[0], keepUi);
-      if (fading) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
+      if (fading && this.mainWindow) fadeOutAndClose(this.mainWindow.contentView, fading, nextWc && this.whenFramed(nextWc, HIDDEN_TAB_MAX_WAIT_MS));
       if (keepUi) this.broadcastTabsUpdate();
     } else {
       // No tabs left
       const settings = this.getSettings();
-      if (settings.closeWindowWithLastTab) {
+      if (settings.closeWindowWithLastTab && this.mainWindow) {
         this.mainWindow.close();
       } else {
         this.broadcastTabsUpdate();
@@ -1715,7 +1859,7 @@ export class TabManager {
       reopenClosedWindow(closed);
       return true;
     }
-    const sameWindow = closed.windowId === this.mainWindow.id;
+    const sameWindow = !!this.mainWindow && closed.windowId === this.mainWindow.id;
     const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
     const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);
 
@@ -1843,7 +1987,7 @@ export class TabManager {
 
   public handleTabNavigate(direction: 'next' | 'prev') {
       if (this.currentMode === 'tab-switcher') {
-          this.uiView.webContents.send('tab-switcher-action', direction);
+          this.uiView?.webContents.send('tab-switcher-action', direction);
       } else {
           this.showTabSwitcher('navigate');
       }
@@ -2013,7 +2157,7 @@ export class TabManager {
       if (this.activeTabId) {
           this.tabs.get(this.activeTabId)?.view?.webContents.focus();
       } else {
-          this.mainWindow.focus();
+          this.mainWindow?.focus();
       }
   }
 
@@ -2041,14 +2185,16 @@ export class TabManager {
   }
 
   private setUiMode(mode: UiMode, intent?: string, query?: string, heldKeys: string[] = []) {
-      if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+      const win = this.mainWindow;
+      const ui = this.uiView;
+      if (!win || !ui || win.isDestroyed()) return;
 
       mode = this.authMode(mode);
       if (this.currentMode === 'find' && mode !== 'find') this.endFind(mode === 'hidden');
       if (this.outlineTarget && mode !== 'tab-switcher') this.outlineCancel();
       this.currentMode = mode;
       this.syncOverlayBlur();
-      refreshLinkHint(this.mainWindow);
+      refreshLinkHint(win);
 
       let payload: any = undefined;
       if (mode === 'omnibar') {
@@ -2066,19 +2212,19 @@ export class TabManager {
       }
 
       if (mode !== 'hidden') this.sendPageFrame(true);
-      this.uiView.webContents.send('update-ui-mode', mode, payload);
+      ui.webContents.send('update-ui-mode', mode, payload);
       
       try {
-          this.mainWindow.contentView.removeChildView(this.uiView);
+          win.contentView.removeChildView(ui);
       } catch(e) {}
 
       if (mode !== 'hidden') {
-          this.mainWindow.contentView.addChildView(this.uiView);
-          this.uiView.setBounds(this.viewBounds());
-          this.mainWindow.setIgnoreMouseEvents(false);
-          this.uiView.webContents.focus();
+          win.contentView.addChildView(ui);
+          ui.setBounds(this.viewBounds());
+          win.setIgnoreMouseEvents(false);
+          ui.webContents.focus();
       } else {
-          this.mainWindow.setIgnoreMouseEvents(false);
+          win.setIgnoreMouseEvents(false);
       }
   }
 
@@ -2092,7 +2238,8 @@ export class TabManager {
   /** Send the tab list to the switcher, in the order it was last opened with (see showTabSwitcher). */
   public broadcastTabsUpdate() {
       // While the window closes (⌘Q too), destroyed views read webContents undefined.
-      if (!this.uiView.webContents || this.uiView.webContents.isDestroyed()) return;
+      const ui = this.uiView;
+      if (!ui?.webContents || ui.webContents.isDestroyed()) return;
       const ids = this.tabsOrder === 'open' ? this.openOrder : this.switchHistory;
       const ordered = this.orderedTabIds();
       const simplifiedTabs: TabInfo[] = ids
@@ -2118,7 +2265,7 @@ export class TabManager {
                   number,
               };
           });
-      this.uiView.webContents.send('update-tabs', simplifiedTabs);
+      ui.webContents.send('update-tabs', simplifiedTabs);
   }
 
   /** Mute or unmute a tab (also one whose view is not created yet: applied in initTabView). */
@@ -2200,7 +2347,7 @@ export class TabManager {
    */
   public toggleTabFlag(flag: 'pin' | 'keep-awake'): boolean | undefined {
     if (this.currentMode === 'tab-switcher') {
-      this.uiView.webContents.send('tab-switcher-action', flag === 'pin' ? 'toggle-pin' : 'toggle-keep-awake');
+      this.uiView?.webContents.send('tab-switcher-action', flag === 'pin' ? 'toggle-pin' : 'toggle-keep-awake');
       return undefined;
     }
     const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
@@ -2217,7 +2364,7 @@ export class TabManager {
   private wakeInBackground(id: string) {
     this.initTabView(id);
     const view = this.tabs.get(id)?.view;
-    if (view) this.mainWindow.contentView.addChildView(view, 0);
+    if (view) this.mainWindow?.contentView.addChildView(view, 0);
   }
 
   /** Load the pages of the tabs kept awake that the session restored. main.ts calls it once the window shows its tab. */
@@ -2303,7 +2450,7 @@ export class TabManager {
 
   /** On the window's 'closed': the overlay's page and every tab's. windowClosing keeps their 'destroyed' handlers from closing tabs. */
   private closePages() {
-    const pages = [this.uiView.webContents, ...[...this.tabs.values()].map(t => t.view?.webContents)];
+    const pages = [this.uiView?.webContents, ...[...this.tabs.values()].map(t => t.view?.webContents)];
     for (const wc of pages) if (wc && !wc.isDestroyed()) wc.close();
   }
 
@@ -2317,6 +2464,8 @@ export class TabManager {
       const wc = t?.view?.webContents;
       if (t && wc && !wc.isDestroyed()) tabs.push({ id, title: t.title, url: t.url, favicon: t.favicon, webContents: wc });
     }
+    // A tab set no window shows has its tabs only.
+    if (!this.mainWindow || !this.uiView) return { titleBars: [], tabs, activeTabId: this.activeTabId };
     // The window's own webContents, and the auto-hiding strip's while there is one
     const strip = titleBarContents(this.mainWindow);
     const titleBars = [this.mainWindow.webContents, ...(strip && strip !== this.mainWindow.webContents ? [strip] : [])];
@@ -2363,15 +2512,16 @@ export class TabManager {
 
   /** A notice at the bottom of the window (toast.ts), for an action the window does not show otherwise. */
   public showToast(text: string, detail?: string) {
-    if (this.mainWindow.isDestroyed()) return;
-    showToast(this.mainWindow, { text, detail }, () => {
-      if (!this.mainWindow.isDestroyed() && this.mainWindow.isFocused()) this.focusFront();
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed()) return;
+    showToast(win, { text, detail }, () => {
+      if (!win.isDestroyed() && win.isFocused()) windowSpace.get(win)?.focusFront();
     });
   }
 
   /** Send a message to the UI view of this window. */
   public sendToUi(channel: string, ...args: any[]) {
-    if (!this.mainWindow.isDestroyed()) {
+    if (this.mainWindow && this.uiView && !this.mainWindow.isDestroyed()) {
       this.uiView.webContents.send(channel, ...args);
     }
   }

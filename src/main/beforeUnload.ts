@@ -29,12 +29,13 @@ function hostOf(url: string): string {
   try { return new URL(url).host || url; } catch { return url; }
 }
 
-export function watchBeforeUnload(wc: WebContents, windowOf: () => BrowserWindow): void {
+export function watchBeforeUnload(wc: WebContents, windowOf: () => BrowserWindow | null): void {
   wc.on('will-prevent-unload', (event) => {
     const reload = reloading.delete(wc);
     // Asked when it happens: the tab may have moved to another window since (TabManager.moveTabTo).
     const win = windowOf();
-    if (win.isDestroyed()) return;
+    // No window shows the page (a tab set not on screen): it stays, as without the dialog.
+    if (!win || win.isDestroyed()) return;
     const host = hostOf(wc.getURL());
     const response = dialog.showMessageBoxSync(win, {
       type: 'question',

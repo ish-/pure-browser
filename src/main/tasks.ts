@@ -90,7 +90,8 @@ export interface TaskProcess {
 
 /** What TabManager.taskPages gives for a window. */
 export interface TaskPages {
-  overlay: WebContents;
+  /** None for a tab set no window shows (TabManager.detach). */
+  overlay?: WebContents;
   /** The window's own webContents (the pinned strip, or blank), and the auto-hiding strip's view */
   titleBars: WebContents[];
   /** The view of the window's notices (toast.ts), once made */

@@ -230,3 +230,98 @@ describe('moving a tab to another window', () => {
     await quit(app);
   });
 });
+
+describe('a tab set in another window, or in none', () => {
+  test('two windows swap their tab sets: pages move as they are, and each window acts on its new set', async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/a'));
+    await app.eval((ctx, a) => ctx.inPage(ctx.wc(a)!, () => { (window as any).marker = 'a'; }), a);
+    const w2 = await newWindow(app);
+    const b = await app.openTab(server.url('/p/b'), w2);
+    const ids = await app.eval((ctx, a, b) => ({ a: ctx.wc(a, 0)!.id, b: ctx.wc(b, 1)!.id }), a, b);
+
+    await app.eval((ctx) => {
+      const [w0, w1] = ctx.windows();
+      const [m0, m1] = [ctx.managers.get(w0.id), ctx.managers.get(w1.id)];
+      const [ui0, ui1] = [m0.uiView, m1.uiView];
+      m0.detach();
+      m1.detach();
+      m0.attachTo(w1, ui1);
+      m1.attachTo(w0, ui0);
+      ctx.managers.set(w0.id, m1);
+      ctx.managers.set(w1.id, m0);
+    });
+
+    const where = await app.eval((ctx, a, b) => {
+      const [w0, w1] = ctx.windows();
+      const view = (id: string, i: number) => ctx.tab(id, i).view;
+      return {
+        aIn1: w1.contentView.children.includes(view(a, 1)) && !w0.contentView.children.includes(view(a, 1)),
+        bIn0: w0.contentView.children.includes(view(b, 0)) && !w1.contentView.children.includes(view(b, 0)),
+        aVisible: view(a, 1).getVisible(),
+        bVisible: view(b, 0).getVisible(),
+        aOwner: ctx.electron.BrowserWindow.fromWebContents(view(a, 1).webContents)?.id === w1.id,
+        ids: { a: view(a, 1).webContents.id, b: view(b, 0).webContents.id },
+      };
+    }, a, b);
+    assert.deepEqual(where, { aIn1: true, bIn0: true, aVisible: true, bVisible: true, aOwner: true, ids });
+    assert.equal(await app.eval((ctx, a) => ctx.inPage(ctx.wc(a, 1)!, () => (window as any).marker), a), 'a', 'not reloaded');
+
+    // The page's events reach its tab set in its new window, and the window's overlay acts on it.
+    await app.eval((ctx, a) => ctx.inPage(ctx.wc(a, 1)!, () => { document.title = 'moved'; }), a);
+    await app.waitFor((ctx, a) => ctx.state(1).tabs.find((t) => t.id === a)?.title === 'moved', { what: 'the title' }, a);
+    await app.command('tab.switch', 1);
+    await app.waitFor((ctx) => ctx.uiMode(1) === 'tab-switcher' && ctx.uiMode(0) === 'hidden', { what: 'the switcher in window 2' });
+    await app.eval((ctx) => ctx.mgr(1).hideUi());
+    await quit(app);
+  });
+
+  test('a tab set no window shows touches no window, and shows what happened once attached again', async () => {
+    const app = await start();
+    const w2 = await newWindow(app);
+    const b = await app.openTab(server.url('/p/b'), w2);
+    // Its window keeps the overlay aside for the test, as main.ts will for a window between two sets.
+    const windowId = await app.eval((ctx, w2) => {
+      const w = ctx.win(w2);
+      const m = ctx.managers.get(w.id);
+      (globalThis as any).__e2eUi = m.uiView;
+      m.detach();
+      return w.id;
+    }, w2);
+    const tabViewsIn = () => app.eval((ctx, wid) => {
+      const w = ctx.electron.BrowserWindow.fromId(wid)!;
+      return w.contentView.children.filter((v: any) => v.webContents && !v.webContents.isDestroyed() && v.webContents.getURL().includes('/p/')).length;
+    }, windowId);
+    assert.equal(await tabViewsIn(), 0, 'its tab views left the window');
+
+    // Its page goes on: a new title, and a popup that becomes its active tab, out of any window.
+    await app.eval((ctx, wid, b) => ctx.inPage(ctx.managers.get(wid).tabs.get(b).view.webContents, () => { document.title = 'hidden title'; }), windowId, b);
+    await app.eval((ctx, wid, b, url) => ctx.inPage(ctx.managers.get(wid).tabs.get(b).view.webContents, (url: string) => { window.open(url); }, url), windowId, b, server.url('/p/popup'));
+    const popup = await app.waitFor((ctx, wid, b) => {
+      const s = ctx.managers.get(wid).getState();
+      return s.tabs.length === 3 && s.activeTabId !== b && s.activeTabId;
+    }, { what: 'the popup as the active tab' }, windowId, b);
+    assert.equal(await tabViewsIn(), 0, 'nothing went into the window');
+    assert.ok((await app.eval((ctx, wid) => ctx.managers.get(wid).getState().tabs.map((t: any) => t.title), windowId)).includes('hidden title'));
+    assert.equal(await app.eval((ctx) => ctx.state(0).tabs.length), 1, 'window 1 untouched');
+    // What needs a window does nothing without one; the active tab may sleep.
+    await app.eval((ctx, wid) => {
+      const m = ctx.managers.get(wid);
+      m.showToast('nowhere');
+      m.updateBounds();
+      m.broadcastTabsUpdate();
+    }, windowId);
+    assert.equal(await app.eval((ctx, wid, b) => ctx.managers.get(wid).sleepTab(b), windowId, b), true, 'a hidden tab sleeps');
+
+    await app.eval((ctx, wid) => ctx.managers.get(wid).attachTo(ctx.electron.BrowserWindow.fromId(wid)!, (globalThis as any).__e2eUi), windowId);
+    const shown = await app.eval((ctx, wid, popup) => {
+      const w = ctx.electron.BrowserWindow.fromId(wid)!;
+      const view = ctx.managers.get(wid).tabs.get(popup).view;
+      return { inWindow: w.contentView.children.includes(view), visible: view.getVisible(), owner: ctx.electron.BrowserWindow.fromWebContents(view.webContents)?.id === wid };
+    }, windowId, popup);
+    assert.deepEqual(shown, { inWindow: true, visible: true, owner: true });
+    await app.command('tab.switch', w2);
+    await app.waitFor((ctx, w2) => ctx.uiMode(w2) === 'tab-switcher', { what: 'its overlay again' }, w2);
+    await quit(app);
+  });
+});
