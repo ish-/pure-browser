@@ -1,7 +1,7 @@
 import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import { TabManager, TabManagerState } from './TabManager';
+import { TabManager, TabManagerState, BROWSER_SCHEME } from './TabManager';
 import { newTabId, noteTabIds, uniqueTabIds } from './tabIds';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -46,6 +46,7 @@ import { setupDrmNotice } from './drmNotice';
 import { setupPasskeyRequests } from './passkeyRequests';
 import { setupLoadErrors } from './loadErrors';
 import { writeFileAtomic } from './writeFileAtomic';
+import { loadClosedTabs, onReopenWindow, pushClosed, flushClosedTabs, clearClosedTabs } from './closedTabs';
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
 import { setupSearchSuggest } from './searchSuggest';
 import { SEARCH_DEFAULTS } from '../shared/searchEngines';
@@ -225,19 +226,22 @@ function syncWebRequestHandlers() {
   webRequest.onBeforeRequest(browserSettings.enableImages === false ? blockImages : null);
 }
 
+/** A window as the session saves it, and as ⌘⇧T keeps a closed one. */
+function windowState(window: BrowserWindow, manager: TabManager): WindowState {
+  return {
+    ...manager.getState(),
+    bounds: window.getBounds(),
+    titleBar: titleBarModeOf(window) === 'auto' ? 'auto' : 'pinned',
+  };
+}
+
 function saveSession() {
   if (isQuitting) return;
   
   const windowsState: WindowState[] = [];
   for (const [windowId, manager] of windowManagers.entries()) {
     const window = BrowserWindow.fromId(windowId);
-    if (window && !window.isDestroyed()) {
-      windowsState.push({
-        ...manager.getState(),
-        bounds: window.getBounds(),
-        titleBar: titleBarModeOf(window) === 'auto' ? 'auto' : 'pinned',
-      });
-    }
+    if (window && !window.isDestroyed()) windowsState.push(windowState(window, manager));
   }
 
   const data: SessionData = { windows: windowsState };
@@ -613,6 +617,10 @@ function createWindow(initialState?: WindowState) {
   }
 
   mainWindow.on('close', () => {
+    // ⌘⇧T can open it again, unless it held only internal pages. Not while quitting: the session
+    // brings the windows back.
+    const state = windowState(mainWindow, manager);
+    if (!isQuitting && state.tabs.some(t => !t.url.startsWith(`${BROWSER_SCHEME}://`))) pushClosed({ kind: 'window', window: state });
     windowManagers.delete(mainWindow.id);
     debouncedSaveSession();
   });
@@ -1131,6 +1139,7 @@ ipcMain.on('settings:clear-browsing-data', async () => {
     historyManager.clearAll();
     clearDownloads();
     clearArchivedTabs();
+    clearClosedTabs();
     console.log('[Main] Browsing data cleared.');
   } catch (err) {
     console.error('[Main] Failed to clear browsing data:', err);
@@ -1467,6 +1476,13 @@ app.whenReady().then(async () => {
 
   const startupBehavior = browserSettings.startupBehavior || 'restore';
 
+  // Before the session: new tab ids pass the ids of the closed windows kept for ⌘⇧T.
+  loadClosedTabs();
+  onReopenWindow(({ window }) => {
+    const live = new Set([...windowManagers.values()].flatMap(m => m.getState().openOrder));
+    createWindow(uniqueTabIds(window as WindowState, live));
+  });
+
   if (startupBehavior === 'restore') {
     if (!loadSession()) {
       createWindow(); // Falls back to fresh window → browser://home
@@ -1518,6 +1534,7 @@ app.on('before-quit', event => {
   // Save session state while windows are still valid (before isQuitting flag blocks it)
   saveSession();
   isQuitting = true;
+  flushClosedTabs();
 
   const timeout = new Promise<void>(resolve =>
     setTimeout(() => {
@@ -1538,6 +1555,7 @@ async function finishBeforeQuit() {
     forgetSessionCookies();
     historyManager.clearAll();
     clearArchivedTabs(); // addresses and form contents; the downloads list clears itself in downloads.ts
+    clearClosedTabs(); // the same, for ⌘⇧T
     try {
       await session.defaultSession.clearStorageData();
       await session.defaultSession.clearCache();

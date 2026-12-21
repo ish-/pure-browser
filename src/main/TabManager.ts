@@ -20,6 +20,7 @@ import type { TaskPages } from './tasks';
 import { watchTabForLifecycle, pageOnScreen, LifecycleCandidate } from './tabLifecycle';
 import { archiveTab as storeArchivedTab, ArchivedTab } from './tabArchive';
 import { newTabId, noteTabIds } from './tabIds';
+import { pushClosed, popClosed, reopenClosedWindow } from './closedTabs';
 import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
@@ -137,23 +138,6 @@ interface TimelineLocation {
 }
 
 const TIMELINE_MAX = 100;
-
-/** A closed tab, as Cmd+Shift+T brings it back (reopenClosedTab). */
-type ClosedTab = TabManagerState['tabs'][number] & {
-  /** Window it was closed in: its position counts only there. */
-  windowId: number;
-  /** Its place in that window's openOrder. */
-  openIndex: number;
-  /** A pinned tab's page, closed while the tab stayed (closePinnedTab): it comes back into that tab. */
-  pinnedId?: string;
-};
-
-/**
- * Recently closed tabs of all windows, newest last. App-wide, as in Chrome, so the last tab of a
- * window that closed with it can come back in another window. In memory only, not in the session.
- */
-const closedTabs: ClosedTab[] = [];
-const CLOSED_TABS_MAX = 25;
 
 const isDev = process.env.NODE_ENV !== 'production';
 
@@ -871,7 +855,7 @@ export class TabManager {
 
   /**
    * A tab opened for a file that became a download (downloads.ts → localFiles.ts) has shown
-   * nothing: it closes, with no place in ⌘⇧T's closedTabs. False for a tab that holds a page.
+   * nothing: it closes, with no place on ⌘⇧T's stack (closedTabs.ts). False for a tab that holds a page.
    */
   public closeUnloadedTab(wc: Electron.WebContents): boolean {
     const id = this.findTabIdByWebContentsId(wc.id);
@@ -1519,14 +1503,14 @@ export class TabManager {
     const wasActive = id === this.activeTabId;
     const others = this.switchHistory.filter(tid => tid !== id);
 
-    closedTabs.push({
+    pushClosed({
+      kind: 'tab',
       id, url: tab.url, title: tab.title, favicon: tab.favicon,
       ...this.sessionHistory(tab),
       windowId: this.mainWindow.id,
       openIndex: this.openOrder.indexOf(id),
       pinnedId: id,
     });
-    if (closedTabs.length > CLOSED_TABS_MAX) closedTabs.shift();
 
     const view = tab.view;
     // First, so initTabView's 'destroyed' handler leaves the tab alone.
@@ -1572,7 +1556,7 @@ export class TabManager {
    * Close any tab. State is updated before the view is destroyed, so the
    * extensions library's 'destroyed' → removeTab echo finds nothing to close.
    * @param keepUi If the active tab is closed, switch to the next one without hiding the overlay.
-   * @param remember Offer it to Cmd+Shift+T (closedTabs); not when it goes to the archive.
+   * @param remember Offer it to Cmd+Shift+T (closedTabs.ts); not when it goes to the archive.
    */
   public closeTab(id: string, keepUi: boolean = false, remember: boolean = true) {
     const tab = this.tabs.get(id);
@@ -1580,13 +1564,13 @@ export class TabManager {
     const wasActive = id === this.activeTabId;
 
     // While the view still lives: its history with page state (scroll, forms), as the session keeps it.
-    if (remember) closedTabs.push({
+    if (remember) pushClosed({
+      kind: 'tab',
       id, url: tab.url, title: tab.title, openerId: tab.openerId, favicon: tab.favicon,
       ...this.sessionHistory(tab),
       windowId: this.mainWindow.id,
       openIndex: this.openOrder.indexOf(id),
     });
-    if (closedTabs.length > CLOSED_TABS_MAX) closedTabs.shift();
 
     this.tabs.delete(id);
     // Tabs it opened now count as opened by its opener, as in Chrome.
@@ -1644,11 +1628,16 @@ export class TabManager {
   /**
    * Bring back the most recently closed tab (Cmd+Shift+T) and switch to it: its back/forward
    * history and scroll position are restored by initTabView, as for a tab from the session. In the
-   * window it was closed in it returns to its place and keeps its opener, if that is still open.
+   * window it was closed in, in this run, it returns to its place; it keeps its opener if that is
+   * open in this window. A closed window opens again as a window (main.ts). False with nothing closed.
    */
   public reopenClosedTab(): boolean {
-    const closed = closedTabs.pop();
+    const closed = popClosed();
     if (!closed) return false;
+    if (closed.kind === 'window') {
+      reopenClosedWindow(closed);
+      return true;
+    }
     const sameWindow = closed.windowId === this.mainWindow.id;
     const entries = closed.navHistory?.entries.length ? closed.navHistory.entries : [closed.url];
     const currentIndex = Math.min(Math.max(closed.navHistory?.currentIndex ?? 0, 0), entries.length - 1);

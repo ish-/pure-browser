@@ -72,14 +72,25 @@ describe('windows', () => {
     assert.equal(alive, 'none');
   });
 
-  test('closing a window offers nothing to ⌘⇧T', async () => {
+  test('⌘⇧T opens a closed window again, with its tabs, as one step', async () => {
     const w2 = await newWindow();
-    await app.openTab(server.url('/p/gone'), w2);
+    const a = await app.openTab(server.url('/p/gone-a'), w2);
+    const b = await app.openTab(server.url('/p/gone-b'), w2);
+    await app.eval((ctx, w2, a) => ctx.mgr(w2).switchToTab(a), w2, a);
+    const closed = await app.state(w2);
     await app.eval((ctx, w2) => ctx.win(w2).close(), w2);
     await app.waitFor((ctx) => ctx.windows().length === 1);
     const count = (await app.state()).tabs.length;
+
     await app.command('tab.reopenClosed');
-    assert.equal((await app.state()).tabs.length, count);
+    const back = await app.waitFor((ctx) => ctx.windows().length === 2 && ctx.state(1), { what: 'the window back' });
+    assert.equal((await app.state()).tabs.length, count, 'no tab is added to window 1');
+    assert.deepEqual(back.openOrder, closed.openOrder, 'its tabs, ids and order kept');
+    assert.equal(back.activeTabId, a);
+    assert.ok(back.openOrder.includes(b));
+    assert.equal(await app.waitForLoad(a, 1), server.url('/p/gone-a'));
+    await app.eval((ctx) => ctx.win(1).close());
+    await app.waitFor((ctx) => ctx.windows().length === 1);
   });
 
   test('each window pins or hides its own title bar, and the session keeps each', async () => {
