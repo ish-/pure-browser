@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
 import { newTabId, uniqueTabIds } from './tabIds';
-import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, newSpaceId, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
+import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, newSpaceId, otherSpacesTabs, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
 import { setupExtensions, listExtensions, removeExtension, openPopupWindow, extensionsLibrary } from './extensions';
@@ -1131,7 +1131,8 @@ ipcMain.handle('tasks:end', (_event, pid: unknown, created: unknown) =>
 /** The space that has the tab: tab ids are unique across spaces. */
 const spaceOfTab = (tabId: string) => allSpaces().find(m => m.hasTab(tabId));
 
-// A tab of any space: in its window, or a space no window shows comes into the task manager's window
+// A tab of any space (the task manager; ⌘P's search across spaces): in its window, or a space no
+// window shows comes into the asking window
 ipcMain.on('tasks:open', (event, tabId: unknown) => {
   const from = BrowserWindow.fromWebContents(event.sender);
   const space = spaceOfTab(String(tabId));
@@ -1145,6 +1146,9 @@ ipcMain.on('tasks:open', (event, tabId: unknown) => {
 
 // The row of spaces in the tab switcher (SpaceBar.tsx, src/main/spaces.ts)
 ipcMain.handle('spaces:list', (event) => spaceRows(BrowserWindow.fromWebContents(event.sender)));
+
+// ⌘P's search: the tabs of the other spaces, below the window's own (TabSwitcher.tsx)
+ipcMain.handle('spaces:tabs', (event) => otherSpacesTabs(BrowserWindow.fromWebContents(event.sender)));
 
 ipcMain.on('spaces:show', (event, id: unknown) => {
   const win = BrowserWindow.fromWebContents(event.sender);

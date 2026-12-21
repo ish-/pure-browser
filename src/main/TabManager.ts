@@ -2565,6 +2565,14 @@ export class TabManager {
     return { tabCount: this.tabs.size, title: t?.title, url: t?.url, favicon: t?.favicon };
   }
 
+  /** The tabs in open order, for ⌘P's search across spaces (spaces.ts). */
+  public tabList(): Array<{ id: string; title: string; url: string; favicon?: string; asleep: boolean }> {
+    return this.openOrder.flatMap(id => {
+      const t = this.tabs.get(id);
+      return t ? [{ id, title: t.title, url: t.url, favicon: t.favicon, asleep: !t.view }] : [];
+    });
+  }
+
   public hasTab(id: string): boolean {
     return this.tabs.has(id);
   }

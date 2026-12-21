@@ -14,7 +14,7 @@ import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
 import type { ArchivedTabInfo } from '../main/tabArchive';
-import type { SpaceRowInfo } from '../main/spaces';
+import type { SpaceRowInfo, SpaceTabInfo } from '../main/spaces';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
 import type { EngineSuggestion, SearchEnginesInfo } from '../shared/searchEngines';
 import type { OmniboxAnswer } from '../main/extensionOmnibox';
@@ -26,7 +26,7 @@ export type { ExtensionDetails, ExtensionUpdatesState };
 export type { AuthPromptInfo };
 export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
-export type { SpaceRowInfo };
+export type { SpaceRowInfo, SpaceTabInfo };
 export type { AgentConnectInfo };
 export type { EngineSuggestion, SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
     return () => { ipcRenderer.removeListener('update-spaces', listener); };
   },
   spacesList: (): Promise<SpaceRowInfo[]> => ipcRenderer.invoke('spaces:list'),
+  spacesTabs: (): Promise<SpaceTabInfo[]> => ipcRenderer.invoke('spaces:tabs'),
   spacesShow: (id: string) => ipcRenderer.send('spaces:show', id),
   spacesNew: () => ipcRenderer.send('spaces:new'),
   spacesEdit: (id: string, changes: { name?: string; icon?: string }) => ipcRenderer.send('spaces:edit', id, changes),
@@ -342,6 +343,8 @@ declare global {
       onSpacesUpdated?: (callback: (spaces: SpaceRowInfo[]) => void) => () => void;
       /** Every space, as this window's row shows it. */
       spacesList: () => Promise<SpaceRowInfo[]>;
+      /** The tabs of the other spaces, for ⌘P's search; `tasksOpen` opens one. */
+      spacesTabs: () => Promise<SpaceTabInfo[]>;
       /** Show a space in this window; one another window shows brings that window to the front. */
       spacesShow: (id: string) => void;
       /** A new unnamed space, shown in this window. */

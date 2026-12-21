@@ -169,6 +169,27 @@ export function spaceRows(win: BrowserWindow | null): SpaceRowInfo[] {
   });
 }
 
+/** A tab of another space, as ⌘P's search lists it below the window's own tabs (TabSwitcher.tsx). */
+export interface SpaceTabInfo {
+  id: string;
+  title: string;
+  url: string;
+  favicon?: string;
+  asleep: boolean;
+  spaceId: string;
+  spaceName?: string;
+  spaceIcon?: string;
+}
+
+/** The tabs of every space but the one `win` shows, space by space in the row's order. */
+export function otherSpacesTabs(win: BrowserWindow | null): SpaceTabInfo[] {
+  return spaces.flatMap((s) => {
+    if (win && s.window() === win) return [];
+    const { id: spaceId, name: spaceName, icon: spaceIcon } = s.space;
+    return s.tabList().map((t) => ({ ...t, spaceId, spaceName, spaceIcon }));
+  });
+}
+
 /** A name as the user typed it: trimmed, at most 60 characters; empty for none. */
 export function cleanSpaceName(name: unknown): string {
   return String(name ?? '').trim().slice(0, 60);

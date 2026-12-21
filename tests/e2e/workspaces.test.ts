@@ -688,3 +688,28 @@ describe('the row of spaces in the switcher', () => {
     await quit(app);
   });
 });
+
+describe('⌘P across spaces', () => {
+  test("searching lists the other spaces' tabs below this one's, marked with their space; choosing one shows its space here", async () => {
+    const app = await start();
+    const a = await app.openTab(server.url('/p/alpha'));
+    const first = await app.eval((ctx) => { const m = ctx.mgr(); m.space.name = 'Work'; m.space.icon = '💼'; return m.space.id as string; });
+    await newSpace(app);
+    const own = await app.openTab(server.url('/p/alphabet'));
+    await openSwitcherRow(app);
+    await app.type('overlay', 'alpha');
+    await app.poll(async () => (await switcherRows(app)).includes(a), { what: "the other space's tab listed" });
+    assert.deepEqual((await switcherRows(app)).slice(0, 2), [own, a], "this space's tab first");
+    const label = await app.inOverlay((a) => document.querySelector(`.TabSwitcher__item[data-tab-id="${a}"] .TabSwitcher__item-space`)?.textContent, a);
+    assert.equal(label, '💼 Work · ');
+    const actions = await app.inOverlay((a) => Array.from(document.querySelectorAll(`.TabSwitcher__item[data-tab-id="${a}"] .TabSwitcher__item-action`)).map((b) => b.getAttribute('title')), a);
+    assert.deepEqual(actions, ['Close tab in its space']);
+
+    await app.press('overlay', 'Down');
+    await app.press('overlay', 'Enter');
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'its space in the window' }, first);
+    assert.equal(await app.eval((ctx) => ctx.activeId()), a);
+    await app.waitFor((ctx) => ctx.uiMode() === 'hidden', { what: 'the switcher closed' });
+    await quit(app);
+  });
+});

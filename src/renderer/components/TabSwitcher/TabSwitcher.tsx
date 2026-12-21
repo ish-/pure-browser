@@ -1,6 +1,6 @@
 import { createSignal, createMemo, onMount, onCleanup, createEffect, on, Show, type JSX } from 'solid-js';
 import { Search, X, Volume2, VolumeX, Bot, Pin, Coffee } from 'lucide-solid';
-import type { TabInfo, ArchivedTabInfo } from '@/preload/preload-ui';
+import type { TabInfo, ArchivedTabInfo, SpaceTabInfo } from '@/preload/preload-ui';
 import { heldKeysOf, parseAccelerator, type CommandId } from '@/shared/commands';
 import { accelerator } from '@/renderer/keyBindings';
 import { QuickOpenList, quickOpenPrefix, QUICK_OPEN_PLACEHOLDERS } from '@/renderer/components/QuickOpen/QuickOpen';
@@ -15,11 +15,11 @@ import './TabSwitcher.css';
 export type Tab = TabInfo;
 
 /**
- * A row: an open tab, one from the archive (src/main/tabArchive.ts), whose id is `archived:<id>`,
- * or the last row while searching, which opens the query in a new tab (`searchUrl`), as the
- * omnibar's Search row does.
+ * A row: an open tab, a tab of another space while searching (`otherSpace`), one from the archive
+ * (src/main/tabArchive.ts), whose id is `archived:<id>`, or the last row while searching, which
+ * opens the query in a new tab (`searchUrl`), as the omnibar's Search row does.
  */
-type Row = Tab & { archivedAt?: number; searchUrl?: string };
+type Row = Tab & { archivedAt?: number; searchUrl?: string; otherSpace?: { id: string; name?: string; icon?: string } };
 
 const isMac = navigator.platform.startsWith('Mac');
 /** How long the modifier is held alone before the rows show their numbers: a chord (⌘W, a quick ⌘P) shows none. */
@@ -51,6 +51,8 @@ function tabNumberKeys(): { mods: string[]; numbers: Set<number> } {
 const ARCHIVED_PREFIX = 'archived:';
 /** Archived tabs listed below the open ones, at most. */
 const ARCHIVED_MAX = 20;
+/** Tabs of other spaces listed below the window's own, at most. */
+const OTHER_SPACES_MAX = 20;
 const SEARCH_ID = 'search:';
 
 function filterTabs(tabs: Tab[], query: string): Tab[] {
@@ -59,6 +61,10 @@ function filterTabs(tabs: Tab[], query: string): Tab[] {
 
 function archivedRow(a: ArchivedTabInfo): Row {
   return { id: ARCHIVED_PREFIX + a.id, title: a.title, url: a.url, favicon: a.favicon, audible: false, muted: false, asleep: true, archivedAt: a.archivedAt };
+}
+
+function otherSpaceRow(t: SpaceTabInfo): Row {
+  return { id: t.id, title: t.title, url: t.url, favicon: t.favicon, audible: false, muted: false, asleep: t.asleep, otherSpace: { id: t.spaceId, name: t.spaceName, icon: t.spaceIcon } };
 }
 
 /** "today", "yesterday", "3 days ago", "5 weeks ago". */
@@ -125,6 +131,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [currentIntent, setCurrentIntent] = createSignal(props.intent || 'search');
   const [archived, setArchived] = createSignal<Row[]>([]);
+  const [otherSpaces, setOtherSpaces] = createSignal<Row[]>([]);
   const [search, setSearch] = createSignal(DEFAULT_SEARCH);
   loadSearchEngines(setSearch);
   let inputRef: HTMLInputElement | undefined;
@@ -190,6 +197,8 @@ export function TabSwitcher(props: TabSwitcherProps) {
     if (mods.length > 0 && mods.every((k) => props.heldKeys?.includes(k))) holdMod(true);
     // Searching finds archived tabs below the open ones.
     window.browserAPI?.archivedTabs?.().then((list) => setArchived(list.map(archivedRow)), () => setArchived([]));
+    // And the tabs of the other spaces (src/main/spaces.ts) between the two.
+    window.browserAPI?.spacesTabs?.().then((list) => setOtherSpaces(list.map(otherSpaceRow)), () => setOtherSpaces([]));
     // Focus the search input when switching to search mode
     if (intent === 'search') inputRef?.focus();
   }));
@@ -201,12 +210,17 @@ export function TabSwitcher(props: TabSwitcherProps) {
     inputRef?.focus();
   };
 
-  /** The open tabs that match, then, while searching, the archived ones that do and the Search row. */
+  /** The open tabs that match, then, while searching, those of the other spaces, the archived ones and the Search row. */
   const rowsFor = (tabs: Tab[]): Row[] => {
     const query = searchQuery();
     const open: Row[] = filterTabs(tabs, query);
     if (currentIntent() !== 'search' || !query.trim()) return open;
-    return [...open, ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX), searchRow(query.trim())];
+    return [
+      ...open,
+      ...searchWords(otherSpaces(), query, PAGE_FIELDS).slice(0, OTHER_SPACES_MAX),
+      ...searchWords(archived(), query, PAGE_FIELDS).slice(0, ARCHIVED_MAX),
+      searchRow(query.trim()),
+    ];
   };
   /**
    * Opens the query in a new tab: a URL as typed, else a search with the engine of the settings, or
@@ -267,17 +281,23 @@ export function TabSwitcher(props: TabSwitcherProps) {
     setSelectedIndex(kept !== -1 ? kept : Math.max(0, Math.min(index, list.length - 1)));
   }));
 
-  /** Close an open tab (a pinned one stays, unloaded), or take an archived one out of the archive. */
+  /** Close an open tab (a pinned one stays, unloaded), one of another space, or take an archived one out of the archive. */
   const closeTab = (tabId: string) => {
     if (tabId === SEARCH_ID) return;
+    if (otherSpaces().some((row) => row.id === tabId)) {
+      window.browserAPI?.tasksCloseTab(tabId);
+      setOtherSpaces((list) => list.filter((row) => row.id !== tabId));
+      return;
+    }
     if (!tabId.startsWith(ARCHIVED_PREFIX)) return window.browserAPI?.closeTab(tabId);
     window.browserAPI?.removeArchivedTab(tabId.slice(ARCHIVED_PREFIX.length));
     setArchived((list) => list.filter((row) => row.id !== tabId));
   };
-  /** Switch to an open tab, open an archived one again where it was, or open the search. */
+  /** Switch to an open tab, to one of another space (shown here, or in its window), open an archived one again where it was, or open the search. */
   const activate = (row: Row | undefined) => {
     if (!row || !window.browserAPI) return;
     if (row.searchUrl) window.browserAPI.openUrl(row.searchUrl);
+    else if (row.otherSpace) window.browserAPI.tasksOpen(row.id);
     else if (row.id.startsWith(ARCHIVED_PREFIX)) window.browserAPI.restoreArchivedTab(row.id.slice(ARCHIVED_PREFIX.length));
     else window.browserAPI.switchTab(row.id);
   };
@@ -288,7 +308,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
   /** Pin / Unpin Tab and Keep Tab Awake while the box is open act on the selected row (TabManager.toggleTabFlag). */
   const toggleSelected = (flag: 'pin' | 'keep-awake') => {
     const row = prefix() ? undefined : filteredTabs()[selectedIndex()];
-    if (!row || row.archivedAt || row.searchUrl) return;
+    if (!row || row.archivedAt || row.searchUrl || row.otherSpace) return;
     if (flag === 'pin') togglePin(row);
     else toggleKeepAwake(row);
   };
@@ -481,6 +501,9 @@ export function TabSwitcher(props: TabSwitcherProps) {
       <div class="TabSwitcher__item-content">
         <span class="TabSwitcher__item-title">{tab.title || pageAddress(tab.url)}</span>
         <span class="TabSwitcher__item-url">
+          <Show when={tab.otherSpace}>
+            {(space) => <span class="TabSwitcher__item-space">{space().icon ? `${space().icon} ` : ''}{space().name ?? 'Unnamed space'} · </span>}
+          </Show>
           <Show when={tab.archivedAt}>
             <span class="TabSwitcher__item-archived">Archived {ago(tab.archivedAt!)} · </span>
           </Show>
@@ -488,7 +511,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         </span>
       </div>
       <div class="TabSwitcher__item-actions">
-        <Show when={!tab.archivedAt && !tab.searchUrl}>
+        <Show when={!tab.archivedAt && !tab.searchUrl && !tab.otherSpace}>
           <RowAction
             class={tab.keepAwake ? '--shown --on' : ''}
             title={tab.keepAwake ? 'Kept awake: let it sleep again' : 'Keep awake: runs as if in front, never sleeps'}
@@ -514,7 +537,7 @@ export function TabSwitcher(props: TabSwitcherProps) {
         </Show>
         <Show when={!tab.searchUrl}>
           <RowAction
-            title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : 'Close tab'}
+            title={tab.archivedAt ? 'Remove from the archive' : tab.pinned ? 'Close: stays pinned, back at its pinned page' : tab.otherSpace ? 'Close tab in its space' : 'Close tab'}
             run={() => closeTab(tab.id)}
           >
             <X size={14} />
