@@ -60,8 +60,13 @@ export interface Ctx {
   overlay(i?: number): Electron.WebContents;
   /** Runs `fn(...args)` in a page's main world, with a user gesture. */
   inPage<T>(wc: Electron.WebContents, fn: (...args: any[]) => T, ...args: unknown[]): Promise<Awaited<T>>;
-  /** `window.browserAPI.runCommand(id)` from window `i`'s overlay: the command's handler, as its hotkey runs it. */
+  /**
+   * `window.browserAPI.runCommand(id)` from window `i`'s overlay, as the command palette runs it:
+   * main closes the overlay first, then runs the command's handler.
+   */
   command(id: string, i?: number): Promise<void>;
+  /** The command's handler as its hotkey runs it (the menu accelerator: `byKey`), the overlay left as it is. */
+  hotkey(id: string, i?: number): void;
   /** The overlay's mode ('hidden', 'omnibar', 'tab-switcher', …). */
   uiMode(i?: number): string;
 }
@@ -106,6 +111,9 @@ const PRELUDE = `(() => {
     },
     command(id, i = 0) {
       return ctx.overlay(i).executeJavaScript('window.browserAPI.runCommand(' + JSON.stringify(id) + ')', true);
+    },
+    hotkey(id, i = 0) {
+      hook.runCommand(id, ctx.win(i), true);
     },
     uiMode(i = 0) { return ctx.mgr(i).currentMode; },
   };
@@ -328,9 +336,18 @@ export class App {
     return this.eval((ctx, src, args) => ctx.overlay().executeJavaScript('(' + src + ')(...' + JSON.stringify(args) + ')', true), String(fn), args) as Promise<Awaited<T>>;
   }
 
-  /** Runs a command of src/shared/commands.ts in window `i`, as its hotkey would. */
+  /**
+   * Runs a command of src/shared/commands.ts in window `i` from its overlay, as the command palette
+   * does: the overlay closes first. A command that acts on the open overlay (a second Ctrl+Tab)
+   * needs `hotkey`.
+   */
   command(id: string, i = 0): Promise<void> {
     return this.eval((ctx, id, i) => ctx.command(id, i), id, i);
+  }
+
+  /** Runs a command in window `i` as its hotkey does, the overlay left as it is. */
+  hotkey(id: string, i = 0): Promise<void> {
+    return this.eval((ctx, id, i) => ctx.hotkey(id, i), id, i);
   }
 
   /**
