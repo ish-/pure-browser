@@ -11,13 +11,15 @@ import {
 import { accelerator } from '@/renderer/keyBindings';
 import { formatAccelerator, isMac, keysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { searchWords, type WordField } from '@/renderer/search/wordSearch';
+import { useSettingsSearch } from '@/renderer/components/Settings/settingsSearch';
 import './KeyBindings.css';
 
 /**
  * browser://settings → Keyboard Shortcuts: every command of src/shared/commands.ts with its keys,
  * which a click records anew (src/main/keyBindings.ts holds the keys back from the page and the menu
  * meanwhile). Keys another command had are taken from it; the menu's role keys and the overlays' own
- * keys are refused. Palette-only commands can get keys too.
+ * keys are refused. Palette-only commands can get keys too. While the page's search (settingsSearch.tsx)
+ * has text, it filters the commands instead of the box of their own, which then hides.
  */
 
 const COMMAND_IDS = (Object.keys(COMMANDS) as CommandId[]).filter((id) => !commandSpec(id).macOnly || isMac);
@@ -62,6 +64,9 @@ function Keycaps(props: { accelerator: string }) {
 export function KeyBindings() {
   const api = window.browserAPI;
   const [query, setQuery] = createSignal('');
+  const search = useSettingsSearch();
+  /** The page's search, unless it matches the section's title: then every command shows. */
+  const pageQuery = () => (search && !search.whole() ? search.query().trim() : '');
   const [recording, setRecording] = createSignal<CommandId | null>(null);
   const [note, setNote] = createSignal<Note | null>(null);
 
@@ -70,13 +75,14 @@ export function KeyBindings() {
       const acc = accelerator(id);
       return { id, title: commandSpec(id).title, category: commandSpec(id).category, keys: acc ? keysText(acc) : '' };
     });
-    const q = query().trim();
+    const q = pageQuery() || query().trim();
     const found = q ? searchWords(items, q, FIELDS) : items;
     return CATEGORIES.map((category) => ({ category, items: found.filter((i) => i.category === category) })).filter(
       (g) => g.items.length > 0,
     );
   });
   const anyChanged = createMemo(() => COMMAND_IDS.some(isChanged));
+  search?.add(() => groups().length > 0);
 
   function report(id: CommandId, keys: string | null, result: KeyBindingResult) {
     const text = keys ? keysText(keys) : '';
@@ -130,30 +136,32 @@ export function KeyBindings() {
 
   return (
     <div class="KeyBindings">
-      <p class="KeyBindings__hint">
-        Click a shortcut, then press the new keys; Esc cancels. Keys another command has are moved here. The Edit
-        menu's keys ({isMac ? '⌘C, ⌘V, ⌘Z…' : 'Ctrl+C, Ctrl+V, Ctrl+Z…'}), zoom and the keys of the find bar and lists stay
-        as they are.
-      </p>
+      <Show when={!pageQuery()}>
+        <p class="KeyBindings__hint">
+          Click a shortcut, then press the new keys; Esc cancels. Keys another command has are moved here. The Edit
+          menu's keys ({isMac ? '⌘C, ⌘V, ⌘Z…' : 'Ctrl+C, Ctrl+V, Ctrl+Z…'}), zoom and the keys of the find bar and lists stay
+          as they are.
+        </p>
 
-      <div class="KeyBindings__toolbar">
-        <label class="KeyBindings__search">
-          <Search size={14} class="KeyBindings__search-icon" />
-          <input
-            class="KeyBindings__search-input"
-            type="text"
-            placeholder="Search commands or keys"
-            spellcheck={false}
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-          />
-        </label>
-        <Show when={anyChanged()}>
-          <button class="Settings__btn Settings__btn--ghost" onClick={() => reset()}>
-            Reset all
-          </button>
-        </Show>
-      </div>
+        <div class="KeyBindings__toolbar">
+          <label class="KeyBindings__search">
+            <Search size={14} class="KeyBindings__search-icon" />
+            <input
+              class="KeyBindings__search-input"
+              type="text"
+              placeholder="Search commands or keys"
+              spellcheck={false}
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+            />
+          </label>
+          <Show when={anyChanged()}>
+            <button class="Settings__btn Settings__btn--ghost" onClick={() => reset()}>
+              Reset all
+            </button>
+          </Show>
+        </div>
+      </Show>
 
       <For each={groups()} fallback={<div class="KeyBindings__empty">No commands match</div>}>
         {(group) => (

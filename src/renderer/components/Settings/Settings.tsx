@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, For, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, on, onCleanup, onMount, For, Show, type Component, type JSX } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import {
   Settings as SettingsIcon,
@@ -31,6 +31,9 @@ import { commandKeysText, formatAccelerator } from '@/renderer/components/Hotkey
 import { KeyBindings } from '@/renderer/components/KeyBindings/KeyBindings';
 import { SearchEngines } from '@/renderer/components/SearchEngines/SearchEngines';
 import { SEARCH_DEFAULTS, type KeywordTrigger, type SearchEngine } from '@/shared/searchEngines';
+import {
+  Marked, Row, SearchGroup, SearchScopeProvider, SearchUnit, createSearchScope, matchTexts, useSearchUnit, type SearchScope,
+} from './settingsSearch';
 import './Settings.css';
 
 /* ────────────────────────────────────────────────────── */
@@ -210,6 +213,15 @@ const AUDIO_OPTIONS = [
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
 
+const PERMISSIONS_INTRO =
+  'Sites ask before they use your camera, microphone, location, notifications and a few other features. ' +
+  'Your answers are listed here. Forget one and the site asks again.';
+
+const ALWAYS_KEPT =
+  'Always kept: tabs using the camera or microphone, with DevTools open, shared with an agent, and a ' +
+  'popup under an hour old with the tab that opened it. Put Other Tabs to Sleep in the command ' +
+  'palette sleeps the rest at once.';
+
 /** The title bar's icons (src/main/titleBarPage.ts) as lucide components, for its list of buttons. */
 const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class?: string }>> = {
   'tabs': GalleryVerticalEnd,
@@ -234,6 +246,11 @@ const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class
 
 export function Settings() {
   const [section, setSection] = createSignal<Section>('general');
+  /** The search in the header (settingsSearch.tsx): while something is typed, every section's matches. */
+  const [query, setQuery] = createSignal('');
+  const searching = () => query().trim() !== '';
+  const scopes = Object.fromEntries(NAV_ITEMS.map(item => [item.id, createSearchScope(query, item.label)])) as Record<Section, SearchScope>;
+  let searchInput: HTMLInputElement | undefined;
   const [settings, setSettings] = createSignal<BrowserSettings>({ ...DEFAULT_SETTINGS });
   const [permissions, setPermissions] = createSignal<SitePermissionEntry[]>([]);
   const [archivedCount, setArchivedCount] = createSignal(0);
@@ -363,29 +380,35 @@ export function Settings() {
     />
   );
 
-  const Row: Component<{
-    label: string;
-    desc?: string;
-    /** Tooltip over the whole row */
-    title?: string;
-    children?: any;
-  }> = (props) => (
-    <div class="Settings__row" title={props.title}>
-      <div class="Settings__row-info">
-        <span class="Settings__row-label">{props.label}</span>
-        <Show when={props.desc}>
-          <span class="Settings__row-desc">{props.desc}</span>
-        </Show>
-      </div>
-      {props.children}
-    </div>
+  /** A section's heading, its match to the search marked. */
+  const SectionTitle = (props: { text: string }) => (
+    <h3 class="Settings__section-title"><Marked text={props.text} ranges={matchTexts(query(), [props.text])?.[0]} /></h3>
+  );
+
+  /** A button found by its text, and `keywords` if given. */
+  const Found = (props: { text: string; keywords?: string; children: JSX.Element }) => (
+    <SearchUnit texts={[props.text, props.keywords]}>{props.children}</SearchUnit>
+  );
+
+  /** A heading of rows: shown while one of them is. */
+  const Subsection = (props: { title: string; children: JSX.Element }) => (
+    <SearchGroup title={props.title}>
+      {group => (
+        <>
+          <Show when={group.shown()}>
+            <h4 class="Settings__subsection-title"><Marked text={props.title} ranges={group.titleRanges()} /></h4>
+          </Show>
+          {props.children}
+        </>
+      )}
+    </SearchGroup>
   );
 
   /* ────────── Sections ────────── */
 
   const GeneralSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">General</h3>
+      <SectionTitle text="General" />
 
       <Show when={defaultBrowser()}>
         {(status) => (
@@ -435,20 +458,22 @@ export function Settings() {
         </Row>
       </Show>
 
-      <div class="mt-6">
-        <button class="Settings__btn Settings__btn--ghost" onClick={handleResetSettings}>
-          <span class="inline-flex items-center gap-1.5">
-            <RotateCcw size={14} />
-            Reset all settings
-          </span>
-        </button>
-      </div>
+      <Found text="Reset all settings" keywords="defaults">
+        <div class="mt-6">
+          <button class="Settings__btn Settings__btn--ghost" onClick={handleResetSettings}>
+            <span class="inline-flex items-center gap-1.5">
+              <RotateCcw size={14} />
+              Reset all settings
+            </span>
+          </button>
+        </div>
+      </Found>
     </div>
   );
 
   const SearchSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Search Engines</h3>
+      <SectionTitle text="Search Engines" />
       <SearchEngines settings={settings()} update={(key, value) => update(key, value as BrowserSettings[typeof key])} />
     </div>
   );
@@ -461,9 +486,9 @@ export function Settings() {
 
   const AppearanceSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Appearance</h3>
+      <SectionTitle text="Appearance" />
 
-      <Row label="Theme" desc="Control color scheme of the browser UI">
+      <Row label="Theme" desc="Control color scheme of the browser UI" keywords="dark light mode">
         <select
           class="Settings__select"
           value={settings().theme}
@@ -618,43 +643,51 @@ export function Settings() {
         </Row>
       </Show>
 
-      <div class="Settings__row --block">
-        <div class="Settings__row-info">
-          <span class="Settings__row-label">Title bar buttons</span>
-          <span class="Settings__row-desc">Left to right. Hover a button in the title bar to see what it does and its shortcut</span>
-        </div>
-        <div class="Settings__tb-list">
-          <For each={TITLE_BAR_BUTTONS}>
-            {(b) => {
-              const accelerator = () => (b.command ? commandKeys(b.command) : undefined);
-              return (
-                <label class="Settings__tb-item">
-                  <input
-                    type="checkbox"
-                    class="Settings__tb-check"
-                    checked={!settings().titleBarHiddenButtons.includes(b.id)}
-                    onChange={e => setTitleBarButtonShown(b.id, e.currentTarget.checked)}
-                  />
-                  <Dynamic
-                    component={TITLE_BAR_ICONS[b.id]}
-                    size={14}
-                    class={`Settings__tb-icon${b.id === 'pin-tab' ? ' --tilted' : ''}`}
-                  />
-                  <span class="Settings__tb-label">{b.label}</span>
-                  <span class="Settings__tb-desc">{b.what}</span>
-                  <Show when={accelerator()}>
-                    {(acc) => (
-                      <span class="Settings__tb-keys">
-                        <For each={formatAccelerator(acc())}>{(key) => <kbd class="Settings__tb-key">{key}</kbd>}</For>
-                      </span>
-                    )}
-                  </Show>
-                </label>
-              );
-            }}
-          </For>
-        </div>
-      </div>
+      {/* Found by its title or by its buttons, which show alone when only they match */}
+      <SearchGroup title="Title bar buttons">
+        {group => (
+          <div class="Settings__row --block" classList={{ '--no-hits': !group.shown() }}>
+            <div class="Settings__row-info">
+              <span class="Settings__row-label"><Marked text="Title bar buttons" ranges={group.titleRanges()} /></span>
+              <span class="Settings__row-desc">Left to right. Hover a button in the title bar to see what it does and its shortcut</span>
+            </div>
+            <div class="Settings__tb-list">
+              <For each={TITLE_BAR_BUTTONS}>
+                {(b) => {
+                  const accelerator = () => (b.command ? commandKeys(b.command) : undefined);
+                  const unit = useSearchUnit(() => [b.label, b.what]);
+                  return (
+                    <Show when={unit.shown()}>
+                      <label class="Settings__tb-item">
+                        <input
+                          type="checkbox"
+                          class="Settings__tb-check"
+                          checked={!settings().titleBarHiddenButtons.includes(b.id)}
+                          onChange={e => setTitleBarButtonShown(b.id, e.currentTarget.checked)}
+                        />
+                        <Dynamic
+                          component={TITLE_BAR_ICONS[b.id]}
+                          size={14}
+                          class={`Settings__tb-icon${b.id === 'pin-tab' ? ' --tilted' : ''}`}
+                        />
+                        <span class="Settings__tb-label"><Marked text={b.label} ranges={unit.ranges()[0]} /></span>
+                        <span class="Settings__tb-desc"><Marked text={b.what} ranges={unit.ranges()[1]} /></span>
+                        <Show when={accelerator()}>
+                          {(acc) => (
+                            <span class="Settings__tb-keys">
+                              <For each={formatAccelerator(acc())}>{(key) => <kbd class="Settings__tb-key">{key}</kbd>}</For>
+                            </span>
+                          )}
+                        </Show>
+                      </label>
+                    </Show>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+        )}
+      </SearchGroup>
 
       <Row label="While a page loads" desc="The page you are leaving for another site, or the tab a new tab opened from, until the next page appears">
         <select
@@ -797,7 +830,7 @@ export function Settings() {
 
   const PrivacySection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Privacy & Security</h3>
+      <SectionTitle text="Privacy & Security" />
 
       <Row label="Send &quot;Do Not Track&quot; request" desc="Ask websites not to track you. While on, extensions cannot block requests">
         <Toggle value={settings().doNotTrack} onChange={v => update('doNotTrack', v)} />
@@ -835,27 +868,33 @@ export function Settings() {
         </div>
       </Row>
 
-      <div class="Settings__section mt-6">
-        <h3 class="Settings__section-title">Content</h3>
+      <SearchGroup title="Content">
+        {group => (
+          <div class="Settings__section mt-6" classList={{ '--no-hits': !group.shown() }}>
+            <h3 class="Settings__section-title"><Marked text="Content" ranges={group.titleRanges()} /></h3>
 
-        <Row label="Enable JavaScript" desc="Allow websites to run JavaScript">
-          <Toggle value={settings().enableJavascript} onChange={v => update('enableJavascript', v)} />
-        </Row>
+            <Row label="Enable JavaScript" desc="Allow websites to run JavaScript">
+              <Toggle value={settings().enableJavascript} onChange={v => update('enableJavascript', v)} />
+            </Row>
 
-        <Row label="Load images" desc="Display images on web pages. While off, extensions cannot block requests">
-          <Toggle value={settings().enableImages} onChange={v => update('enableImages', v)} />
-        </Row>
+            <Row label="Load images" desc="Display images on web pages. While off, extensions cannot block requests">
+              <Toggle value={settings().enableImages} onChange={v => update('enableImages', v)} />
+            </Row>
 
-        <Row label="Hardware acceleration (WebGL)" desc="Use GPU for rendering when available">
-          <Toggle value={settings().enableWebGL} onChange={v => update('enableWebGL', v)} />
-        </Row>
-      </div>
+            <Row label="Hardware acceleration (WebGL)" desc="Use GPU for rendering when available">
+              <Toggle value={settings().enableWebGL} onChange={v => update('enableWebGL', v)} />
+            </Row>
+          </div>
+        )}
+      </SearchGroup>
 
-      <div class="mt-4">
-        <button class="Settings__btn Settings__btn--danger" onClick={handleClearData}>
-          Clear browsing data…
-        </button>
-      </div>
+      <Found text="Clear browsing data" keywords="history cookies cache local storage downloads archived tabs">
+        <div class="mt-4">
+          <button class="Settings__btn Settings__btn--danger" onClick={handleClearData}>
+            Clear browsing data…
+          </button>
+        </div>
+      </Found>
     </div>
   );
 
@@ -864,76 +903,87 @@ export function Settings() {
 
   const PermissionsSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Site Permissions</h3>
+      <SectionTitle text="Site Permissions" />
 
-      <p class="Settings__perm-intro">
-        Sites ask before they use your camera, microphone, location, notifications and a few other features.
-        Your answers are listed here. Forget one and the site asks again.
-      </p>
+      <SearchUnit texts={[PERMISSIONS_INTRO]}>
+        <p class="Settings__perm-intro">{PERMISSIONS_INTRO}</p>
+      </SearchUnit>
 
       <Show
         when={permissions().length > 0}
         fallback={<p class="Settings__perm-empty">No site has asked yet.</p>}
       >
-        <table class="Settings__perm-table">
-          <thead>
-            <tr>
-              <th class="Settings__perm-head">Site</th>
-              <th class="Settings__perm-head">Permission</th>
-              <th class="Settings__perm-head">Access</th>
-              <th class="Settings__perm-head" />
-            </tr>
-          </thead>
-          <tbody>
-            <For each={permissions()}>
-              {(p, i) => (
-                <tr class="Settings__perm-row">
-                  <td class="Settings__perm-site" title={`${p.origin}: all its permissions, cookies and cache`}>
-                    <Show when={i() === 0 || permissions()[i() - 1].origin !== p.origin}>
-                      <span
-                        class="Settings__perm-site-link"
-                        onClick={() => window.browserAPI?.openUrl?.(siteSettingsUrl(p.origin))}
-                      >
-                        {siteLabel(p.origin)}
-                      </span>
-                    </Show>
-                  </td>
-                  <td class="Settings__perm-cell">
-                    {p.title}
-                    <Show when={!p.remembered}>
-                      <span class="Settings__perm-tag" title="Decided with “Remember” unchecked">until quit</span>
-                    </Show>
-                  </td>
-                  <td class="Settings__perm-cell">
-                    <select
-                      class="Settings__select"
-                      value={p.decision}
-                      onChange={e => window.browserAPI?.permissionsSet?.(p.origin, p.key, e.currentTarget.value as 'allow' | 'block')}
-                    >
-                      <option value="allow">Allow</option>
-                      <option value="block">Block</option>
-                    </select>
-                  </td>
-                  <td class="Settings__perm-cell">
-                    <div
-                      class="Settings__perm-remove"
-                      title="Forget: the site asks again"
-                      onClick={() => window.browserAPI?.permissionsSet?.(p.origin, p.key, null)}
-                    >
-                      <X size={14} />
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
+        {/* Its rows are found by site and permission: each names its site while some are hidden */}
+        <SearchGroup>
+          {group => (
+            <>
+              <table class="Settings__perm-table" classList={{ '--no-hits': !group.shown() }}>
+                <thead>
+                  <tr>
+                    <th class="Settings__perm-head">Site</th>
+                    <th class="Settings__perm-head">Permission</th>
+                    <th class="Settings__perm-head">Access</th>
+                    <th class="Settings__perm-head" />
+                  </tr>
+                </thead>
+                <tbody>
+                  <For each={permissions()}>
+                    {(p, i) => (
+                      <SearchUnit texts={[siteLabel(p.origin), p.title, p.decision === 'allow' ? 'Allow' : 'Block']}>
+                        <tr class="Settings__perm-row">
+                          <td class="Settings__perm-site" title={`${p.origin}: all its permissions, cookies and cache`}>
+                            <Show when={searching() || i() === 0 || permissions()[i() - 1].origin !== p.origin}>
+                              <span
+                                class="Settings__perm-site-link"
+                                onClick={() => window.browserAPI?.openUrl?.(siteSettingsUrl(p.origin))}
+                              >
+                                {siteLabel(p.origin)}
+                              </span>
+                            </Show>
+                          </td>
+                          <td class="Settings__perm-cell">
+                            {p.title}
+                            <Show when={!p.remembered}>
+                              <span class="Settings__perm-tag" title="Decided with “Remember” unchecked">until quit</span>
+                            </Show>
+                          </td>
+                          <td class="Settings__perm-cell">
+                            <select
+                              class="Settings__select"
+                              value={p.decision}
+                              onChange={e => window.browserAPI?.permissionsSet?.(p.origin, p.key, e.currentTarget.value as 'allow' | 'block')}
+                            >
+                              <option value="allow">Allow</option>
+                              <option value="block">Block</option>
+                            </select>
+                          </td>
+                          <td class="Settings__perm-cell">
+                            <div
+                              class="Settings__perm-remove"
+                              title="Forget: the site asks again"
+                              onClick={() => window.browserAPI?.permissionsSet?.(p.origin, p.key, null)}
+                            >
+                              <X size={14} />
+                            </div>
+                          </td>
+                        </tr>
+                      </SearchUnit>
+                    )}
+                  </For>
+                </tbody>
+              </table>
 
-        <div class="mt-4">
-          <button class="Settings__btn Settings__btn--ghost" onClick={handleClearPermissions}>
-            Forget all…
-          </button>
-        </div>
+              {/* It forgets them all: not while only some are listed */}
+              <Show when={!searching() || group.whole()}>
+                <div class="mt-4">
+                  <button class="Settings__btn Settings__btn--ghost" onClick={handleClearPermissions}>
+                    Forget all…
+                  </button>
+                </div>
+              </Show>
+            </>
+          )}
+        </SearchGroup>
       </Show>
     </div>
   );
@@ -961,110 +1011,114 @@ export function Settings() {
 
   const PerformanceSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Performance</h3>
+      <SectionTitle text="Performance" />
 
-      <h4 class="Settings__subsection-title">Sleep</h4>
-      <Row
-        label="Put inactive tabs to sleep"
-        desc="A sleeping tab gives its memory back and loads again when you switch to it, scrolled where you left it"
-      >
-        <NumberSelect key="tabSleepAfterMinutes" options={SLEEP_OPTIONS} custom={afterMinutes} />
-      </Row>
-      <Row
-        label="Sooner when memory runs low"
-        desc="When memory runs out, the tab unused longest sleeps at once"
-      >
-        <Toggle value={settings().tabSleepOnMemoryPressure} onChange={v => update('tabSleepOnMemoryPressure', v)} />
-      </Row>
-      <Show when={settings().tabSleepOnMemoryPressure}>
-        <Row label="While memory is short" desc="When macOS reports memory pressure (yellow in Activity Monitor)">
-          <NumberSelect key="tabSleepWarnAfterMinutes" options={WARN_OPTIONS} custom={afterMinutes} />
-        </Row>
-      </Show>
-
-      <h4 class="Settings__subsection-title">Freeze</h4>
-      <Row
-        label="Freeze inactive tabs"
-        desc="A frozen tab stops running and wakes at once, but keeps its memory. Its background work stops too: uploads, players, workers"
-      >
-        <select
-          class="Settings__select"
-          value={settings().tabFreeze}
-          onChange={e => update('tabFreeze', e.currentTarget.value as BrowserSettings['tabFreeze'])}
+      <Subsection title="Sleep">
+        <Row
+          label="Put inactive tabs to sleep"
+          desc="A sleeping tab gives its memory back and loads again when you switch to it, scrolled where you left it"
         >
-          <option value="off">Never</option>
-          <option value="battery">On battery power</option>
-          <option value="always">Always</option>
-        </select>
-      </Row>
-      <Show when={settings().tabFreeze !== 'off'}>
-        <Row label="Freeze after">
-          <NumberSelect key="tabFreezeAfterMinutes" options={FREEZE_OPTIONS} custom={afterMinutes} />
+          <NumberSelect key="tabSleepAfterMinutes" options={SLEEP_OPTIONS} custom={afterMinutes} />
         </Row>
-      </Show>
-
-      <h4 class="Settings__subsection-title">Archive</h4>
-      <Row
-        label="Archive tabs not opened for"
-        desc={`An archived tab is closed with its history; ${commandKeysText('tab.switch') ?? 'the tab search'} finds it below the open tabs and opens it where you left it`}
-      >
-        <NumberSelect key="tabArchiveAfterHours" options={ARCHIVE_OPTIONS} custom={h => `${h} hours`} />
-      </Row>
-      <Row label="Archived tabs" desc={archivedCount() === 1 ? '1 tab' : `${archivedCount()} tabs`}>
-        <button
-          class="Settings__btn Settings__btn--danger"
-          disabled={archivedCount() === 0}
-          onClick={() => {
-            window.browserAPI?.clearArchivedTabs?.();
-            setArchivedCount(0);
-          }}
+        <Row
+          label="Sooner when memory runs low"
+          desc="When memory runs out, the tab unused longest sleeps at once"
         >
-          Clear
-        </button>
-      </Row>
+          <Toggle value={settings().tabSleepOnMemoryPressure} onChange={v => update('tabSleepOnMemoryPressure', v)} />
+        </Row>
+        <Show when={settings().tabSleepOnMemoryPressure}>
+          <Row label="While memory is short" desc="When macOS reports memory pressure (yellow in Activity Monitor)">
+            <NumberSelect key="tabSleepWarnAfterMinutes" options={WARN_OPTIONS} custom={afterMinutes} />
+          </Row>
+        </Show>
+      </Subsection>
 
-      <h4 class="Settings__subsection-title">Keep tabs as they are</h4>
-      <Row label="After a tab played sound" desc="Not while it plays, muted too">
-        <NumberSelect key="tabKeepAwakeAudioMinutes" options={AUDIO_OPTIONS} custom={m => `For ${m} minutes`} />
-      </Row>
-      <Row label="Tabs that update in the background" desc="A title or icon that changes while hidden, like an unread count. Low memory still sleeps them">
-        <Toggle value={settings().tabKeepAwakeBackgroundActivity} onChange={v => update('tabKeepAwakeBackgroundActivity', v)} />
-      </Row>
-      <Row label="Tabs with text you have not sent" desc="Typed into a field or editor of the page, not to sleep or archive">
-        <Toggle value={settings().tabKeepAwakeUnsavedInput} onChange={v => update('tabKeepAwakeUnsavedInput', v)} />
-      </Row>
-      <Row label="These sites" desc="One per line, subdomains included">
-        <textarea
-          class="Settings__input Settings__textarea"
-          rows={3}
-          spellcheck={false}
-          placeholder="mail.example.com"
-          value={settings().tabExemptSites.join('\n')}
-          onChange={e => update('tabExemptSites', e.currentTarget.value.split('\n').map(s => s.trim()).filter(Boolean))}
-        />
-      </Row>
-      <div class="mt-2 px-1">
-        <p class="text-xs text-gray-400">
-          Always kept: tabs using the camera or microphone, with DevTools open, shared with an agent, and a
-          popup under an hour old with the tab that opened it. Put Other Tabs to Sleep in the command
-          palette sleeps the rest at once.
-        </p>
-      </div>
+      <Subsection title="Freeze">
+        <Row
+          label="Freeze inactive tabs"
+          desc="A frozen tab stops running and wakes at once, but keeps its memory. Its background work stops too: uploads, players, workers"
+        >
+          <select
+            class="Settings__select"
+            value={settings().tabFreeze}
+            onChange={e => update('tabFreeze', e.currentTarget.value as BrowserSettings['tabFreeze'])}
+          >
+            <option value="off">Never</option>
+            <option value="battery">On battery power</option>
+            <option value="always">Always</option>
+          </select>
+        </Row>
+        <Show when={settings().tabFreeze !== 'off'}>
+          <Row label="Freeze after">
+            <NumberSelect key="tabFreezeAfterMinutes" options={FREEZE_OPTIONS} custom={afterMinutes} />
+          </Row>
+        </Show>
+      </Subsection>
 
-      <div class="mt-6">
-        <button class="Settings__btn Settings__btn--ghost" onClick={resetPerformance}>
-          <span class="inline-flex items-center gap-1.5">
-            <RotateCcw size={14} />
-            Reset to defaults
-          </span>
-        </button>
-      </div>
+      <Subsection title="Archive">
+        <Row
+          label="Archive tabs not opened for"
+          desc={`An archived tab is closed with its history; ${commandKeysText('tab.switch') ?? 'the tab search'} finds it below the open tabs and opens it where you left it`}
+        >
+          <NumberSelect key="tabArchiveAfterHours" options={ARCHIVE_OPTIONS} custom={h => `${h} hours`} />
+        </Row>
+        <Row label="Archived tabs" desc={archivedCount() === 1 ? '1 tab' : `${archivedCount()} tabs`}>
+          <button
+            class="Settings__btn Settings__btn--danger"
+            disabled={archivedCount() === 0}
+            onClick={() => {
+              window.browserAPI?.clearArchivedTabs?.();
+              setArchivedCount(0);
+            }}
+          >
+            Clear
+          </button>
+        </Row>
+      </Subsection>
+
+      <Subsection title="Keep tabs as they are">
+        <Row label="After a tab played sound" desc="Not while it plays, muted too">
+          <NumberSelect key="tabKeepAwakeAudioMinutes" options={AUDIO_OPTIONS} custom={m => `For ${m} minutes`} />
+        </Row>
+        <Row label="Tabs that update in the background" desc="A title or icon that changes while hidden, like an unread count. Low memory still sleeps them">
+          <Toggle value={settings().tabKeepAwakeBackgroundActivity} onChange={v => update('tabKeepAwakeBackgroundActivity', v)} />
+        </Row>
+        <Row label="Tabs with text you have not sent" desc="Typed into a field or editor of the page, not to sleep or archive">
+          <Toggle value={settings().tabKeepAwakeUnsavedInput} onChange={v => update('tabKeepAwakeUnsavedInput', v)} />
+        </Row>
+        <Row label="These sites" desc="One per line, subdomains included">
+          <textarea
+            class="Settings__input Settings__textarea"
+            rows={3}
+            spellcheck={false}
+            placeholder="mail.example.com"
+            value={settings().tabExemptSites.join('\n')}
+            onChange={e => update('tabExemptSites', e.currentTarget.value.split('\n').map(s => s.trim()).filter(Boolean))}
+          />
+        </Row>
+        <SearchUnit texts={[ALWAYS_KEPT]}>
+          <div class="mt-2 px-1">
+            <p class="text-xs text-gray-400">{ALWAYS_KEPT}</p>
+          </div>
+        </SearchUnit>
+      </Subsection>
+
+      <Found text="Reset to defaults">
+        <div class="mt-6">
+          <button class="Settings__btn Settings__btn--ghost" onClick={resetPerformance}>
+            <span class="inline-flex items-center gap-1.5">
+              <RotateCcw size={14} />
+              Reset to defaults
+            </span>
+          </button>
+        </div>
+      </Found>
     </div>
   );
 
   const DownloadsSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Downloads</h3>
+      <SectionTitle text="Downloads" />
 
       <Row label="Download location" desc={settings().downloadPath || 'Default system downloads folder'}>
         <button class="Settings__btn Settings__btn--primary" onClick={handleChooseDownloadPath}>
@@ -1080,7 +1134,7 @@ export function Settings() {
 
   const ShortcutsSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">Keyboard Shortcuts</h3>
+      <SectionTitle text="Keyboard Shortcuts" />
 
       <KeyBindings />
     </div>
@@ -1088,30 +1142,32 @@ export function Settings() {
 
   const AboutSection = () => (
     <div class="Settings__section">
-      <h3 class="Settings__section-title">About Sygn</h3>
+      <SectionTitle text="About Sygn" />
 
-      <div class="Settings__about mt-2">
-        <div class="Settings__about-row">
-          <span class="Settings__about-label">Version</span>
-          <span>1.0.0</span>
+      <SearchUnit texts={['About Sygn', 'Version 1.0.0', 'Engine Chromium Electron', 'UI SolidJS Tailwind CSS', 'View source on GitHub']}>
+        <div class="Settings__about mt-2">
+          <div class="Settings__about-row">
+            <span class="Settings__about-label">Version</span>
+            <span>1.0.0</span>
+          </div>
+          <div class="Settings__about-row">
+            <span class="Settings__about-label">Engine</span>
+            <span>Chromium (Electron)</span>
+          </div>
+          <div class="Settings__about-row">
+            <span class="Settings__about-label">UI</span>
+            <span>SolidJS + Tailwind CSS</span>
+          </div>
+          <div class="Settings__about-row mt-3">
+            <a
+              class="Settings__about-link"
+              onClick={() => window.browserAPI?.openUrl('https://github.com/ish-/sygn-browser')}
+            >
+              View source on GitHub ↗
+            </a>
+          </div>
         </div>
-        <div class="Settings__about-row">
-          <span class="Settings__about-label">Engine</span>
-          <span>Chromium (Electron)</span>
-        </div>
-        <div class="Settings__about-row">
-          <span class="Settings__about-label">UI</span>
-          <span>SolidJS + Tailwind CSS</span>
-        </div>
-        <div class="Settings__about-row mt-3">
-          <a
-            class="Settings__about-link"
-            onClick={() => window.browserAPI?.openUrl('https://github.com/ish-/sygn-browser')}
-          >
-            View source on GitHub ↗
-          </a>
-        </div>
-      </div>
+      </SearchUnit>
 
       <div class="mt-6 text-xs text-gray-400">
         <p>A minimal, keyboard-driven browser crafted for focus.</p>
@@ -1120,7 +1176,30 @@ export function Settings() {
     </div>
   );
 
+  const SECTIONS: Record<Section, () => JSX.Element> = {
+    general: GeneralSection,
+    search: SearchSection,
+    appearance: AppearanceSection,
+    performance: PerformanceSection,
+    privacy: PrivacySection,
+    permissions: PermissionsSection,
+    downloads: DownloadsSection,
+    shortcuts: ShortcutsSection,
+    about: AboutSection,
+  };
+
   /* ────────── Main render ────────── */
+
+  // The page opens with the cursor in the search; every new query starts at the top.
+  let content: HTMLDivElement | undefined;
+  onMount(() => searchInput?.focus());
+  createEffect(on(query, () => content?.scrollTo({ top: 0 }), { defer: true }));
+
+  /** Leave the search for a section. */
+  function openSection(id: Section) {
+    setQuery('');
+    setSection(id);
+  }
 
   return (
     <div class="Settings">
@@ -1128,6 +1207,36 @@ export function Settings() {
       <div class="Settings__header">
         <SettingsIcon size={18} class="text-gray-500" />
         <span class="Settings__title">Settings</span>
+        <label class="Settings__search">
+          <Search size={14} class="Settings__search-icon" />
+          <input
+            ref={searchInput}
+            class="Settings__search-input"
+            type="text"
+            placeholder="Search settings"
+            spellcheck={false}
+            value={query()}
+            onInput={e => setQuery(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape' && query()) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+          />
+          <Show when={query()}>
+            <button
+              class="Settings__search-clear"
+              title="Clear the search (Esc)"
+              onClick={() => {
+                setQuery('');
+                searchInput?.focus();
+              }}
+            >
+              <X size={12} />
+            </button>
+          </Show>
+        </label>
         <div class="Settings__close" onClick={handleClose}>
           <X size={18} />
         </div>
@@ -1135,13 +1244,17 @@ export function Settings() {
 
       {/* ── Body ── */}
       <div class="Settings__body">
-        {/* Sidebar */}
+        {/* Sidebar: while searching, the sections without a match are dimmed */}
         <nav class="Settings__nav">
           <For each={NAV_ITEMS}>
             {item => (
               <div
-                class={`Settings__nav-item${section() === item.id ? ' --active' : ''}`}
-                onClick={() => setSection(item.id)}
+                class="Settings__nav-item"
+                classList={{
+                  '--active': !searching() && section() === item.id,
+                  '--no-match': searching() && !scopes[item.id].shown(),
+                }}
+                onClick={() => openSection(item.id)}
               >
                 <Dynamic component={item.icon} size={16} class="Settings__nav-icon" />
                 {item.label}
@@ -1150,17 +1263,21 @@ export function Settings() {
           </For>
         </nav>
 
-        {/* Content */}
-        <div class="Settings__content">
-          <Show when={section() === 'general'}><GeneralSection /></Show>
-          <Show when={section() === 'search'}><SearchSection /></Show>
-          <Show when={section() === 'appearance'}><AppearanceSection /></Show>
-          <Show when={section() === 'performance'}><PerformanceSection /></Show>
-          <Show when={section() === 'privacy'}><PrivacySection /></Show>
-          <Show when={section() === 'permissions'}><PermissionsSection /></Show>
-          <Show when={section() === 'downloads'}><DownloadsSection /></Show>
-          <Show when={section() === 'shortcuts'}><ShortcutsSection /></Show>
-          <Show when={section() === 'about'}><AboutSection /></Show>
+        {/* Content: the section chosen, or while searching every section with a match */}
+        <div class="Settings__content" ref={content}>
+          <For each={NAV_ITEMS}>
+            {item => (
+              <Show when={searching() || section() === item.id}>
+                {/* Hidden, not unmounted: its rows still count (settingsSearch.tsx) */}
+                <div classList={{ '--no-hits': !scopes[item.id].shown() }}>
+                  <SearchScopeProvider value={scopes[item.id]}>{SECTIONS[item.id]()}</SearchScopeProvider>
+                </div>
+              </Show>
+            )}
+          </For>
+          <Show when={searching() && NAV_ITEMS.every(item => !scopes[item.id].shown())}>
+            <p class="Settings__no-results">No settings match “{query().trim()}”</p>
+          </Show>
         </div>
       </div>
     </div>

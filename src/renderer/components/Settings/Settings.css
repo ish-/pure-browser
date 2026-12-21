@@ -17,6 +17,38 @@
   @apply ml-auto p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer;
 }
 
+/* ─── Search (settingsSearch.tsx) ─── */
+.Settings__search {
+  @apply flex flex-1 max-w-md items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-1.5
+         focus-within:ring-2 focus-within:ring-blue-200 focus-within:border-blue-300 transition-all;
+}
+
+.Settings__search-icon {
+  @apply text-gray-400 shrink-0;
+}
+
+.Settings__search-input {
+  @apply flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-700 placeholder-gray-400;
+}
+
+.Settings__search-clear {
+  @apply p-0.5 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100 shrink-0;
+}
+
+/* What the search matched */
+.Settings__mark {
+  @apply bg-yellow-200/80 text-inherit rounded-sm;
+}
+
+/* A section, group or table the search found nothing in: hidden, its rows still mounted */
+.Settings .--no-hits {
+  display: none;
+}
+
+.Settings__no-results {
+  @apply text-sm text-gray-400 py-8 text-center;
+}
+
 /* ─── Body: sidebar + content ─── */
 .Settings__body {
   @apply flex flex-1 overflow-hidden;
@@ -37,6 +69,11 @@
 
 .Settings__nav-item.--active {
   @apply bg-gray-100/80 text-gray-900 font-medium;
+}
+
+/* While searching: a section with no match */
+.Settings__nav-item.--no-match {
+  @apply opacity-40;
 }
 
 .Settings__nav-icon {

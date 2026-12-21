@@ -6,6 +6,7 @@ import {
 } from '@/shared/searchEngines';
 import { PARTITION } from '@/renderer/components/Extensions/extensionActions';
 import type { ContextMenuItem } from '@/preload/preload-ui';
+import { Marked, Row, SearchGroup, SearchUnit } from '@/renderer/components/Settings/settingsSearch';
 import './SearchEngines.css';
 
 /** The extension's icon; a puzzle piece for one without. */
@@ -49,7 +50,8 @@ const extensionIcon = (id: string) =>
  * default engine, the key that goes into a shortcut, the engines (Chrome's own, then the sites the
  * user added, Site search) with Make Default / Edit / Delete in a row's menu and an editor for Add
  * and Edit, and the shortcuts extensions add (chrome.omnibox, src/main/extensionOmnibox.ts), which
- * may be changed or taken away: an extension without one suggests in every search.
+ * may be changed or taken away: an extension without one suggests in every search. The page's search
+ * (settingsSearch.tsx) finds the settings, and engines and extensions by name, shortcut and URL.
  */
 export function SearchEngines(props: {
   settings: SearchSettings;
@@ -138,8 +140,9 @@ export function SearchEngines(props: {
     else if (choice === 'manage') window.browserAPI?.openUrl?.('browser://extensions');
   }
 
-  const EngineTable = (tableProps: { engines: SearchEngine[] }) => (
-    <table class="SearchEngines__table">
+  /** Hidden while a search finds none of its rows; its head too, for the table it heads. */
+  const EngineTable = (tableProps: { engines: SearchEngine[]; shown: boolean }) => (
+    <table class="SearchEngines__table" classList={{ '--no-hits': !tableProps.shown }}>
       <Columns />
       <thead>
         <tr>
@@ -152,23 +155,25 @@ export function SearchEngines(props: {
       <tbody>
         <For each={tableProps.engines}>
           {(engine) => (
-            <tr class="SearchEngines__row" onContextMenu={(e) => rowMenu(engine, e)} onDblClick={() => setEditing(engine)}>
-              <td class="SearchEngines__name">
-                {engine.name}
-                <Show when={engine.id === props.settings.defaultSearchEngine}>
-                  <span class="SearchEngines__tag">Default</span>
-                </Show>
-              </td>
-              <td class="SearchEngines__cell">
-                <kbd class="SearchEngines__keyword">{engine.keyword}</kbd>
-              </td>
-              <td class="SearchEngines__url" title={engine.url}>{engine.url}</td>
-              <td class="SearchEngines__cell --menu">
-                <button class="SearchEngines__menu" title="Make default, edit, delete" onClick={(e) => rowMenu(engine, e)}>
-                  <MoreVertical size={14} />
-                </button>
-              </td>
-            </tr>
+            <SearchUnit texts={[engine.name, engine.keyword, engine.url]}>
+              <tr class="SearchEngines__row" onContextMenu={(e) => rowMenu(engine, e)} onDblClick={() => setEditing(engine)}>
+                <td class="SearchEngines__name">
+                  {engine.name}
+                  <Show when={engine.id === props.settings.defaultSearchEngine}>
+                    <span class="SearchEngines__tag">Default</span>
+                  </Show>
+                </td>
+                <td class="SearchEngines__cell">
+                  <kbd class="SearchEngines__keyword">{engine.keyword}</kbd>
+                </td>
+                <td class="SearchEngines__url" title={engine.url}>{engine.url}</td>
+                <td class="SearchEngines__cell --menu">
+                  <button class="SearchEngines__menu" title="Make default, edit, delete" onClick={(e) => rowMenu(engine, e)}>
+                    <MoreVertical size={14} />
+                  </button>
+                </td>
+              </tr>
+            </SearchUnit>
           )}
         </For>
       </tbody>
@@ -177,11 +182,7 @@ export function SearchEngines(props: {
 
   return (
     <div class="SearchEngines">
-      <div class="Settings__row">
-        <div class="Settings__row-info">
-          <span class="Settings__row-label">Search engine</span>
-          <span class="Settings__row-desc">Searches what you type in the omnibar, unless it is an address</span>
-        </div>
+      <Row label="Search engine" desc="Searches what you type in the omnibar, unless it is an address">
         <select
           class="Settings__select"
           value={props.settings.defaultSearchEngine}
@@ -189,16 +190,15 @@ export function SearchEngines(props: {
         >
           <For each={engines()}>{(engine) => <option value={engine.id}>{engine.name}</option>}</For>
         </select>
-      </div>
+      </Row>
 
-      <div class="Settings__row">
-        <div class="Settings__row-info">
-          <span class="Settings__row-label">Use a shortcut with</span>
-          <span class="Settings__row-desc">
-            The key typed after a shortcut in the omnibar: “wi”, then Tab, searches Wikipedia for what comes next. With Space
-            too, a first word that happens to be a shortcut (“go home”) searches with its engine, also in the tab search.
-          </span>
-        </div>
+      <Row
+        label="Use a shortcut with"
+        desc={
+          'The key typed after a shortcut in the omnibar: “wi”, then Tab, searches Wikipedia for what comes next. With Space ' +
+          'too, a first word that happens to be a shortcut (“go home”) searches with its engine, also in the tab search.'
+        }
+      >
         <select
           class="Settings__select"
           value={props.settings.searchKeywordTrigger}
@@ -207,91 +207,124 @@ export function SearchEngines(props: {
           <option value="tab">Tab</option>
           <option value="space">Space or Tab</option>
         </select>
-      </div>
+      </Row>
 
-      <div class="Settings__row">
-        <div class="Settings__row-info">
-          <span class="Settings__row-label">Search suggestions</span>
-          <span class="Settings__row-desc">
-            Suggests searches as you type in the omnibar. What you type, unless it is an address, goes to the search engine,
-            without your cookies.
-          </span>
-        </div>
+      <Row
+        label="Search suggestions"
+        desc="Suggests searches as you type in the omnibar. What you type, unless it is an address, goes to the search engine, without your cookies."
+      >
         <div
           class={`Settings__toggle${props.settings.searchSuggestions ? ' --on' : ''}`}
           role="switch"
           aria-checked={props.settings.searchSuggestions}
           onClick={() => props.update('searchSuggestions', !props.settings.searchSuggestions)}
         />
-      </div>
+      </Row>
 
-      <h4 class="SearchEngines__title">Search engines</h4>
-      <p class="SearchEngines__intro">
-        To search with another engine than the default, type its shortcut in the omnibar, then{' '}
-        {props.settings.searchKeywordTrigger === 'space' ? 'Space or Tab' : 'Tab'}, then what to search for.
-      </p>
-      <EngineTable engines={builtin()} />
+      <SearchGroup title="Search engines">
+        {(group) => (
+          <>
+            <Show when={group.shown()}>
+              <h4 class="SearchEngines__title"><Marked text="Search engines" ranges={group.titleRanges()} /></h4>
+              <p class="SearchEngines__intro">
+                To search with another engine than the default, type its shortcut in the omnibar, then{' '}
+                {props.settings.searchKeywordTrigger === 'space' ? 'Space or Tab' : 'Tab'}, then what to search for.
+              </p>
+            </Show>
+            <EngineTable engines={builtin()} shown={group.shown()} />
+          </>
+        )}
+      </SearchGroup>
 
-      <div class="SearchEngines__title-row">
-        <h4 class="SearchEngines__title">Site search</h4>
-        <button class="Settings__btn Settings__btn--primary SearchEngines__add" onClick={() => setEditing(null)}>
-          <Plus size={14} />
-          Add
-        </button>
-      </div>
-      <Show
-        when={siteSearch().length > 0}
-        fallback={<p class="SearchEngines__empty">Add a site's search to search it from the omnibar: its shortcut, then what to search for.</p>}
-      >
-        <EngineTable engines={siteSearch()} />
-      </Show>
+      <SearchGroup title="Site search">
+        {(group) => (
+          <>
+            <Show when={group.shown()}>
+              <div class="SearchEngines__title-row">
+                <h4 class="SearchEngines__title"><Marked text="Site search" ranges={group.titleRanges()} /></h4>
+                <button class="Settings__btn Settings__btn--primary SearchEngines__add" onClick={() => setEditing(null)}>
+                  <Plus size={14} />
+                  Add
+                </button>
+              </div>
+            </Show>
+            <Show
+              when={siteSearch().length > 0}
+              fallback={
+                <Show when={group.shown()}>
+                  <p class="SearchEngines__empty">Add a site's search to search it from the omnibar: its shortcut, then what to search for.</p>
+                </Show>
+              }
+            >
+              <EngineTable engines={siteSearch()} shown={group.shown()} />
+            </Show>
+          </>
+        )}
+      </SearchGroup>
 
-      <h4 class="SearchEngines__title">Extensions</h4>
-      <p class="SearchEngines__intro">
-        Some extensions add a shortcut of their own: what you type after it goes to the extension, which suggests what to open.
-        Without a shortcut, an extension suggests in every search of {MIXED_MIN_RUN} or more letters.
-      </p>
-      <Show when={extensions().length > 0} fallback={<p class="SearchEngines__empty">None of your extensions adds one.</p>}>
-        <table class="SearchEngines__table">
-          <Columns />
-          <tbody>
-            <For each={extensions()}>
-              {(ext) => (
-                <tr class="SearchEngines__row" onContextMenu={(e) => extensionMenu(ext, e)} onDblClick={() => setEditingExt(ext)}>
-                  <td class="SearchEngines__name">
-                    <span class="SearchEngines__ext">
-                      <ExtensionIcon id={ext.extensionId} />
-                      {ext.name}
-                    </span>
-                  </td>
-                  <td class="SearchEngines__cell">
-                    <Show when={ext.keyword} fallback={<span class="SearchEngines__none">None</span>}>
-                      <kbd class="SearchEngines__keyword">{ext.keyword}</kbd>
-                    </Show>
-                  </td>
-                  <td class="SearchEngines__cell">
-                    <Show
-                      when={findKeyword(ext.keyword, engines())}
-                      fallback={
-                        <Show when={!ext.keyword}>
-                          <span class="SearchEngines__hint">Suggests in every search</span>
-                        </Show>
-                      }
-                    >
-                      {(engine) => <span class="SearchEngines__note">{engine().name} has it too, and wins</span>}
-                    </Show>
-                  </td>
-                  <td class="SearchEngines__cell --menu">
-                    <button class="SearchEngines__menu" title="Edit shortcut, manage extension" onClick={(e) => extensionMenu(ext, e)}>
-                      <MoreVertical size={14} />
-                    </button>
-                  </td>
-                </tr>
-              )}
-            </For>
-          </tbody>
-        </table>
-      </Show>
+      <SearchGroup title="Extensions">
+        {(group) => (
+          <>
+            <Show when={group.shown()}>
+              <h4 class="SearchEngines__title"><Marked text="Extensions" ranges={group.titleRanges()} /></h4>
+              <p class="SearchEngines__intro">
+                Some extensions add a shortcut of their own: what you type after it goes to the extension, which suggests what to open.
+                Without a shortcut, an extension suggests in every search of {MIXED_MIN_RUN} or more letters.
+              </p>
+            </Show>
+            <Show
+              when={extensions().length > 0}
+              fallback={
+                <Show when={group.shown()}>
+                  <p class="SearchEngines__empty">None of your extensions adds one.</p>
+                </Show>
+              }
+            >
+              <table class="SearchEngines__table" classList={{ '--no-hits': !group.shown() }}>
+                <Columns />
+                <tbody>
+                  <For each={extensions()}>
+                    {(ext) => (
+                      <SearchUnit texts={[ext.name, ext.keyword]}>
+                        <tr class="SearchEngines__row" onContextMenu={(e) => extensionMenu(ext, e)} onDblClick={() => setEditingExt(ext)}>
+                          <td class="SearchEngines__name">
+                            <span class="SearchEngines__ext">
+                              <ExtensionIcon id={ext.extensionId} />
+                              {ext.name}
+                            </span>
+                          </td>
+                          <td class="SearchEngines__cell">
+                            <Show when={ext.keyword} fallback={<span class="SearchEngines__none">None</span>}>
+                              <kbd class="SearchEngines__keyword">{ext.keyword}</kbd>
+                            </Show>
+                          </td>
+                          <td class="SearchEngines__cell">
+                            <Show
+                              when={findKeyword(ext.keyword, engines())}
+                              fallback={
+                                <Show when={!ext.keyword}>
+                                  <span class="SearchEngines__hint">Suggests in every search</span>
+                                </Show>
+                              }
+                            >
+                              {(engine) => <span class="SearchEngines__note">{engine().name} has it too, and wins</span>}
+                            </Show>
+                          </td>
+                          <td class="SearchEngines__cell --menu">
+                            <button class="SearchEngines__menu" title="Edit shortcut, manage extension" onClick={(e) => extensionMenu(ext, e)}>
+                              <MoreVertical size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      </SearchUnit>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </Show>
+          </>
+        )}
+      </SearchGroup>
 
       <Show when={editing() !== undefined}>
         <EngineEditor
