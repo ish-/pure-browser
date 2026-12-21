@@ -1820,6 +1820,16 @@ app.on('before-quit', event => {
   });
 });
 
+// The pages of a space no window shows outlive the windows: Electron destroyed them only after the
+// message loop had ended (CleanedUpAtExit), where their 'destroyed' handler closed the tab, and
+// the page closeTab then made (the next tab's, or browser://home after the last) crashed the
+// process (SIGTRAP in RenderProcessHostImpl, Electron 45.8; tests/e2e/workspaces.test.ts).
+// Every window has closed by will-quit: close every space's pages while the loop still runs, with
+// windowClosing set (discard), so their tabs stay as the session saved them.
+app.on('will-quit', () => {
+  for (const space of allSpaces()) space.discard();
+});
+
 async function finishBeforeQuit() {
   if (browserSettings.clearDataOnExit) {
     // The synchronous part first, so that it is done even if the rest runs out of time

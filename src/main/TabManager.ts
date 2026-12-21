@@ -439,7 +439,7 @@ export class TabManager {
     for (const [id, tab] of this.tabs) if (tab.view) this.sleepTab(id);
   }
 
-  /** Close every page without closing the tabs: a space dropped from the list (main.ts), no window showing it. */
+  /** Close every page without closing the tabs: a space dropped from the list (main.ts), no window showing it, and every space on quit (will-quit). */
   public discard() {
     const parked = this.parkedIn;
     if (parked && !parked.isDestroyed()) {

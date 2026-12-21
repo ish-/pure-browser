@@ -590,6 +590,13 @@ export class App {
         const tail = this.output.trim().split('\n').slice(-20).join('\n');
         throw new Error(`The app did not quit within ${timeout} ms\n--- app output (end) ---\n${tail}`);
       }
+      // A crash in Chromium's shutdown, after the quit work and the windows (a CHECK: SIGTRAP on
+      // macOS), ends the process by a signal, and macOS writes a crash report nobody reads.
+      if (this.proc.signalCode !== null) {
+        this.cleanup();
+        const tail = this.output.trim().split('\n').slice(-20).join('\n');
+        throw new Error(`The app crashed on quit (${this.proc.signalCode})\n--- app output (end) ---\n${tail}`);
+      }
     }
     this.cleanup();
     this.assertNoUncaught();
