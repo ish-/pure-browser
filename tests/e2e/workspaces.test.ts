@@ -713,3 +713,46 @@ describe('⌘P across spaces', () => {
     await quit(app);
   });
 });
+
+describe('a space\'s colour', () => {
+  /** The window's background, which the page border shows (pageBorder.ts), and the strip's --bg (titleBarPage.ts), pinned or auto-hiding. */
+  const colours = (app: App) => app.eval(async (ctx) => {
+    const win = ctx.win();
+    const strips = [win.webContents, ...win.contentView.children.map((v: any) => v.webContents).filter((wc: any) => wc?.getURL().endsWith('#autohide'))];
+    const bgs = await Promise.all(strips.map((wc: any) => wc.executeJavaScript(`document.documentElement.style.getPropertyValue('--bg')`).catch(() => '')));
+    return { border: win.getBackgroundColor().toLowerCase(), strip: (bgs as string[]).find((bg) => bg) ?? '' };
+  });
+
+  test('the title bar and the page border take it, its icon is tinted; another space shows its own; it is kept in the session', async () => {
+    const app = await start();
+    await app.openTab(server.url('/p/a'));
+    const first = await shownSpace(app);
+    await app.inOverlay((id) => (window as any).browserAPI.spacesEdit(id, { color: '#3D7EDE' }), first);
+    await app.waitFor((ctx) => ctx.mgr().space.color === '#3d7ede', { what: 'the colour, lower case' });
+    await app.poll(async () => { const c = await colours(app); return c.border.endsWith('3d7ede') && c.strip === '#3d7ede'; }, { what: 'the border and the strip in the colour' });
+    await app.poll(() => {
+      const s = app.readProfileJson<{ spaces: Array<{ id: string; color?: string }> }>('session.json');
+      return s?.spaces.find((x) => x.id === first)?.color === '#3d7ede';
+    }, { what: 'the colour in session.json' });
+
+    // A space without one: the settings' colours (the system grey by default).
+    await newSpace(app);
+    await app.poll(async () => { const c = await colours(app); return !c.border.endsWith('3d7ede') && c.strip === ''; }, { what: 'the settings\' colours' });
+    await openSwitcherRow(app);
+    const tile = await app.inOverlay((id) => {
+      const el = document.querySelector<HTMLElement>(`[data-space-id="${id}"]`)!;
+      return { colored: el.classList.contains('--colored'), color: el.style.getPropertyValue('--space-color') };
+    }, first);
+    assert.deepEqual(tile, { colored: true, color: '#3d7ede' });
+
+    await app.inOverlay((id) => document.querySelector<HTMLElement>(`[data-space-id="${id}"]`)!.click(), first);
+    await app.waitFor((ctx, first) => ctx.mgr().space.id === first, { what: 'the first space' }, first);
+    await app.poll(async () => (await colours(app)).strip === '#3d7ede', { what: 'its colour back' });
+
+    // Not a colour of #rrggbb, or empty: none.
+    await app.inOverlay((id) => (window as any).browserAPI.spacesEdit(id, { color: 'red' }), first);
+    await app.waitFor((ctx) => ctx.mgr().space.color === undefined, { what: 'no colour' });
+    await app.poll(async () => (await colours(app)).strip === '', { what: 'the strip in the system colours' });
+    await quit(app);
+  });
+});

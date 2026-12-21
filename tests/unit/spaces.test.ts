@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { readSession, type SessionData } from '../../src/main/spaces.ts';
+import { cleanSpaceColor, SPACE_COLORS } from '../../src/shared/spaceColors.ts';
 
 const bounds = { x: 0, y: 0, width: 800, height: 600 };
 const tab = (id: string, url = `https://${id}.test/`) => ({ id, url, title: id });
@@ -90,5 +91,13 @@ describe('readSession', () => {
   test('nothing to read', () => {
     assert.deepEqual(readSession({}), { spaces: [], windows: [] });
     assert.deepEqual(readSession({ windows: null, spaces: 'x' } as unknown as SessionData), { spaces: [], windows: [] });
+  });
+});
+
+describe('cleanSpaceColor', () => {
+  test('#rrggbb in lower case; anything else is no colour', () => {
+    assert.equal(cleanSpaceColor(' #3D7EDE '), '#3d7ede');
+    for (const bad of ['red', '#fff', '#3d7ede80', '', undefined, null, 42]) assert.equal(cleanSpaceColor(bad), '', String(bad));
+    for (const c of SPACE_COLORS) assert.equal(cleanSpaceColor(c.hex), c.hex, `${c.name} is kept as it is`);
   });
 });

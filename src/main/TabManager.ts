@@ -563,8 +563,8 @@ export class TabManager {
       return pageBounds(win, this.viewBounds(win));
   }
 
-  /** Show the active tab's URL, load state and back/forward availability in the title bar strip. */
-  private updateTitleBar() {
+  /** Show the active tab's URL, load state and back/forward availability in the title bar strip, and the space's colour. */
+  public updateTitleBar() {
       if (!this.mainWindow) return;
       const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
       const wc = tab?.view?.webContents;
@@ -586,6 +586,7 @@ export class TabManager {
           canGoForward: history ? history.canGoForward() : !!nh && nh.currentIndex < nh.entries.length - 1,
           pageColor: tab?.view && !this.isInternalUrl(tab.url) ? pageColor(tab.view, () => this.updateTitleBar()) : null,
           agent: wc && !wc.isDestroyed() ? agentTabState(wc) : undefined,
+          spaceColor: this.space.color,
       });
   }
 

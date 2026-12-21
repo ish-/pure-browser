@@ -22,6 +22,8 @@ export interface SpaceInfo {
   name?: string;
   /** An emoji, given by the user. */
   icon?: string;
+  /** `#rrggbb` from src/shared/spaceColors.ts: the title bar and the page border take it (windowControls.ts). */
+  color?: string;
 }
 
 /** A space as session.json and ⌘⇧T keep it. */
@@ -142,6 +144,8 @@ export interface SpaceRowInfo {
   elsewhere: boolean;
   /** Its ⌃ number (spaceByNumber). */
   number?: number;
+  /** Its colour (SpaceInfo.color): its icon is tinted with it. */
+  color?: string;
   tabCount: number;
   /** Its active tab: an unnamed space shows that tab's icon, and its title in the tooltip. */
   activeTitle?: string;
@@ -158,6 +162,7 @@ export function spaceRows(win: BrowserWindow | null): SpaceRowInfo[] {
       id: s.space.id,
       name: s.space.name,
       icon: s.space.icon,
+      color: s.space.color,
       current: !!win && shownIn === win,
       elsewhere: !!shownIn && shownIn !== win,
       number: i < 8 ? i + 1 : i === spaces.length - 1 ? 9 : undefined,

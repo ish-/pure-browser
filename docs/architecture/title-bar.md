@@ -12,7 +12,7 @@ The buttons, their tooltips (what each is for, with its hotkey from the command 
 
 ## Colours
 
-The strip's background is the `titleBarColor` setting: `system` (light/dark grey), `page` (the active tab's `theme-color`, or else the most common colour of its top 8px, sampled with `capturePage` in `src/main/pageColor.ts`; internal pages fall back to the system colour) or `custom` (`titleBarCustomColor`). `setTitleBarColor` stores the mode, `pushTitleBarInfo` sends the resulting `color`, and the strip picks dark or white text and icons by WCAG contrast.
+The strip's background is the colour of the space the window shows, if it has one ([spaces.md](spaces.md); the page border takes it too), else the `titleBarColor` setting: `system` (light/dark grey), `page` (the active tab's `theme-color`, or else the most common colour of its top 8px, sampled with `capturePage` in `src/main/pageColor.ts`; internal pages fall back to the system colour) or `custom` (`titleBarCustomColor`). `setTitleBarColor` stores the mode, `pushTitleBarInfo` sends the resulting `color`, and the strip picks dark or white text and icons by WCAG contrast.
 
 Where the title bar or the border matches the page, `pageColorTone` (0–30 %) and `pageColorToneDirection` (`auto`: darker on light pages, lighter on dark ones) shift the page's colour in OKLab lightness, hue kept (`src/main/colorTone.ts`).
 

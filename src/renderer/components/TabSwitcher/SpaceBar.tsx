@@ -2,6 +2,7 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Plus } from 'lucide-solid';
 import type { SpaceRowInfo } from '@/preload/preload-ui';
 import type { CommandId } from '@/shared/commands';
+import { SPACE_COLORS } from '@/shared/spaceColors';
 import { commandKeysText } from '@/renderer/components/Hotkeys/hotkeyGroups';
 import { PageKindIcon } from '@/renderer/components/PageKindIcon/PageKindIcon';
 import './SpaceBar.css';
@@ -9,9 +10,11 @@ import './SpaceBar.css';
 /*
  * The row of spaces at the top of the tab switcher (src/main/spaces.ts), as Arc's: a click shows a
  * space in this window (the switcher stays, with its tabs), "+" makes one and shows it, and the
- * right-click menu names, gives an emoji to or deletes one. A named space shows its emoji, or the
+ * right-click menu names, gives an emoji or a colour to, or deletes one. A named space shows its emoji, or the
  * first letter of its name; an unnamed one, transit, the icon of its active tab in grey. A dot
- * under a space says another window shows it: choosing it brings that window to the front.
+ * under a space says another window shows it: choosing it brings that window to the front. A space
+ * with a colour has its icon tinted with it (--space-color), as its window's title bar and page
+ * border are (windowControls.ts).
  */
 
 /** The last character as the eye sees it: what was just typed or picked in the emoji panel. */
@@ -93,10 +96,20 @@ export function SpaceBar(props: SpaceBarProps) {
     const choice = await window.browserAPI?.showContextMenu([
       { id: 'name', label: space.name ? 'Rename…' : 'Name Space…' },
       { id: 'icon', label: 'Change Icon…' },
+      {
+        id: 'color',
+        label: 'Color',
+        submenu: [
+          { id: 'color:', label: 'None', checked: !space.color },
+          { type: 'separator' },
+          ...SPACE_COLORS.map((c) => ({ id: `color:${c.hex}`, label: c.name, color: c.hex, checked: space.color === c.hex })),
+        ],
+      },
       { type: 'separator' },
       { id: 'delete', label: 'Delete Space' },
     ]);
     if (choice === 'name' || choice === 'icon') edit(space, choice);
+    else if (choice?.startsWith('color:')) window.browserAPI?.spacesEdit(space.id, { color: choice.slice('color:'.length) });
     else if (choice === 'delete') window.browserAPI?.spacesDelete(space.id);
   };
 
@@ -158,7 +171,8 @@ export function SpaceBar(props: SpaceBarProps) {
             <button
               type="button"
               data-space-id={space.id}
-              class={`SpaceBar__space ${space.current ? '--current' : ''} ${space.name ? '' : '--unnamed'} ${props.dropTarget === space.id ? '--drop' : ''}`}
+              class={`SpaceBar__space ${space.current ? '--current' : ''} ${space.name ? '' : '--unnamed'} ${space.color ? '--colored' : ''} ${props.dropTarget === space.id ? '--drop' : ''}`}
+              style={space.color ? { '--space-color': space.color } : undefined}
               title={tooltip(space)}
               // Keeps the keyboard in the search box
               onMouseDown={(e) => e.preventDefault()}

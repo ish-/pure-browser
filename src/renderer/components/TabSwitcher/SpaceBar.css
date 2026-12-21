@@ -25,6 +25,21 @@
   @apply opacity-90;
 }
 
+/* A space with a colour (src/shared/spaceColors.ts): tinted with it, more so when this window shows it */
+.SpaceBar__space.--colored {
+  background-color: color-mix(in srgb, var(--space-color) 28%, transparent);
+}
+
+.SpaceBar__space.--colored:hover {
+  background-color: color-mix(in srgb, var(--space-color) 40%, transparent);
+}
+
+.SpaceBar__space.--colored.--current {
+  background-color: color-mix(in srgb, var(--space-color) 55%, transparent);
+  --tw-ring-color: var(--space-color);
+  @apply ring-2;
+}
+
 /* A tab row dragged over it (tabDrag.ts): the tab goes to this space on drop */
 .SpaceBar__space.--drop {
   @apply bg-sky-500/30 ring-2 ring-inset ring-sky-400;

@@ -49,6 +49,12 @@ export type ContextMenuItem =
       enabled?: boolean;
       /** Shown only: the list handles its keys itself */
       accelerator?: string;
+      /** A check mark before it */
+      checked?: boolean;
+      /** `#rrggbb`: a swatch of that colour before the label */
+      color?: string;
+      /** A submenu instead: its items, one level deep (`id` is then unused) */
+      submenu?: ContextMenuItem[];
     };
 
 export interface ExtensionInfo {
@@ -122,7 +128,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   spacesTabs: (): Promise<SpaceTabInfo[]> => ipcRenderer.invoke('spaces:tabs'),
   spacesShow: (id: string) => ipcRenderer.send('spaces:show', id),
   spacesNew: () => ipcRenderer.send('spaces:new'),
-  spacesEdit: (id: string, changes: { name?: string; icon?: string }) => ipcRenderer.send('spaces:edit', id, changes),
+  spacesEdit: (id: string, changes: { name?: string; icon?: string; color?: string }) => ipcRenderer.send('spaces:edit', id, changes),
   spacesDelete: (id: string) => ipcRenderer.send('spaces:delete', id),
   moveTabToSpace: (tabId: string, spaceId: string) => ipcRenderer.send('tab:move-to-space', tabId, spaceId),
   showEmojiPanel: () => ipcRenderer.send('ui:emoji-panel'),
@@ -349,8 +355,8 @@ declare global {
       spacesShow: (id: string) => void;
       /** A new unnamed space, shown in this window. */
       spacesNew: () => void;
-      /** Name a space (empty: unnamed again) or give it an icon, an emoji (empty: none). */
-      spacesEdit: (id: string, changes: { name?: string; icon?: string }) => void;
+      /** Name a space (empty: unnamed again), give it an icon, an emoji (empty: none), or a colour (#rrggbb, empty: none). */
+      spacesEdit: (id: string, changes: { name?: string; icon?: string; color?: string }) => void;
       /** Delete a space; ⌘⇧T brings it back. */
       spacesDelete: (id: string) => void;
       /** Move a tab of this window's space to another space, with its page (TabManager.moveTabTo). */

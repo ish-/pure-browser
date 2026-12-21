@@ -61,6 +61,8 @@ export interface TitleBarInfo {
   pageColor: string | null;
   /** Whether the active tab is shared with agents (agentAccess.ts); absent when it is not. */
   agent?: AgentTabState;
+  /** The colour of the space the window shows (spaces.ts): the strip and the page border take it, whatever the colour settings say. */
+  spaceColor?: string;
 }
 
 /** Setting `titleBarColor`: the system's light/dark grey, the active page's colour, or `titleBarCustomColor`. */
@@ -217,9 +219,10 @@ function pushTitleBarInfo(win: BrowserWindow) {
   if (!json || win.isDestroyed()) return;
   const info: TitleBarInfo = JSON.parse(json);
   // null: the strip's own light/dark colours. The strip picks text and icon colours for contrast.
-  const color = titleBarColor(() => info.pageColor);
+  // A space's colour comes before the settings.
+  const color = info.spaceColor ?? titleBarColor(() => info.pageColor);
   // The border around the page (pageBorder.ts): this colour, or its own setting's, whether the strip shows or not.
-  setPageBorderColor(win, pageBorderColor(color, () => tonedPageColor(info.pageColor)));
+  setPageBorderColor(win, info.spaceColor ?? pageBorderColor(color, () => tonedPageColor(info.pageColor)));
   const wc = ready.get(win);
   if (!wc || wc.isDestroyed()) return;
   const maximized = win.isMaximized();

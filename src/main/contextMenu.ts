@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard } from 'electron';
+import { BrowserWindow, Menu, MenuItem, WebContents, MenuItemConstructorOptions, clipboard, nativeImage, type NativeImage } from 'electron';
 import { getExtensionContextMenuItems } from './extensions';
 import { downloadAsked } from './downloads';
 
@@ -111,6 +111,41 @@ interface ListMenuItem {
   /** Shown only: the list handles its keys itself */
   accelerator?: unknown;
   type?: unknown;
+  /** A check mark before it */
+  checked?: unknown;
+  /** `#rrggbb`: a round swatch of that colour before the label (a space's colour) */
+  color?: unknown;
+  /** Items of a submenu, one level deep */
+  submenu?: unknown;
+}
+
+/** Swatches by colour, made once. */
+const swatches = new Map<string, NativeImage>();
+
+/** A filled circle of `hex` (#rrggbb), 12 px, drawn at 2x: a menu item's icon. */
+function swatch(hex: string): NativeImage {
+  const made = swatches.get(hex);
+  if (made) return made;
+  const scale = 2;
+  const px = 12 * scale;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  // BGRA, alpha premultiplied, as createFromBitmap takes it (Skia's N32 on desktop platforms)
+  const pixels = Buffer.alloc(px * px * 4);
+  const centre = px / 2;
+  for (let y = 0; y < px; y++) {
+    for (let x = 0; x < px; x++) {
+      // Coverage of the pixel by a circle of radius centre - 0.5, about: an edge half a pixel soft
+      const a = Math.max(0, Math.min(1, centre - Math.hypot(x + 0.5 - centre, y + 0.5 - centre)));
+      const at = (y * px + x) * 4;
+      pixels[at] = Math.round(b * a);
+      pixels[at + 1] = Math.round(g * a);
+      pixels[at + 2] = Math.round(r * a);
+      pixels[at + 3] = Math.round(255 * a);
+    }
+  }
+  const image = nativeImage.createFromBitmap(pixels, { width: px, height: px, scaleFactor: scale });
+  swatches.set(hex, image);
+  return image;
 }
 
 /** A list's own menu at the pointer; resolves with the chosen item's id, or null. */
@@ -118,17 +153,23 @@ export function popupListMenu(webContents: WebContents, items: unknown): Promise
   const window = BrowserWindow.fromWebContents(webContents);
   if (!window || !Array.isArray(items)) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const template: Template = items.slice(0, 40).map((raw: ListMenuItem): MenuItemConstructorOptions => {
+    const build = (list: ListMenuItem[], depth: number): MenuItemConstructorOptions[] => list.slice(0, 40).map((raw): MenuItemConstructorOptions => {
       if (raw?.type === 'separator') return { type: 'separator' };
       const id = String(raw?.id ?? '');
+      const label = String(raw?.label ?? id);
+      if (depth === 0 && Array.isArray(raw?.submenu)) return { label, submenu: tidy(build(raw.submenu, 1)) as MenuItemConstructorOptions[] };
+      const color = typeof raw?.color === 'string' && /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : undefined;
       return {
-        label: String(raw?.label ?? id),
+        label,
         enabled: raw?.enabled !== false,
+        ...(typeof raw?.checked === 'boolean' ? { type: 'checkbox' as const, checked: raw.checked } : {}),
+        icon: color ? swatch(color) : undefined,
         accelerator: typeof raw?.accelerator === 'string' ? raw.accelerator : undefined,
         registerAccelerator: false,
         click: () => resolve(id),
       };
     });
+    const template: Template = build(items, 0);
     // Closed without a choice. The null waits a moment in case the click is reported after the
     // close (the order on each platform is not verified).
     Menu.buildFromTemplate(tidy(template)).popup({ window, callback: () => setTimeout(() => resolve(null), 100) });

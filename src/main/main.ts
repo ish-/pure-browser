@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
 import { newTabId, uniqueTabIds } from './tabIds';
+import { cleanSpaceColor } from '../shared/spaceColors';
 import { addSpace, allSpaces, cleanSpaceIcon, cleanSpaceName, newSpaceId, otherSpacesTabs, readSession, removeSpace, spaceById, spaceByNumber, spaceRows, spaceState, SessionData, SpaceInfo, SpaceState, WindowState } from './spaces';
 import { registerContextMenu, popupListMenu, setupContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -580,6 +581,8 @@ function makeSpace(state?: TabManagerState & Partial<SpaceInfo>): TabManager {
   const info: SpaceInfo = { id: state?.id && !spaceById(state.id) ? state.id : newSpaceId() };
   if (state?.name) info.name = state.name;
   if (state?.icon) info.icon = state.icon;
+  const color = cleanSpaceColor(state?.color);
+  if (color) info.color = color;
   const space = new TabManager(info, debouncedSaveSession, historyManager, () => browserSettings, state);
   addSpace(space);
   return space;
@@ -1181,7 +1184,7 @@ ipcMain.on('spaces:new', (event) => {
 ipcMain.on('spaces:edit', (_event, id: unknown, changes: unknown) => {
   const space = spaceById(String(id));
   if (!space || !changes || typeof changes !== 'object') return;
-  const { name, icon } = changes as { name?: unknown; icon?: unknown };
+  const { name, icon, color } = changes as { name?: unknown; icon?: unknown; color?: unknown };
   if (name !== undefined) {
     const clean = cleanSpaceName(name);
     if (clean) space.space.name = clean;
@@ -1191,6 +1194,13 @@ ipcMain.on('spaces:edit', (_event, id: unknown, changes: unknown) => {
     const clean = cleanSpaceIcon(icon);
     if (clean) space.space.icon = clean;
     else delete space.space.icon;
+  }
+  if (color !== undefined) {
+    const clean = cleanSpaceColor(color);
+    if (clean) space.space.color = clean;
+    else delete space.space.color;
+    // Its window's title bar and page border take it.
+    space.updateTitleBar();
   }
   spacesChanged();
 });
