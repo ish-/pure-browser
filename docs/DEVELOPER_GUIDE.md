@@ -58,7 +58,7 @@ There are three build targets, each with its own Vite config: `vite.main.config.
 - **Dialogs.** `app.stubDialogs(answers)` replaces `dialog.showMessageBox` and `showMessageBoxSync` (permission prompts, the crash and `beforeunload` sheets) and records them for `app.dialogs()`.
 - **Exceptions in main.** An exception nothing catches would show Electron's "Uncaught Exception" box, which holds the process, a quit too, until clicked. The harness prints it instead, and `app.quit()` fails the file on it.
 - **Measured pitfalls.** The inspector runs an evaluation as a V8 interrupt, which can land in the middle of main's synchronous code (a test saw `openTab`'s new tab in `tabs` but not yet active): `app.eval` waits for a task of its own first. A test window in the background is not key, so `webContents.isFocused()` reads false whatever the app does: check that the app called `focus()` instead. The windows are moved off the left edge of the screen, as far as macOS lets them (a 40 px strip stays), out of the way of the user's pointer and keyboard; their pages stay `visible` and draw at 60 fps there (measured). A test window still takes the keyboard when it opens.
-- Not covered: the swipe and pinch gestures, the title bar strip's auto-hide, the ⌥ link hint, the tab switcher's own UI, extensions and the agent server.
+- Not covered: the swipe and pinch gestures, the title bar strip's auto-hide, the ⌥ link hint, the tab switcher's keyboard (filtering, Enter, Ctrl+Tab) and extensions.
 
 ## Conventions
 

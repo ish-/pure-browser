@@ -103,6 +103,8 @@ Verified on macOS on 2026-12-20, the same way, against a local test page with a 
 - `wait_for` text, gone (timing out) and url;
 - Stop Sharing All Tabs with Agents through its menu item: every tab unshared and every debugger detached.
 
+Tested on every run by `tests/e2e/agent.test.ts` (`npm run test:e2e -- agent`): a client of `bin/sygn-mcp.cjs`, the prompts stubbed. A tab nobody shared refuses every tool, with no prompt; `open_tab` asks, and opens nothing on Deny; `javascript:`, `data:`, `browser://` and `chrome://` URLs are refused without a prompt, in `open_tab` and `navigate`; a shared tab the user takes to another site is paused for reads until `request_access` is allowed; `navigate` asks for a new site only; tabs the page opens are shared along, paused on another site; the share command on and off, never on `browser://` pages; Stop Sharing All; closing a window ends its grants; `upload_file` asks every time and lists the files; quitting with a shared tab in front throws nothing in main (it did: `pageColor` read the page of a view whose page was gone). Not in that file: the re-check of a read that returns after its tab left the allowed sites (`readTab`), dialogs, frames, `select_option`, `hover` and `wait_for` (checked by hand, above).
+
 Not verified:
 - the real prompt window and the Dock bounce, since tests replaced the dialog;
 - a physical Cmd+Shift+A key press;
