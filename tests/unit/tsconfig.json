@@ -1,0 +1,11 @@
+{
+  // The tests import modules of src/, which resolve as Vite resolves them (Bundler, `@/`):
+  // the root config, with Node's types. preload-ui.ts declares window.browserAPI, which
+  // renderer modules use. Syntax Node cannot strip fails the run itself, in src/ as well.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": [".", "../../src/preload/preload-ui.ts"]
+}

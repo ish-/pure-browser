@@ -4,14 +4,14 @@ Build, run, test and code conventions. How the app is built: the docs in [archit
 
 ## Commands
 
-There is no linter. The tests are end-to-end: [End-to-end tests](#end-to-end-tests) below.
+There is no linter. Tests: [Unit tests](#unit-tests) and [End-to-end tests](#end-to-end-tests) below.
 
 - `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then launches Electron after `sleep 2`.
 - `npm run build`: main → `dist/main/sygn.js` (Vite names it after `name` in `package.json`), preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
 - `npm start`: runs `electron .` (the entry is `main` in `package.json`).
 - `npm run build:main`, `npm run build:preload`, `npm run build:renderer`: rebuild a single target. `npm run dev:main` and `npm run dev:preload` are `--watch` variants that `npm run dev` does not use.
-- `npm run test:e2e`: builds the app into a temp folder and runs `tests/e2e`, see below.
-- Typecheck with `npm run typecheck` (`tsc --noEmit` for `src`, and again for `tests/e2e` with its own tsconfig). Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
+- `npm test`: `npm run test:unit` (`tests/unit`, a second), then `npm run test:e2e` (builds the app into a temp folder and runs `tests/e2e`, about 25 s). See below.
+- Typecheck with `npm run typecheck` (`tsc --noEmit` for `src`, and again for `tests/e2e` and `tests/unit` with their own tsconfigs). Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
 - `better-sqlite3` 13 is N-API and ships prebuilt binaries, so nothing is rebuilt against Electron on install. Since Electron 42 the `electron` package downloads its binary on the first run of `electron`, not at install.
 
 ## Build targets
@@ -39,6 +39,13 @@ There are three build targets, each with its own Vite config: `vite.main.config.
 - Synthetic input over CDP: a trackpad pinch is `Input.synthesizePinchGesture` with `gestureSourceType: 'mouse'`; a swipe is a run of `Input.dispatchMouseEvent` `mouseWheel` events every 16 ms (rising, steady, then decaying ×0.88 as inertia), with the Alt modifier for the swipe across tabs; a file drop is `Input.dispatchDragEvent` with `files`.
 - Menu accelerators need a focused window: call the menu item's `click()` instead (EXTENSIONS.md §6). A native context menu cannot be clicked over CDP: see [Context menus](architecture/overlay.md#context-menus).
 - `TabManager.findQuery` answers only in the `'find'` mode: run `browserAPI.runCommand('page.find')` from the overlay page first.
+
+## Unit tests
+
+`tests/unit/*.test.ts`, run by `node --test` with `tests/unit/hooks.ts` loaded first: it resolves `@/…` and imports without `.ts` the way Vite does, so a test imports a module of `src/` as it is (`../../src/shared/address.ts`), without a build. Only modules that do not import `electron` or the DOM at load can be tested this way: today the pure parts of the omnibar (`resolveInput.ts`), the command registry, search engines and `address.ts`.
+
+- `rules.test.ts` checks rules of `CLAUDE.md` in the source, with the TypeScript parser: the `DEFAULT_SETTINGS` of `main.ts` and of the Settings page agree (a key main has alone must be named in the test, with why), `src/main` calls no `writeFileSync` outside `writeFileAtomic.ts`, and every `webRequest` listener is set in `syncWebRequestHandlers` with `null` when its setting is off. Each check was seen to fail on a copy of `src` with the rule broken.
+- `test.todo` entries name behaviour nobody has decided on yet (`mailto:` typed in the omnibar, for one): they pass, and `node --test` counts them.
 
 ## End-to-end tests
 
