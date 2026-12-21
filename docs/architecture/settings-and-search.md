@@ -5,6 +5,7 @@
 The main process owns `browserSettings`, and the renderer reads and writes it over IPC (`settings:get` / `settings:set`).
 - DNT/Sec-GPC, third-party cookie stripping and image blocking are `session.defaultSession.webRequest` listeners that `syncWebRequestHandlers` registers only while their setting is on (see [EXTENSIONS.md](../EXTENSIONS.md#request-blocking-ad-blockers)). A change applies to pages loaded afterwards.
 - A `pageZoom` change is pushed to existing tabs. `enableJavascript` applies only to tab views created after the change, since it is read in `initTabView`.
+- Default browser, the first row of General, is no setting: it asks main what macOS has (`default-browser:status`, see [default-browser.md](default-browser.md)).
 - The defaults exist in two places, `DEFAULT_SETTINGS` in `main.ts` and the defaults object in `src/renderer/components/Settings/Settings.tsx`. Keep them in sync. The search engines' come from `SEARCH_DEFAULTS` in `src/shared/searchEngines.ts` in both.
 
 ## Search engines

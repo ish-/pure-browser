@@ -8,7 +8,7 @@
     "dev:renderer": "vite -c vite.renderer.config.ts",
     "dev:main": "vite build -c vite.main.config.ts --watch",
     "dev:preload": "vite build -c vite.preload.config.ts --watch",
-    "start": "electron .",
+    "start": "node scripts/start.ts",
     "dev": "npm run build:main && npm run build:preload && npm run dev:renderer & sleep 2 && npm run start",
     "build:main": "vite build -c vite.main.config.ts",
     "build:preload": "vite build -c vite.preload.config.ts",
@@ -17,7 +17,7 @@
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --import ./tests/unit/hooks.ts --test 'tests/unit/*.test.ts'",
     "test:e2e": "node tests/e2e/run.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tests/e2e && tsc --noEmit -p tests/unit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests/e2e && tsc --noEmit -p tests/unit && tsc --noEmit -p scripts"
   },
   "keywords": [],
   "author": "",

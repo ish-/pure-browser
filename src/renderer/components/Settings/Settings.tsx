@@ -1,4 +1,4 @@
-import { createSignal, onMount, For, Show, type Component } from 'solid-js';
+import { createSignal, onCleanup, onMount, For, Show, type Component } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import {
   Settings as SettingsIcon,
@@ -23,7 +23,7 @@ import {
   Puzzle,
   PanelTop,
 } from 'lucide-solid';
-import type { SitePermissionEntry } from '../../../preload/preload-ui';
+import type { DefaultBrowserStatus, SitePermissionEntry } from '../../../preload/preload-ui';
 import { accelerator as commandKeys } from '@/renderer/keyBindings';
 import { TITLE_BAR_BUTTONS, TitleBarButtonId } from '@/shared/titleBarButtons';
 import { siteSettingsUrl } from '@/shared/siteSettings';
@@ -237,6 +237,7 @@ export function Settings() {
   const [settings, setSettings] = createSignal<BrowserSettings>({ ...DEFAULT_SETTINGS });
   const [permissions, setPermissions] = createSignal<SitePermissionEntry[]>([]);
   const [archivedCount, setArchivedCount] = createSignal(0);
+  const [defaultBrowser, setDefaultBrowser] = createSignal<DefaultBrowserStatus | null>(null);
 
   async function loadPermissions() {
     try {
@@ -245,6 +246,36 @@ export function Settings() {
       console.warn('[Settings] Failed to load site permissions', e);
     }
   }
+
+  async function checkDefaultBrowser() {
+    try {
+      setDefaultBrowser((await window.browserAPI?.defaultBrowserStatus?.()) ?? null);
+    } catch (e) {
+      console.warn('[Settings] Failed to read the default browser', e);
+    }
+  }
+
+  /**
+   * macOS asks the user to confirm, likely after answering (not tested): ask again every second,
+   * for a minute at most, until Sygn is the default (they may keep the other browser).
+   */
+  let defaultBrowserPoll: ReturnType<typeof setInterval> | undefined;
+  async function makeDefaultBrowser() {
+    clearInterval(defaultBrowserPoll);
+    setDefaultBrowser((await window.browserAPI?.makeDefaultBrowser?.()) ?? null);
+    let left = 60;
+    defaultBrowserPoll = setInterval(async () => {
+      await checkDefaultBrowser();
+      if (defaultBrowser()?.isDefault || --left <= 0) clearInterval(defaultBrowserPoll);
+    }, 1000);
+  }
+  onCleanup(() => clearInterval(defaultBrowserPoll));
+  // Asked again on focus: changed in System Settings, or by another browser, meanwhile.
+  onMount(() => {
+    void checkDefaultBrowser();
+    window.addEventListener('focus', checkDefaultBrowser);
+  });
+  onCleanup(() => window.removeEventListener('focus', checkDefaultBrowser));
 
   /** Put the Performance section's settings back to their defaults. */
   function resetPerformance() {
@@ -355,6 +386,23 @@ export function Settings() {
   const GeneralSection = () => (
     <div class="Settings__section">
       <h3 class="Settings__section-title">General</h3>
+
+      <Show when={defaultBrowser()}>
+        {(status) => (
+          <Row
+            label="Default browser"
+            desc={status().isDefault
+              ? 'Links from other apps open in Sygn'
+              : status().unavailable ?? `Links from other apps open in ${status().current || 'another browser'}`}
+          >
+            <Show when={!status().isDefault && !status().unavailable}>
+              <button class="Settings__btn Settings__btn--primary" onClick={makeDefaultBrowser}>
+                Make default
+              </button>
+            </Show>
+          </Row>
+        )}
+      </Show>
 
       <Row label="On startup" desc="What to show when the browser opens">
         <select

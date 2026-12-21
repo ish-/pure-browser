@@ -39,7 +39,8 @@ import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
 import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
-import { droppedItems, fileUrlItems, localFolderName, showLocalFile } from './localFiles';
+import { droppedItems, fileUrlItems, localFolderName, showLocalFile, type FilesAndLinks } from './localFiles';
+import { defaultBrowserStatus, makeDefaultBrowser, openFromOtherApps, receiveFromOtherApps, waitingFromOtherApps } from './defaultBrowser';
 import { sampleTasks, endTaskProcess } from './tasks';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
@@ -66,6 +67,9 @@ if (!app.requestSingleInstanceLock()) {
   console.log('[Main] Already running with this profile: the running instance opens a new window.');
   app.exit(0);
 }
+
+// Links and files from other apps come before ready when one launches us (openFromOtherApp below).
+receiveFromOtherApps();
 
 useChromeUserAgent();
 setupDrmNotice();
@@ -1026,6 +1030,10 @@ ipcMain.on('show-settings', (event) => {
 // Settings IPC Handlers
 ipcMain.handle('settings:get', () => browserSettings);
 
+// browser://settings → General: Default browser (defaultBrowser.ts)
+ipcMain.handle('default-browser:status', () => defaultBrowserStatus());
+ipcMain.handle('default-browser:make', () => makeDefaultBrowser());
+
 /** Store a setting and apply what needs applying now. */
 function applySetting(key: string, value: any) {
   browserSettings[key] = value;
@@ -1725,8 +1733,9 @@ app.whenReady().then(async () => {
   });
 
   // 'home' or 'blank': no window of the session comes back, only the named spaces; a fresh window
-  // shows browser://home, our new-tab page, for 'blank' too.
-  if (!loadSession(startupBehavior === 'restore')) {
+  // shows browser://home, our new-tab page, for 'blank' too. A link that launched us opens in a
+  // window of its own instead (openFromOtherApp).
+  if (!loadSession(startupBehavior === 'restore') && !waitingFromOtherApps()) {
     createWindow();
   }
 
@@ -1742,7 +1751,33 @@ app.whenReady().then(async () => {
     createWindow();
     if (process.platform === 'darwin') app.focus({ steal: true });
   });
+
+  // After the session too: a link that launched us opens in the window the session brings back.
+  openFromOtherApps(openFromOtherApp);
 });
+
+/**
+ * A link or file another app hands us (defaultBrowser.ts): in the window last in front, as a
+ * dropped one (the links in front at once, the files once they load); with no window, in a new one.
+ */
+function openFromOtherApp(items: FilesAndLinks) {
+  const front = [...windowFocusOrder, ...windowManagers.keys()].map(id => windowManagers.get(id)).find(m => m?.window());
+  let win: BrowserWindow | null | undefined;
+  if (front) {
+    front.hideUi();
+    front.openFilesAndLinks(items);
+    win = front.window();
+  } else {
+    // Folders alone (none that Sygn.app claims) leave the window startup did not open.
+    const urls = [...items.links, ...items.files];
+    win = urls.length ? createWindowWithUrls(urls) : createWindow();
+  }
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  win.focus();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

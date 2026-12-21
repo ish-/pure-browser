@@ -55,6 +55,7 @@ Three Vite targets: main (`src/main`), preloads (`src/preload`) and the renderer
 | Files in `userData`, quit work | [persistence.md](docs/architecture/persistence.md) |
 | Downloads, local files | [downloads-and-files.md](docs/architecture/downloads-and-files.md) |
 | Settings, search engines, suggestions | [settings-and-search.md](docs/architecture/settings-and-search.md) |
+| Default browser, dist/Sygn.app (`npm start` on macOS), links and files from other apps | [default-browser.md](docs/architecture/default-browser.md) |
 | Site permissions, Site Settings, screen sharing | [site-permissions.md](docs/architecture/site-permissions.md) |
 | CSP, user agent, DRM | [csp-and-user-agent.md](docs/architecture/csp-and-user-agent.md) |
 | Chrome extensions: wiring, updates, site access, gaps, testing recipe | [EXTENSIONS.md](docs/EXTENSIONS.md) |

@@ -13,6 +13,7 @@ import type { ExtensionUpdatesState } from '../main/extensionUpdates';
 import type { AuthPromptInfo } from '../main/httpAuth';
 import type { TaskEntry, TaskKind, TaskProcess } from '../main/tasks';
 import type { AgentConnectInfo } from '../main/mcpServer';
+import type { DefaultBrowserStatus } from '../main/defaultBrowser';
 import type { ArchivedTabInfo } from '../main/tabArchive';
 import type { SpaceRowInfo, SpaceTabInfo } from '../main/spaces';
 import type { KeyBindingResult, KeyBindings } from '../shared/commands';
@@ -28,6 +29,7 @@ export type { TaskEntry, TaskKind, TaskProcess };
 export type { ArchivedTabInfo };
 export type { SpaceRowInfo, SpaceTabInfo };
 export type { AgentConnectInfo };
+export type { DefaultBrowserStatus };
 export type { EngineSuggestion, SearchEnginesInfo, OmniboxAnswer };
 export type UiMode = 'hidden' | 'omnibar' | 'tab-switcher' | 'history' | 'extensions' | 'find' | 'auth' | 'tasks';
 
@@ -171,6 +173,9 @@ contextBridge.exposeInMainWorld('browserAPI', {
   onSettingChanged: (callback: (key: string, value: any) => void) => {
     ipcRenderer.on('settings:changed', (_event, key, value) => callback(key, value));
   },
+  // browser://settings → General: Default browser (src/main/defaultBrowser.ts)
+  defaultBrowserStatus: (): Promise<DefaultBrowserStatus> => ipcRenderer.invoke('default-browser:status'),
+  makeDefaultBrowser: (): Promise<DefaultBrowserStatus> => ipcRenderer.invoke('default-browser:make'),
 
   // Search engines and shortcuts (src/shared/searchEngines.ts); an extension's shortcut (src/main/extensionOmnibox.ts)
   searchEngines: (): Promise<SearchEnginesInfo> => ipcRenderer.invoke('search:engines'),
@@ -402,6 +407,10 @@ declare global {
       onDownloadPathChosen: (callback: (path: string) => void) => void;
       /** A setting changed outside the Settings page, e.g. from the View menu. */
       onSettingChanged: (callback: (key: string, value: any) => void) => void;
+      /** Whether Sygn is the system's default browser, and whether it can become it. */
+      defaultBrowserStatus: () => Promise<DefaultBrowserStatus>;
+      /** Asks macOS to make Sygn the default browser; macOS asks the user to confirm. */
+      makeDefaultBrowser: () => Promise<DefaultBrowserStatus>;
       /** The engines with their shortcuts, the default one, and the extensions' shortcuts. */
       searchEngines: () => Promise<SearchEnginesInfo>;
       /** The engine's suggestions for the text (src/main/searchSuggest.ts); null when there are none to show. */

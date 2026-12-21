@@ -6,12 +6,12 @@ Build, run, test and code conventions. How the app is built: the docs in [archit
 
 There is no linter. Tests: [Unit tests](#unit-tests) and [End-to-end tests](#end-to-end-tests) below.
 
-- `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then launches Electron after `sleep 2`.
+- `npm run dev`: builds main and preload once, starts the Vite dev server for the renderer (`http://localhost:5173`, with HMR), then runs `npm start` after `sleep 2`.
 - `npm run build`: main → `dist/main/sygn.js` (Vite names it after `name` in `package.json`), preload → `dist/preload/{preload-ui,preload-tab,preload-extension-compat}.js`, renderer → `dist/renderer/`.
-- `npm start`: runs `electron .` (the entry is `main` in `package.json`).
+- `npm start` (`scripts/start.ts`): on macOS runs `dist/Sygn.app`, a copy of Electron.app with an `Info.plist` of its own that it makes first when missing or out of date, so that macOS can hand Sygn links and make it the default browser ([default-browser.md](architecture/default-browser.md)); elsewhere runs `electron .`. Either way the entry is `main` in `package.json`, and options after `--` go to the app (`npm start -- --user-data-dir=<dir>`).
 - `npm run build:main`, `npm run build:preload`, `npm run build:renderer`: rebuild a single target. `npm run dev:main` and `npm run dev:preload` are `--watch` variants that `npm run dev` does not use.
 - `npm test`: `npm run test:unit` (`tests/unit`, a second), then `npm run test:e2e` (builds the app into a temp folder and runs `tests/e2e`, about 25 s). See below.
-- Typecheck with `npm run typecheck` (`tsc --noEmit` for `src`, and again for `tests/e2e` and `tests/unit` with their own tsconfigs). Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
+- Typecheck with `npm run typecheck` (`tsc --noEmit` for `src`, and again for `tests/e2e`, `tests/unit` and `scripts` with their own tsconfigs). Vite/esbuild strips types without checking them, so a passing build does not mean the types are correct.
 - `better-sqlite3` 13 is N-API and ships prebuilt binaries, so nothing is rebuilt against Electron on install. Since Electron 42 the `electron` package downloads its binary on the first run of `electron`, not at install.
 
 ## Build targets
@@ -27,7 +27,7 @@ There are three build targets, each with its own Vite config: `vite.main.config.
 - **Never run `killall Electron`** (from `.agents/rules/killall-electron.md`). The editor and agent host is itself an Electron app. Stop only the PID you started.
 - To try the app without touching the real profile, pass `--user-data-dir=<dir>` (Electron honours it for `app.getPath('userData')`). Add `--remote-debugging-port` / `--inspect` to drive it over CDP; [EXTENSIONS.md §6](EXTENSIONS.md#6-testing-recipe) has the recipe.
 - One process per profile (`requestSingleInstanceLock` at the top of `main.ts`). If an instance is already running with the same profile, `npm start` / `npm run dev` exits at once with `[Main] Already running with this profile…` and the running instance, with its old code, opens a new window. Quit it first, or use your own `--user-data-dir`, which gets its own lock. Windows of separate processes are not cycled by Cmd+` and not shown together in App Exposé.
-- The app icon is `resources/icon.svg`; `resources/icon.png` (1024 px, `rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png`) is what the app loads: `app.dock.setIcon` on macOS, the window `icon` on Windows/Linux. `electron .` runs inside `node_modules/electron/dist/Electron.app`, so Finder, the Dock tooltip and the bold app name in the menu bar still say Electron; only a packaged bundle changes those.
+- The app icon is `resources/icon.svg`; `resources/icon.png` (1024 px, `rsvg-convert -w 1024 -h 1024 resources/icon.svg -o resources/icon.png`) is what the app loads: `app.dock.setIcon` on macOS, the window `icon` on Windows/Linux. `electron .` runs inside `node_modules/electron/dist/Electron.app`, so Finder, the Dock tooltip and the bold app name in the menu bar say Electron; `npm start` on macOS runs `dist/Sygn.app`, whose `Info.plist` names it Sygn and gives it this icon (`Sygn.icns`), while `ps` and Activity Monitor still say Electron.
 - `app.name` is `productName` from `package.json` (`Sygn`), and it names the `userData` folder (`~/Library/Application Support/Sygn` on macOS). Changing it moves the profile: the app starts with an empty one, and nothing carries the old folder over. `bin/sygn-mcp.cjs` computes the same folder from its `APP_NAME`.
 
 ## Testing in a separate instance

@@ -1,0 +1,5 @@
+{
+  // Node runs these as they are, as it does tests/e2e: the same options.
+  "extends": "../tests/e2e/tsconfig.json",
+  "include": ["."]
+}
