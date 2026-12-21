@@ -137,7 +137,7 @@ export const DEFAULT_SETTINGS: BrowserSettings = {
   clearDataOnExit: false,
   extensionsMinimumReleaseAge: 10,
   downloadPath: '',
-  askBeforeDownload: true,
+  askBeforeDownload: false,
   switchToNewTab: true,
   closeWindowWithLastTab: false,
   tabSleepAfterMinutes: 60,

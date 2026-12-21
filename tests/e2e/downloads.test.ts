@@ -1,6 +1,6 @@
 /**
  * Downloads (docs/architecture/downloads-and-files.md): where files go and the list on
- * browser://downloads. Saved without asking, into a folder of the test's own.
+ * browser://downloads. Saved without asking (the default), into a folder of the test's own.
  */
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -22,7 +22,7 @@ before(async () => {
     res.end('the report');
   });
   server.route('/links', html('links', '<a id="dl" href="/report.txt">download</a>'));
-  app = await launch({ settings: { askBeforeDownload: false, downloadPath: folder } });
+  app = await launch({ settings: { downloadPath: folder } });
 });
 
 after(async () => {

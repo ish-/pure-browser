@@ -125,7 +125,7 @@ const DEFAULT_SETTINGS: Record<string, any> = {
   blockThirdPartyCookies: false,
   clearDataOnExit: false,
   downloadPath: '',
-  askBeforeDownload: true,
+  askBeforeDownload: false, // true: the save dialog before every download
   switchToNewTab: true,
   closeWindowWithLastTab: false,
   enableJavascript: true,
@@ -1620,7 +1620,7 @@ app.whenReady().then(async () => {
   setupDownloads({
     getSettings: () => ({
       downloadPath: typeof browserSettings.downloadPath === 'string' ? browserSettings.downloadPath : '',
-      askBeforeDownload: browserSettings.askBeforeDownload !== false,
+      askBeforeDownload: browserSettings.askBeforeDownload === true,
       clearDataOnExit: browserSettings.clearDataOnExit === true,
     }),
     broadcast: (delta) => {
