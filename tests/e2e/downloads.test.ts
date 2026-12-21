@@ -4,7 +4,6 @@
  * into a folder of the test's own.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -58,7 +57,7 @@ after(async () => {
 
 type Entry = {
   id: string; url: string; filename: string; savePath: string; state: string; receivedBytes: number;
-  startTime: number; opened?: boolean; unseen?: boolean;
+  startTime: number; endTime?: number;
 };
 const list = (): Promise<Entry[]> => app.inOverlay(() => (window as any).browserAPI.downloadsList());
 
@@ -70,14 +69,6 @@ const button = (): Promise<Button> => app.eval((ctx) => ctx.win().webContents.ex
   started: window.started,
 })`));
 const waitForButton = (what: string, ok: (b: Button) => boolean) => app.poll(async () => { const b = await button(); return ok(b) && b; }, { what });
-
-/** `com.apple.lastuseddate#PS`, as macOS writes it when it opens a file (src/main/lastUsedDate.ts). */
-function setLastUsed(file: string, time: number) {
-  const bytes = Buffer.alloc(16);
-  bytes.writeBigInt64LE(BigInt(Math.floor(time / 1000)));
-  bytes.writeBigInt64LE(BigInt((time % 1000) * 1e6), 8);
-  execFileSync('/usr/bin/xattr', ['-wx', 'com.apple.lastuseddate#PS', bytes.toString('hex'), file]);
-}
 
 describe('downloads', () => {
   test('a link to an attachment saves into the download folder and is listed', async () => {
@@ -102,26 +93,10 @@ describe('downloads', () => {
     assert.equal(fs.readFileSync(path.join(folder, 'report.txt'), 'utf8'), 'the report', 'the first file is untouched');
   });
 
-  test('the file lands on the Downloads button, whose dot stays until the list is seen', async () => {
-    const b = await waitForButton('the dot', (b) => b.classes.includes('unseen'));
-    assert.equal(b.started, 2, 'one landing per download so far');
-    assert.ok(!b.classes.includes('running'));
-    const entries = await list();
-    assert.ok(entries.every((e) => e.unseen && !e.opened));
-    await app.inOverlay(() => (window as any).browserAPI.downloadsSeen());
-    await waitForButton('no dot', (b) => !b.classes.includes('unseen'));
-    assert.ok((await list()).every((e) => !e.unseen && !e.opened), 'seen, still not opened');
-  });
-
-  test('opened by macOS after it was downloaded: no longer new', { skip: process.platform !== 'darwin' && 'macOS only' }, async () => {
-    const [newer, older] = await list();
-    setLastUsed(newer.savePath, Date.now());
-    // A date from before the download is of another file that had the name
-    setLastUsed(older.savePath, older.startTime - 60_000);
-    const entries = await list();
-    assert.equal(entries.find((e) => e.id === newer.id)?.opened, true);
-    assert.ok(!entries.find((e) => e.id === older.id)?.opened);
-    await app.poll(() => app.readProfileJson<Entry[]>('downloads.json')?.find((e) => e.id === newer.id)?.opened === true, { what: 'opened saved' });
+  test('each file lands on the Downloads button of the pinned strip', async () => {
+    const b = await waitForButton('two landings', (b) => b.started === 2);
+    assert.ok(!b.classes.includes('running'), 'nothing running');
+    assert.equal(b.bar, '');
   });
 
   test('while bytes arrive, the button shows their progress, sliding while no length is known', async () => {
@@ -135,7 +110,6 @@ describe('downloads', () => {
     assert.ok(b.classes.includes('running') && !b.classes.includes('indeterminate'));
     release();
     b = await waitForButton('the downloads done', (b) => !b.classes.includes('running'));
-    assert.ok(b.classes.includes('unseen'));
     assert.equal(b.started, 4);
     const done = (await list()).filter((e) => e.filename.endsWith('.bin'));
     assert.deepEqual(done.map((e) => e.state), ['completed', 'completed']);

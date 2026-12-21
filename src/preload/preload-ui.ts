@@ -210,8 +210,6 @@ contextBridge.exposeInMainWorld('browserAPI', {
   downloadsList: (): Promise<DownloadEntry[]> => ipcRenderer.invoke('downloads:list'),
   downloadsAction: (id: string, action: DownloadAction) => ipcRenderer.send('downloads:action', id, action),
   downloadsClear: () => ipcRenderer.send('downloads:clear'),
-  /** The page is in front and lists the downloads: the title bar's dot for unseen files goes. */
-  downloadsSeen: () => ipcRenderer.send('downloads:seen'),
   onDownloadsChanged: (callback: (delta: DownloadsDelta) => void) => {
     ipcRenderer.on('downloads:changed', (_event, delta) => callback(delta));
   },
@@ -448,7 +446,6 @@ declare global {
       downloadsAction: (id: string, action: DownloadAction) => void;
       /** Forget every download that is not running; the files stay. */
       downloadsClear: () => void;
-      downloadsSeen: () => void;
       /** Entries that were added or changed, and ids that were removed. */
       onDownloadsChanged: (callback: (delta: DownloadsDelta) => void) => void;
       // Extensions

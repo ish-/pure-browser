@@ -5,11 +5,7 @@ import { Download, File, FileArchive, FileImage, FileMusic, FileText, FileVideo,
 import type { DownloadAction, DownloadEntry } from '../../../preload/preload-ui';
 import './Downloads.css';
 
-/*
- * browser://downloads: the list kept by src/main/downloads.ts, updated live while files arrive. A
- * file not opened yet has a blue dot; while the page is in front, main hears that its downloads
- * were seen, and the title bar's Downloads button loses its dot.
- */
+/* browser://downloads: the list kept by src/main/downloads.ts, updated live while files arrive. */
 
 const isMac = navigator.platform.startsWith('Mac');
 
@@ -33,6 +29,28 @@ function formatTimeLeft(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.round((seconds % 3600) / 60);
   return minutes ? `${hours} h ${minutes} min left` : `${hours} h left`;
+}
+
+/** "12 s", "3 min 5 s", "1 h 20 min": how long a finished download took. */
+function formatDuration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) return 'under a second';
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return seconds % 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds / 60} min`;
+  const minutes = Math.round((seconds % 3600) / 60);
+  return minutes ? `${Math.floor(seconds / 3600)} h ${minutes} min` : `${Math.floor(seconds / 3600)} h`;
+}
+
+/** The time of day a download started; its day is the heading above it. */
+function timeOf(time: number): string {
+  return new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+/** The time's tooltip: the full date, and for a finished file how long it took. */
+function whenText(e: DownloadEntry): string {
+  const started = new Date(e.startTime).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' });
+  if (e.state === 'completed' && e.endTime) return `Downloaded ${started}, in ${formatDuration(e.endTime - e.startTime)}`;
+  return `Started ${started}`;
 }
 
 function progressText(e: DownloadEntry): string {
@@ -116,17 +134,11 @@ export function Downloads() {
   const commit = () =>
     setStore('items', reconcile([...byId.values()].sort((a, b) => b.startTime - a.startTime), { key: 'id' }));
 
-  /** In front of the user: what it lists has been seen. */
-  const seen = () => {
-    if (document.visibilityState === 'visible' && document.hasFocus()) window.browserAPI.downloadsSeen();
-  };
-
   async function load() {
     try {
       const list = await window.browserAPI.downloadsList();
       byId = new Map(list.map((e) => [e.id, e]));
       commit();
-      seen();
     } catch (err) {
       console.warn('[Downloads] Failed to load the list', err);
     }
@@ -137,7 +149,6 @@ export function Downloads() {
       for (const e of delta.upsert) byId.set(e.id, e);
       for (const id of delta.remove) byId.delete(id);
       commit();
-      if (delta.upsert.some((e) => e.unseen)) seen();
     });
     void load();
     // Read the list again when the tab comes back: a file deleted meanwhile then shows as Deleted
@@ -216,8 +227,6 @@ function DownloadRow(props: { item: DownloadEntry; act: (id: string, action: Dow
   const running = () => e().state === 'progressing' || e().state === 'paused';
   const resumable = () => e().state === 'paused' || (e().state === 'interrupted' && !!e().canResume);
   const openable = () => e().state === 'completed' && !e().missing;
-  /** Finished, and neither opened from here nor, on macOS, from anywhere else since */
-  const fresh = () => openable() && !e().opened;
   const gone = () => !openable() && !running() && !resumable();
   const percent = () => (e().totalBytes > 0 ? Math.min(100, (e().receivedBytes / e().totalBytes) * 100) : 0);
   const open = () => {
@@ -228,9 +237,6 @@ function DownloadRow(props: { item: DownloadEntry; act: (id: string, action: Dow
     <div class="Downloads__item">
       <div class={`Downloads__icon${openable() ? ' --link' : ''}`} onClick={open}>
         <Dynamic component={iconFor(e())} size={20} />
-        <Show when={fresh()}>
-          <span class="Downloads__new" title="Not opened yet" />
-        </Show>
       </div>
 
       <div class="Downloads__main">
@@ -241,8 +247,9 @@ function DownloadRow(props: { item: DownloadEntry; act: (id: string, action: Dow
         >
           {e().filename}
         </div>
-        <div class="Downloads__source" title={e().url}>
-          {hostOf(e().url)}
+        <div class="Downloads__source">
+          <span class="Downloads__host" title={e().url}>{hostOf(e().url)}</span>
+          <span class="Downloads__time" title={whenText(e())}>{timeOf(e().startTime)}</span>
         </div>
         <Show when={running() || resumable()}>
           <div class="Downloads__bar">

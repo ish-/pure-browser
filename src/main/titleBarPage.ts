@@ -18,7 +18,7 @@
  * Main pushes { url, title, favicon, file, loading, canGoBack, canGoForward, backClosesTab, pinned, color, maximized, hidden,
  * extensionKeys, hiddenExtensions, framed, stripHeight, fullScreen, downloads }
  * with update(), and between updates the Downloads button's state with showDownloads() (the running downloads'
- * progress under a bobbing arrow, a dot for a file not opened yet) and downloadStarted() (a file drops in).
+ * progress under a bobbing arrow) and downloadStarted() (a file drops in).
  * color (null for the system light/dark grey) sets the background, and text and icons
  * switch to dark or white ink, whichever contrasts more with it. Clicks go
  * out through preload-ui (browserAPI.titleBarAction / titleBarExtensionPopup). Extension icons use the same
@@ -243,14 +243,14 @@ const HTML = `<!DOCTYPE html>
   #ext-notice { color: var(--fg); }
   #ext-notice .icon-alert, #ext-notice.alert .icon-update { display: none; }
   #ext-notice.alert .icon-alert { display: block; }
-  #ext-notice::after, #downloads.unseen::after {
+  #ext-notice::after {
     content: ''; position: absolute; top: 1px; right: 5px; width: 6px; height: 6px;
     border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 1.5px var(--bg);
   }
   #ext-notice.alert::after { background: #e5484d; }
   /* Downloads (showDownloads): while files arrive the arrow bobs over a bar of their progress, which
      slides when no length is known and greys out while all are paused; a file just started drops in
-     with a flash (downloadStarted); the dot: a file finished and not opened yet. */
+     with a flash (downloadStarted). */
   #downloads.running .arrow { animation: dl-bob 1.2s ease-in-out infinite; }
   #downloads.running.paused .arrow { animation: none; }
   #downloads.started { animation: dl-flash .8s ease-out; }
@@ -482,7 +482,7 @@ const HTML = `<!DOCTYPE html>
     el.title = parts.join('. ');
   }
 
-  /** The Downloads button (DownloadsIndicator in downloads.ts): progress of the running downloads, -1 for none, 2 for a length not known; unseen: a dot. */
+  /** The Downloads button (DownloadsIndicator in downloads.ts): progress of the running downloads, -1 for none, 2 for a length not known. */
   function showDownloads(state) {
     if (!state) return;
     const el = $('downloads');
@@ -490,7 +490,6 @@ const HTML = `<!DOCTYPE html>
     el.classList.toggle('running', running);
     el.classList.toggle('paused', running && state.paused);
     el.classList.toggle('indeterminate', state.progress > 1);
-    el.classList.toggle('unseen', !!state.unseen);
     $('dl-bar').firstChild.style.width = running && state.progress <= 1 ? state.progress * 100 + '%' : '';
   }
 

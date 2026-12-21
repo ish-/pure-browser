@@ -283,8 +283,8 @@ export function setHiddenExtensions(ids: string[]) {
   for (const win of BrowserWindow.getAllWindows()) pushTitleBarInfo(win);
 }
 
-/** App-wide: what the Downloads button shows (downloads.ts): progress, and a dot for a file not opened. */
-let downloads: DownloadsIndicator = { progress: -1, paused: false, unseen: false };
+/** App-wide: what the Downloads button shows (downloads.ts): the running downloads' progress. */
+let downloads: DownloadsIndicator = { progress: -1, paused: false };
 
 /**
  * The downloads moved on: every strip's Downloads button follows. Several times a second while

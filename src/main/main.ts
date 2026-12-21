@@ -38,7 +38,7 @@ import { setupTabLifecycle, tabLifecycleSettingsChanged } from './tabLifecycle';
 import { setTitleBarRevealPx } from './titleBarAutoHide';
 import { setupDisplayCapture } from './displayCapture';
 import { listArchivedTabs, takeArchivedTab, removeArchivedTab, clearArchivedTabs } from './tabArchive';
-import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction, markDownloadsSeen } from './downloads';
+import { setupDownloads, listDownloads, downloadAction, clearDownloads, isDownloadAction } from './downloads';
 import { droppedItems, fileUrlItems, localFolderName, showLocalFile, type FilesAndLinks } from './localFiles';
 import { defaultBrowserStatus, makeDefaultBrowser, openFromOtherApps, receiveFromOtherApps, waitingFromOtherApps } from './defaultBrowser';
 import { sampleTasks, endTaskProcess } from './tasks';
@@ -1455,9 +1455,6 @@ ipcMain.on('downloads:action', (_event, id: string, action: unknown) => {
 ipcMain.on('downloads:clear', () => {
   clearDownloads();
 });
-
-// A browser://downloads page in front listed the downloads: the title bar's dot goes
-ipcMain.on('downloads:seen', () => markDownloadsSeen());
 
 // Horizontal swipe gesture back/forward – sender is the tab's WebContents
 // Moves through Chromium's own history of the tab (see TabManager.goBackByWebContentsId), or with
