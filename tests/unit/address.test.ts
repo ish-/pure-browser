@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { addressText, fileKind, titleIsFileName } from '../../src/shared/address.ts';
+import { addressText, fileKind, isOutsideAddress, titleIsFileName, withScheme } from '../../src/shared/address.ts';
 import { fileUrlOfPath } from '../../src/renderer/search/resolveInput.ts';
 
 const HOME = '/Users/me';
@@ -57,5 +57,27 @@ describe('titleIsFileName', () => {
     assert.equal(titleIsFileName('file:///x/i.png', ''), true);
     assert.equal(titleIsFileName('file:///x/page.html', 'A Real Title'), false);
     assert.equal(titleIsFileName('https://a.test/i.png', 'i.png'), false);
+  });
+});
+
+describe('withScheme', () => {
+  test('a URL with a scheme loads as it is', () => {
+    for (const url of ['https://a.test/x', 'http://a.test', 'file:///tmp/x', 'chrome-extension://abc/popup.html', 'about:blank', 'data:text/html,a.b', 'DATA:,x']) {
+      assert.equal(withScheme(url), url);
+    }
+  });
+
+  test('a bare host gets https://', () => {
+    assert.equal(withScheme('example.com/a'), 'https://example.com/a');
+    assert.equal(withScheme('aboutus.test'), 'https://aboutus.test');
+  });
+});
+
+describe('isOutsideAddress', () => {
+  test('mail, phone and messages are the system\'s, nothing else', () => {
+    assert.deepEqual(
+      ['mailto:a@b.test', 'TEL:123', 'sms:123', 'https://a.test', 'mailto', 'about:blank', 'data:,x'].map(isOutsideAddress),
+      [true, true, true, false, false, false, false],
+    );
   });
 });

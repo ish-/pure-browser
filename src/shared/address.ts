@@ -85,3 +85,19 @@ export function titleIsFileName(url: string, title: string): boolean {
   }
   return names.some(name => title === name || (title.startsWith(name) && /^ \(\d+×\d+\)$/.test(title.slice(name.length))));
 }
+
+/**
+ * An address of one of the system's apps (mail, phone, messages), not of a page. Typed in the
+ * omnibar, it goes to that app, as in Chrome, and no tab changes (openedOutside in main.ts).
+ */
+export function isOutsideAddress(url: string): boolean {
+  return /^(mailto|tel|sms):/i.test(url);
+}
+
+/**
+ * The URL a tab loads for an address: as it is with a scheme (`https://…`, `about:blank`, a
+ * `data:` URL), with https:// in front of a bare host (`example.com/a`).
+ */
+export function withScheme(url: string): string {
+  return url.includes('://') || /^(about|data):/i.test(url) ? url : `https://${url}`;
+}

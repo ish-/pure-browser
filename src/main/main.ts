@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog, systemPreferences } from 'electron';
+import { app, BrowserWindow, WebContents, WebContentsView, screen, ipcMain, Menu, MenuItemConstructorOptions, session, dialog, shell, systemPreferences } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { TabManager, TabManagerState, BROWSER_SCHEME, tabOwner } from './TabManager';
@@ -51,6 +51,7 @@ import { loadClosedTabs, onReopenWindow, onReopenSpace, pushClosed, flushClosedT
 import { migrateSearchSettings, normalizeSearchSettings, searchEnginesInfo } from './searchEngines';
 import { setupSearchSuggest } from './searchSuggest';
 import { SEARCH_DEFAULTS } from '../shared/searchEngines';
+import { isOutsideAddress } from '../shared/address';
 
 /** A closed window as ⌘⇧T keeps it: its space, and where the window was. Before spaces it had no SpaceInfo. */
 type ClosedWindowState = TabManagerState & Partial<SpaceInfo> & Omit<WindowState, 'spaceId'>;
@@ -781,9 +782,22 @@ function createWindowWithUrls(urls: string[], bounds: Partial<Electron.Rectangle
 }
 
 // Global IPC Handlers
+
+/**
+ * A mailto:, tel: or sms: address typed in the omnibar goes to the system's app for it, as in
+ * Chrome: the overlay closes, and no tab opens or changes (resolveTyped, isOutsideAddress).
+ */
+function openedOutside(url: unknown, manager: TabManager | undefined): boolean {
+  if (typeof url !== 'string' || !isOutsideAddress(url)) return false;
+  manager?.hideUi();
+  shell.openExternal(url).catch((err) => manager?.showToast('No app opens this address', String(err?.message ?? err)));
+  return true;
+}
+
 ipcMain.on('open-url', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const manager = win ? windowManagers.get(win.id) : undefined;
+  if (openedOutside(url, manager)) return;
   // A local file or folder (a path typed in the omnibar, see localFiles.ts) opens as dropped files do.
   if (typeof url === 'string' && url.startsWith('file:')) manager?.openFilesAndLinks(fileUrlItems(url));
   else manager?.openTab(url);
@@ -794,7 +808,7 @@ ipcMain.on('open-url', (event, url) => {
 ipcMain.on('open-url-background', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const manager = win ? windowManagers.get(win.id) : undefined;
-  if (!manager || typeof url !== 'string' || !url) return;
+  if (!manager || typeof url !== 'string' || !url || openedOutside(url, manager)) return;
   manager.hideUi();
   if (url.startsWith('file:')) manager.openFilesAndLinks(fileUrlItems(url));
   else if (url.startsWith('browser://')) manager.openTab(url);
@@ -905,6 +919,7 @@ ipcMain.on('app:home-dir', (event) => {
 ipcMain.on('navigate-active-tab', (event, url) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const manager = win ? windowManagers.get(win.id) : undefined;
+  if (openedOutside(url, manager)) return;
   // A folder shows no page in Electron, only an error (localFiles.ts).
   const folder = typeof url === 'string' ? localFolderName(url) : null;
   if (folder) manager?.showToast('A folder does not open in a tab', folder);

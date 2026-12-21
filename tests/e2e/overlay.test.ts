@@ -3,6 +3,8 @@
  * (docs/architecture/overlay.md, commands.md, settings-and-search.md).
  */
 import assert from 'node:assert/strict';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { launch, type App } from './lib/app.ts';
 import { html, TestServer } from './lib/server.ts';
@@ -155,6 +157,58 @@ describe('omnibar', () => {
     }, { what: 'the search page' });
     const url = new URL(await app.waitForLoad(s.activeTabId!));
     assert.equal(url.searchParams.get('q'), 'hello world');
+  });
+
+  test('mailto: goes to the system\'s mail app; no tab opens or changes', async () => {
+    // The app is stubbed: the test records what would have opened.
+    await app.eval((ctx) => {
+      const g = globalThis as any;
+      g.__opened = [];
+      g.__openExternal ??= ctx.electron.shell.openExternal;
+      ctx.electron.shell.openExternal = async (url: string) => { g.__opened.push(url); };
+    });
+    try {
+      const t = await app.openTab(server.url('/p/stays'));
+      const before = await app.state();
+      await typeInOmnibar('tab.new', 'mailto:someone@example.test?subject=hi');
+      await app.waitFor(() => (globalThis as any).__opened.length > 0, { what: 'openExternal' });
+      assert.deepEqual(await app.eval(() => (globalThis as any).__opened), ['mailto:someone@example.test?subject=hi']);
+      assert.equal(await mode(), 'hidden');
+      const after = await app.state();
+      assert.deepEqual(after.openOrder, before.openOrder);
+      assert.equal(after.activeTabId, t);
+      assert.equal(await app.eval((ctx, t) => ctx.wc(t)?.getURL(), t), server.url('/p/stays'));
+    } finally {
+      await app.eval((ctx) => { ctx.electron.shell.openExternal = (globalThis as any).__openExternal; });
+    }
+  });
+
+  test('about:blank opens in the current tab (⌘L)', async () => {
+    const t = await app.openTab(server.url('/p/before'));
+    await typeInOmnibar('page.openUrl', 'about:blank');
+    await app.poll(async () => (await app.eval((ctx, t) => ctx.wc(t)?.getURL(), t)) === 'about:blank', { what: 'about:blank in the tab' });
+  });
+
+  test('a data: URL with spaces opens as a page', async () => {
+    await typeInOmnibar('tab.new', 'data:text/html,<p id=x>hello world</p>');
+    const s = await app.poll(async () => { const s = await app.state(); return s.tabs.length === 2 && s; }, { what: 'the new tab' });
+    await app.waitForLoad(s.activeTabId!);
+    assert.equal(await app.inTab(s.activeTabId!, () => document.getElementById('x')?.textContent), 'hello world');
+  });
+
+  test('an IPv6 address in brackets opens over http', async (t) => {
+    const v6 = http.createServer((_, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<title>over v6</title>'); });
+    const listening = await new Promise<boolean>((resolve) => { v6.once('error', () => resolve(false)); v6.listen(0, '::1', () => resolve(true)); });
+    if (!listening) return t.skip('no ::1 on this machine');
+    try {
+      const { port } = v6.address() as AddressInfo;
+      await typeInOmnibar('tab.new', `[::1]:${port}/v6`);
+      const s = await app.poll(async () => { const s = await app.state(); return s.tabs.length === 2 && s; }, { what: 'the new tab' });
+      assert.equal(await app.waitForLoad(s.activeTabId!), `http://[::1]:${port}/v6`);
+      assert.equal(await app.inTab(s.activeTabId!, () => document.title), 'over v6');
+    } finally {
+      v6.close();
+    }
   });
 });
 

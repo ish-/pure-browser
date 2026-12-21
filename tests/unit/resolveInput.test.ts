@@ -18,6 +18,7 @@ const ENGINES: SearchEnginesInfo = {
 };
 const HOME = '/Users/me';
 const open = (text: string, search = ENGINES) => resolveInput(text, search, HOME);
+const searchFor = (text: string) => `https://search.test/?q=${encodeURIComponent(text)}`;
 
 describe('addresses', () => {
   for (const url of ['http://a.test/x', 'https://a.test', 'HTTPS://A.TEST/', 'file:///tmp/x.txt', 'browser://settings']) {
@@ -100,11 +101,32 @@ describe('searches', () => {
   });
 });
 
-// What the omnibar does with these today, which Chrome does not. Not decided, so listed as todo:
-// each says what happens now.
-describe('not decided', () => {
-  test.todo('mailto:a@b.test opens https://mailto:a@b.test (a URL with userinfo), not the mail app');
-  test.todo('data:text/html,hi searches for it; with a dot in it (data:text/html,a.b) it opens https://data:text/html,a.b');
-  test.todo('about:blank searches for "about:blank"');
-  test.todo('[::1]:8080 (IPv6) searches instead of opening http://[::1]:8080');
+describe('schemes without //, as Chrome takes them', () => {
+  test('about:blank opens', () => {
+    assert.equal(open('about:blank'), 'about:blank');
+    assert.equal(open('about:config'), searchFor('about:config'), 'other about: pages are not Electron\'s: a search');
+  });
+
+  test('a data: URL opens as typed, spaces and dots included', () => {
+    for (const url of ['data:text/html,hi', 'data:text/html,a.b', 'data:text/html,<b>hello world</b>', 'data:,plain']) assert.equal(open(url), url);
+  });
+
+  test('text that only starts with data: searches', () => {
+    assert.equal(open('data: what is it'), searchFor('data: what is it'));
+    assert.equal(open('data:science'), searchFor('data:science'));
+  });
+
+  test('mailto:, tel: and sms: are taken as they are, for main to give to the system\'s app', () => {
+    for (const url of ['mailto:a@b.test', 'MAILTO:a@b.test?subject=hi', 'tel:+15551234567', 'sms:+15551234567']) {
+      assert.deepEqual(resolveTyped(url, ENGINES, HOME), { url });
+    }
+    assert.equal(open('mailto: a friend'), searchFor('mailto: a friend'), 'with a space: a search');
+  });
+
+  test('an IPv6 address in brackets opens over http', () => {
+    assert.equal(open('[::1]'), 'http://[::1]');
+    assert.equal(open('[::1]:8080'), 'http://[::1]:8080');
+    assert.equal(open('[fe80::1]:3000/app?x=1'), 'http://[fe80::1]:3000/app?x=1');
+    assert.equal(open('[not an address]'), searchFor('[not an address]'));
+  });
 });

@@ -1,6 +1,7 @@
 import {
   SEARCH_DEFAULTS, defaultEngine, engineHome, keywordPrefix, searchUrl, type SearchEngine, type SearchEnginesInfo,
 } from '@/shared/searchEngines';
+import { isOutsideAddress } from '@/shared/address';
 
 /** The engines until main answers `search:engines`. */
 export const DEFAULT_SEARCH: SearchEnginesInfo = {
@@ -44,15 +45,21 @@ export interface Resolved {
 }
 
 /**
- * What typed text opens, as the omnibar does it: a URL as typed (a scheme, `localhost`, an IP, a
- * host with a dot), a local path as its file:// URL (fileUrlOfPath), a search with the engine of a
- * shortcut typed first and a space (unless shortcuts wait for Tab: `trigger`), with nothing after
- * the shortcut its site; otherwise a search with the default engine.
+ * What typed text opens, as the omnibar does it, as Chrome does: a URL as typed (a scheme,
+ * `localhost`, an IP, a host with a dot), a local path as its file:// URL (fileUrlOfPath), a
+ * search with the engine of a shortcut typed first and a space (unless shortcuts wait for Tab:
+ * `trigger`), with nothing after the shortcut its site; otherwise a search with the default
+ * engine. The schemes taken without `//`: `about:blank`, `data:` (spaces and all), and `mailto:`,
+ * `tel:` and `sms:`, which main gives to the system's app (isOutsideAddress).
  */
 export function resolveTyped(val: string, search: SearchEnginesInfo, homeDir?: string): Resolved {
   const searchWith = (engine: SearchEngine, query: string): Resolved => ({ url: searchUrl(engine.url, query), engine, query });
   if (/^https?:\/\//i.test(val) || /^file:\/\//i.test(val)) return { url: val };
   if (val.startsWith('browser://')) return { url: val };
+  if (/^about:blank$/i.test(val) || /^data:[^,\s]*,/i.test(val)) return { url: val };
+  if (isOutsideAddress(val) && !val.includes(' ')) return { url: val };
+  // An IPv6 address in brackets, with a port or a path: [::1]:8080.
+  if (/^\[[\da-f:.]+\](:\d+)?([/?#]|$)/i.test(val)) return { url: `http://${val}` };
   // Before the space check: file names have spaces.
   const fileUrl = fileUrlOfPath(val, homeDir);
   if (fileUrl) return { url: fileUrl };

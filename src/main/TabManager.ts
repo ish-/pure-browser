@@ -26,7 +26,7 @@ import { keepPageFocused } from './tabKeepAwake';
 import { prepareToast, showToast, toastContents } from './toast';
 import { watchLinkHint, refreshLinkHint, linkHintContents } from './linkHint';
 import type { FilesAndLinks } from './localFiles';
-import { addressText, fileKind, titleIsFileName } from '../shared/address';
+import { addressText, fileKind, titleIsFileName, withScheme } from '../shared/address';
 import { originLabel, settingsOrigin, siteSettingsOriginOf, siteSettingsUrl } from '../shared/siteSettings';
 
 /** The scheme prefix used for internal browser pages. Change this constant to rename the protocol. */
@@ -940,7 +940,7 @@ export class TabManager {
       return this.openInternalPage(url);
     }
 
-    const finalUrl = adopt || url.includes('://') ? url : `https://${url}`;
+    const finalUrl = adopt ? url : withScheme(url);
     const id = newTabId();
 
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, adopt });
@@ -980,7 +980,7 @@ export class TabManager {
    * Inserts at position 1 in switch history (behind current).
    */
   public openTabInBackground(url: string, openerId?: string, load?: Electron.LoadURLOptions): string {
-    const finalUrl = url.includes('://') ? url : `https://${url}`;
+    const finalUrl = withScheme(url);
     const id = newTabId();
 
     this.tabs.set(id, { id, url: finalUrl, title: 'Loading...', navHistory: { entries: [finalUrl], currentIndex: 0 }, openerId, load });
@@ -1156,7 +1156,7 @@ export class TabManager {
     }
     
     if (activeTab) {
-        const finalUrl = url.includes('://') ? url : `https://${url}`;
+        const finalUrl = withScheme(url);
         if (!activeTab.view) {
           activeTab.url = finalUrl;
           this.initTabView(this.activeTabId);
