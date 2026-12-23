@@ -613,6 +613,8 @@ export class TabManager {
           case 'settings': this.showSettings(); break;
           // The active tab, which the button shows, even while the switcher is open (Pin / Unpin Tab takes its selected row there).
           case 'pin-tab': if (this.activeTabId) this.setPinned(this.activeTabId, !this.tabs.get(this.activeTabId)?.pinned); break;
+          // The cross right of the URL: ⌘W on the active tab (a pinned one only unloads).
+          case 'close-tab': this.closeCurrentTab(); break;
           case 'downloads': this.showDownloads(); break;
           // Updates waiting, or extensions Google turned off: the page lists those first
           case 'extension-notice': this.openTab('browser://extensions'); break;

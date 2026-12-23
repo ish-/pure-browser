@@ -13,7 +13,7 @@ import type { CommandId } from './commands';
  */
 
 export type TitleBarButtonId =
-  | 'tabs' | 'new-tab' | 'pin-tab' | 'back' | 'forward' | 'reload'
+  | 'tabs' | 'new-tab' | 'pin-tab' | 'back' | 'forward' | 'reload' | 'close-tab'
   | 'extension-icons' | 'search-tabs' | 'history' | 'downloads' | 'extensions' | 'settings' | 'pin-title-bar';
 
 export interface TitleBarButtonSpec {
@@ -52,6 +52,13 @@ export const TITLE_BAR_BUTTONS: readonly TitleBarButtonSpec[] = [
     what: 'Load this page again; Shift-click skips the cache',
     command: 'page.reload',
     on: { label: 'Stop', what: 'Stop loading this page', command: null },
+  },
+  {
+    id: 'close-tab',
+    label: 'Close Tab',
+    what: 'Close this tab and go to the one you were on before',
+    command: 'tab.close',
+    on: { label: 'Close Tab', what: 'This tab is pinned: it stays in its place, unloaded, at the page it was pinned at' },
   },
   { id: 'extension-icons', label: 'Extension icons', what: 'Buttons of your extensions, with their badges and popups' },
   { id: 'search-tabs', label: 'Search Tabs', what: 'Find an open or archived tab by typing', command: 'tab.search' },

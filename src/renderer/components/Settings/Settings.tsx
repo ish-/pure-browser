@@ -230,6 +230,7 @@ const TITLE_BAR_ICONS: Record<TitleBarButtonId, Component<{ size?: number; class
   'back': ArrowLeft,
   'forward': ArrowRight,
   'reload': RotateCw,
+  'close-tab': X,
   'extension-icons': Blocks,
   'search-tabs': Search,
   'history': History,

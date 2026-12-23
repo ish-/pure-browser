@@ -7,7 +7,7 @@
  * tab's icon (a globe without one, a local file's kind, a braille spinner while it loads), its title, at most
  * half of the middle (none for a local file without a <title> of its own), and its URL, quieter than the title,
  * with the host brighter than the rest (a local file's name). A click on them
- * opens the omnibar on the current tab, like ⌘L. Right: extension action icons with badges (the tooltip: the
+ * opens the omnibar on the current tab, like ⌘L; right of them, Close Tab (a cross, like ⌘W). Right: extension action icons with badges (the tooltip: the
  * action's title and the first three of the extension's hotkeys, ".." for more), then
  * Search Tabs, History, Downloads, Extensions, Settings and Pin Title Bar (⌘⇧D, for this
  * window only: a window whose top band is solid in the pinned strip,
@@ -317,6 +317,8 @@ const HTML = `<!DOCTYPE html>
     font: 600 10px/16px -apple-system, system-ui, sans-serif; color: #fff; background: #7c3aed;
   }
   #agent.paused { color: var(--fg); background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
+  /* Close Tab, right after the URL: stays while the URL gives way. */
+  #close-tab { flex: none; width: 20px; margin-left: 2px; }
 </style>
 <div id="bar">
   <div id="nav" class="group">
@@ -334,6 +336,7 @@ const HTML = `<!DOCTYPE html>
       <span id="page-icon" class="globe"><img alt="" draggable="false">${FALLBACK_ICONS.map(svg).join('')}<span id="spin"></span></span>
       <span id="title-text"></span><span id="url"></span>
     </div>
+    ${button('close-tab', '', 'close')}
     <span id="agent" hidden></span>
   </div>
   <div id="tools" class="group">
@@ -394,7 +397,7 @@ const HTML = `<!DOCTYPE html>
   $('reload').onclick = (e) => send(info.loading ? 'stop' : e.shiftKey ? 'hard-reload' : 'reload');
   // Search Tabs (⌘E) opens the same switcher as Tabs (⌘P).
   $('search-tabs').onclick = () => send('tabs');
-  for (const id of ['tabs', 'new-tab', 'pin-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar']) $(id).onclick = () => send(id);
+  for (const id of ['tabs', 'new-tab', 'pin-tab', 'close-tab', 'history', 'downloads', 'extensions', 'settings', 'pin-title-bar']) $(id).onclick = () => send(id);
   $('ext-notice').hidden = true;
   $('ext-notice').onclick = () => send('extension-notice');
   // Window buttons exist outside macOS only.
@@ -530,8 +533,10 @@ const HTML = `<!DOCTYPE html>
     showUrl(info.url, info.file);
     showTitle(info.title || '');
     showIcon(info.favicon, info.file);
-    // Not :empty with the icon inside: hidden while there is no page.
+    // Not :empty with the icon inside: hidden while there is no page, and Close Tab with it.
     $('page').hidden = !info.url && !info.title;
+    if ($('page').hidden) $('close-tab').hidden = true;
+    $('close-tab').title = tip('close-tab', info.pinned);
     showTooltip(info.title || '', info.url);
     pageIcon.classList.toggle('loading', !!info.loading);
     $('back').disabled = !info.canGoBack;

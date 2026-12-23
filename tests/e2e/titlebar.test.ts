@@ -153,4 +153,22 @@ describe('what the strip tells', () => {
     await app.waitForLoad(t);
     await app.poll(async () => !(await shown()).loading && (await shown()).title === 'slow', { what: 'no spinner once loaded' });
   });
+
+  test('the cross right of the URL closes the tab in front; a pinned one stays, unloaded', async () => {
+    const closeShown = () => inStrip<boolean>(`!document.getElementById('close-tab').hidden`);
+    const clickClose = () => inStrip(`document.getElementById('close-tab').click()`);
+    const back = await app.openTab(server.url('/p/back'));
+    const t = await app.openTab(server.url('/p/closing'));
+    await app.poll(async () => (await shown()).title === 'closing' && await closeShown(), { what: 'the cross by the URL' });
+    await clickClose();
+    await app.poll(async () => { const s = await app.state(); return !s.tabs.some((x) => x.id === t) && s.activeTabId === back; }, { what: 'the tab closed, the one before it in front' });
+
+    const p = await app.openTab(server.url('/p/pinned'));
+    await app.eval((ctx, id) => ctx.mgr().setPinned(id, true), p);
+    await app.poll(async () => (await shown()).title === 'pinned', { what: 'the pinned tab in the strip' });
+    await clickClose();
+    await app.poll(async () => (await app.state()).activeTabId !== p, { what: 'another tab in front' });
+    assert.ok((await app.state()).tabs.some((x) => x.id === p), 'the pinned tab is still there');
+    assert.equal(await app.eval((ctx, id) => !!ctx.tab(id).view, p), false, 'its page is unloaded');
+  });
 });
