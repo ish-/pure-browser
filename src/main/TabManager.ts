@@ -1,4 +1,4 @@
-import { app, WebContentsView, BrowserWindow, clipboard } from 'electron';
+import { app, View, WebContentsView, BrowserWindow, clipboard } from 'electron';
 import * as path from 'path';
 import { registerContextMenu } from './contextMenu';
 import { HistoryManager } from './HistoryManager';
@@ -228,9 +228,10 @@ export class TabManager {
    * under the tab that was in front (`coverId`). A new page that has not painted waits, with the
    * tab in front dimmed (pageLoadDim.ts), until it paints or NEW_TAB_MAX_WAIT_MS passes; a page
    * that was hidden (syncTabVisibility), undimmed, until it draws a frame or HIDDEN_TAB_MAX_WAIT_MS
-   * passes, as a page loaded in the background has drawn nothing yet.
+   * passes, as a page loaded in the background has drawn nothing yet. The page of `coverId` is out
+   * of focus, so `shield`, an empty view right above it, takes the mouse from it (shieldOver).
    */
-  private pendingShow: { tabId: string; coverId: string; dimmed: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+  private pendingShow: { tabId: string; coverId: string; dimmed: boolean; shield: View; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Calls waiting for a page's next frame (whenFramed). */
   private frameWaiters = new Map<Electron.WebContents, Array<() => void>>();
   /** The page blurred behind the open overlay (syncOverlayBlur). */
@@ -504,9 +505,9 @@ export class TabManager {
     watchLinkHint(win, {
       front: () => {
         const s = space();
-        if (!s || s.currentMode !== 'hidden') return undefined;
-        const id = s.frontTabId();
-        const wc = id ? s.tabs.get(id)?.view?.webContents : undefined;
+        // While a tab waits to show, the page on screen takes no clicks (pendingShow): no hint on its links.
+        if (!s || s.currentMode !== 'hidden' || s.pendingShow) return undefined;
+        const wc = s.activeWebContents();
         return wc && !wc.isDestroyed() ? wc : undefined;
       },
       area: () => space()?.tabBounds() ?? { x: 0, y: 0, width: 0, height: 0 },
@@ -645,6 +646,7 @@ export class TabManager {
             tab.view.setBorderRadius(radius);
           }
       }
+      this.pendingShow?.shield.setBounds(bounds);
       // Views other tab sets parked in this window (parkedIn) keep its size too.
       for (const parked of parkedSpaces.get(win) ?? []) parked.fitParked();
       this.sendPageFrame();
@@ -1137,6 +1139,7 @@ export class TabManager {
     // Adding a child again only reorders it; removing it first would hide its page for a moment.
     if (!this.mainWindow) return;
     if (front) this.mainWindow.contentView.addChildView(front);
+    if (front && this.pendingShow) this.placeOver(this.pendingShow.shield, front);
     this.activeWebContents()?.focus();
   }
 
@@ -1496,10 +1499,10 @@ export class TabManager {
     if (cover) {
       this.placeUnder(targetTab.view!, cover.view!);
       dimPage(cover.view!.webContents, 'cover', this.pageLoadDim());
-      this.pendingShow = { tabId: id, coverId: cover.id, dimmed: true, timer: setTimeout(() => this.endPendingShow(true), NEW_TAB_MAX_WAIT_MS) };
+      this.pendingShow = { tabId: id, coverId: cover.id, dimmed: true, shield: this.shieldOver(cover.view!), timer: setTimeout(() => this.endPendingShow(true), NEW_TAB_MAX_WAIT_MS) };
     } else if (under) {
       this.placeUnder(targetTab.view!, under.view!);
-      this.pendingShow = { tabId: id, coverId: under.id, dimmed: false, timer: setTimeout(() => this.endPendingShow(true), HIDDEN_TAB_MAX_WAIT_MS) };
+      this.pendingShow = { tabId: id, coverId: under.id, dimmed: false, shield: this.shieldOver(under.view!), timer: setTimeout(() => this.endPendingShow(true), HIDDEN_TAB_MAX_WAIT_MS) };
     } else {
       content.addChildView(targetTab.view!);
     }
@@ -1611,6 +1614,27 @@ export class TabManager {
     if (!this.mainWindow) return;
     const content = this.mainWindow.contentView;
     content.addChildView(view, content.children.filter(v => v !== view).indexOf(above));
+  }
+
+  /** Put `view` just over `below`, a child of the window. */
+  private placeOver(view: View, below: WebContentsView) {
+    if (!this.mainWindow) return;
+    const content = this.mainWindow.contentView;
+    content.addChildView(view, content.children.filter(v => v !== view).indexOf(below) + 1);
+  }
+
+  /**
+   * An empty, invisible view right above `cover`, the page a tab waits under (pendingShow). That
+   * page has lost the focus: a click on it would act on it and take the keyboard back from the
+   * waiting tab. On macOS a plain View over a page takes the clicks, the pointer's moves and the
+   * wheel, which go nowhere, and the keyboard stays where it is (tested with native events;
+   * `before-mouse-event` lets the wheel through). Not tested on Windows and Linux.
+   */
+  private shieldOver(cover: WebContentsView): View {
+    const shield = new View();
+    shield.setBounds(this.tabBounds());
+    this.placeOver(shield, cover);
+    return shield;
   }
 
   /**
@@ -1762,6 +1786,7 @@ export class TabManager {
     if (!pending) return;
     this.pendingShow = null;
     clearTimeout(pending.timer);
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.contentView.removeChildView(pending.shield);
     if (this.mainWindow) refreshLinkHint(this.mainWindow);
     const coverWc = this.tabs.get(pending.coverId)?.view?.webContents;
     if (coverWc && pending.dimmed && pending.coverId !== keepDimmedId) undimPage(coverWc, 'cover');

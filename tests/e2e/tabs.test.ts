@@ -119,6 +119,54 @@ describe('orderings', () => {
   });
 });
 
+describe('a new tab that has not painted yet', () => {
+  /** The window's views from the bottom: a tab's id, 'shield' for a plain View, null for the rest (notices, hints). */
+  const views = () => app.eval((ctx) => {
+    const m = ctx.mgr();
+    return ctx.win().contentView.children.map((v: any) => {
+      for (const [id, tab] of m.tabs) if (tab.view === v) return id as string;
+      return v.webContents ? null : 'shield';
+    });
+  });
+  const waiting = () => app.eval((ctx) => !!ctx.mgr().pendingShow);
+
+  // Real clicks do not go through the window here (CDP and sendInputEvent go straight to a page):
+  // that the shield stops them was tested by hand with native events.
+  test('waits under the tab in front, which a shield covers until then', async () => {
+    let answer = () => {};
+    server.route('/late', (_req, res) => {
+      answer = () => {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><title>late</title><h1>late</h1>');
+      };
+    });
+    const a = await app.openTab(server.url('/p/a'));
+    await app.poll(async () => !(await waiting()), { what: 'tab a in front' });
+    assert.ok(!(await views()).includes('shield'));
+
+    const late = await app.eval((ctx, url) => ctx.mgr().openTab(url) as string, server.url('/late'));
+    let order = await views();
+    assert.deepEqual(order.slice(order.indexOf(late), order.indexOf(late) + 3), [late, a, 'shield']);
+    assert.ok(await app.eval((ctx, a) => {
+      const shield = ctx.win().contentView.children.find((v: any) => !v.webContents)!;
+      return JSON.stringify(shield.getBounds()) === JSON.stringify(ctx.tab(a).view.getBounds());
+    }, a), 'the shield covers the whole page');
+
+    // A background tab raises the tab in front again: the shield stays on it.
+    await app.eval((ctx, url) => { ctx.mgr().openTabInBackground(url); }, server.url('/p/bg'));
+    order = await views();
+    assert.equal(order.indexOf('shield'), order.indexOf(a) + 1);
+    assert.equal(order.filter((v) => v === 'shield').length, 1);
+
+    assert.ok(await waiting(), 'the tab still waits');
+    answer();
+    await app.poll(async () => !(await waiting()), { what: 'the late tab in front' });
+    order = await views();
+    assert.ok(!order.includes('shield'));
+    assert.ok(order.indexOf(late) > order.indexOf(a));
+  });
+});
+
 describe('⌘1 – ⌘9', () => {
   test('⌘N goes to the Nth tab in open order, ⌘9 to the last', async () => {
     const ids = [home];
