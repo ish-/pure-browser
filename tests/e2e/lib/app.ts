@@ -150,6 +150,8 @@ export interface LaunchOptions {
   profile?: string;
   /** More command-line switches. */
   args?: string[];
+  /** More environment variables. */
+  env?: Record<string, string>;
   /** Wait for a browser window with a loaded overlay (default true). */
   waitForWindow?: boolean;
 }
@@ -225,7 +227,7 @@ export class App {
       '--disable-backgrounding-occluded-windows',
       ...(opts.args ?? []),
     ], {
-      env: { ...process.env, NODE_ENV: 'production', SYGN_E2E: '1' },
+      env: { ...process.env, ...opts.env, NODE_ENV: 'production', SYGN_E2E: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const app = new App(proc, profile, !opts.profile);

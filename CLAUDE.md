@@ -49,7 +49,7 @@ Three Vite targets: main (`src/main`), preloads (`src/preload`) and the renderer
 | Spaces: switching, named and unnamed, hidden spaces, session format | [spaces.md](docs/architecture/spaces.md) |
 | Freeze, sleep, archive | [tab-lifecycle.md](docs/architecture/tab-lifecycle.md) |
 | Overlay conventions, context menus, `browser://` pages, Quick Open, find in page | [overlay.md](docs/architecture/overlay.md) |
-| Preloads: bridge, swipe gesture, background media, Alt+click, file drop | [preloads.md](docs/architecture/preloads.md) |
+| Preloads: bridge, swipe gesture, background media, Alt+click, file drop; td-web's textures (a test switch) | [preloads.md](docs/architecture/preloads.md) |
 | Load errors, certificates, crashes, hangs, `beforeunload`, HTTP auth | [errors.md](docs/architecture/errors.md) |
 | Task manager | [task-manager.md](docs/architecture/task-manager.md) |
 | Files in `userData`, quit work | [persistence.md](docs/architecture/persistence.md) |

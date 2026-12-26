@@ -44,6 +44,7 @@ import { defaultBrowserStatus, makeDefaultBrowser, openFromOtherApps, receiveFro
 import { sampleTasks, endTaskProcess } from './tasks';
 import { setupAgentAccess } from './agentAccess';
 import { startAgentServer } from './mcpServer';
+import { setupTdTextures } from './tdTextures';
 import { useChromeUserAgent } from './userAgent';
 import { setupDrmNotice } from './drmNotice';
 import { setupPasskeyRequests } from './passkeyRequests';
@@ -1691,6 +1692,8 @@ app.whenReady().then(async () => {
   // Agents over MCP: only tabs the user shares (agentAccess.ts), through the socket of mcpServer.ts
   setupAgentAccess(allSpaces);
   void startAgentServer();
+  // td-web's previews as textures, only with SYGN_TD_TEXTURES set
+  setupTdTextures();
 
   // Load extensions before any tab exists, so content scripts reach restored tabs
   try {
